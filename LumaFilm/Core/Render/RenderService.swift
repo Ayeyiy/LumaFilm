@@ -167,6 +167,18 @@ final class RenderService {
         }
     }
 
+    /// Fuses a three-frame exposure bracket (-2 / 0 / +2 EV) into one HDR
+    /// image. Decoding, registration and the fuse kernel run on the render
+    /// queue so the shutter stays responsive.
+    func fuseHDR(_ frames: [Data]) async -> HDRFusionResult? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let result = HDRFusion.fuse(frames, context: self.context)
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
     /// Decodes JPEG / HEIC / PNG / TIFF data, or develops a RAW / Apple ProRAW DNG
     /// with `CIRAWFilter` (which applies the DNG's embedded baseline look and
     /// honours its orientation metadata). The result is always upright and

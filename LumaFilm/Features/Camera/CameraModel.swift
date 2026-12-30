@@ -48,6 +48,12 @@ final class CameraModel: NSObject, ObservableObject {
         case running
     }
 
+    /// Output resolution (MP) of an in-app HDR bracket: the photo output's
+    /// bracketed capture defaults to the smallest max-photo-dimensions bucket
+    /// (12 MP / 4032×3024 on iPhone Pro sensors), and the fused result keeps
+    /// that size.
+    static let hdrMegapixels = 12
+
     enum FlashSetting: String, CaseIterable {
         case auto, on, off
 
@@ -76,6 +82,8 @@ final class CameraModel: NSObject, ObservableObject {
         let savedOriginal: Bool
         /// True when the capture was an Apple ProRAW DNG.
         let usedRAW: Bool
+        /// True when the capture was fused from an exposure bracket (in-app HDR).
+        let usedHDR: Bool
     }
 
     // MARK: Published state
@@ -127,7 +135,7 @@ final class CameraModel: NSObject, ObservableObject {
     private var activeInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
     private var frameRelay: FrameRelay?
-    private var processors: [Int64: PhotoCaptureProcessor] = [:]
+    private var processors: [Int64: AnyObject] = [:]
     private var isConfigured = false
     private var observers: [NSObjectProtocol] = []
 
@@ -914,6 +922,13 @@ final class CameraModel: NSObject, ObservableObject {
         Haptics.selection()
     }
 
+    /// Forces a flash mode without cycling. Used when HDR is switched on, since
+    /// bracketed capture does not support flash.
+    func setFlash(_ setting: FlashSetting) {
+        guard setting != flashSetting else { return }
+        publish { self.flashSetting = setting }
+    }
+
     /// Maps the viewfinder flash choice onto a capture request. ProRAW honours
     /// the flash as well (the pipeline fuses the flash-lit frame into the DNG),
     /// so RAW and standard requests share the same mapping. `flashMode` is only
@@ -967,6 +982,10 @@ final class CameraModel: NSObject, ObservableObject {
 
             let photoSettings: AVCapturePhotoSettings
             let spec = self.captureSpec()
+            if request.useHDR {
+                self.captureHDRBracket(request)
+                return
+            }
             if request.preferRAW, let rawFormat = self.proRAWFormat() {
                 // ProRAW-only capture: one lossless DNG asset per shot.
                 // 48 MP on the 48 MP lenses of a 16/17/18 Pro: request the
@@ -1023,6 +1042,54 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
+    /// Captures the in-app HDR bracket. Runs on `sessionQueue`.
+    ///
+    /// `AVCapturePhotoBracketSettings` only supports the high-resolution flag
+    /// and preview format from its superclass: flash, auto-stabilisation and
+    /// quality prioritisation are not allowed and raise if set, so the bracket
+    /// is created with the default flash-off / balanced settings. Output is the
+    /// processed (HEVC / JPEG) 12 MP bucket; RAW + HDR is not supported.
+    private func captureHDRBracket(_ request: CaptureRequest) {
+        let biases = HDRFusion.bracketBiases
+        guard photoOutput.maxBracketedCapturePhotoCount >= biases.count else {
+            publish {
+                self.isCapturing = false
+                self.errorMessage = CaptureError.hdrUnsupported.localizedDescription
+            }
+            return
+        }
+        let exposureSettings: [AVCaptureBracketedStillImageSettings] = biases.map {
+            AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
+        }
+        let codec: AVVideoCodecType = photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
+        let bracketSettings = AVCapturePhotoBracketSettings(
+            rawPixelFormatType: 0,
+            processedFormat: [AVVideoCodecKey: codec],
+            bracketedSettings: exposureSettings
+        )
+        bracketSettings.isLensStabilizationEnabled = photoOutput.isLensStabilizationDuringBracketedCaptureSupported
+
+        let settingsID = bracketSettings.uniqueID
+        let processor = BracketCaptureProcessor(expectedCount: biases.count) { [weak self] result in
+            guard let self else { return }
+            self.sessionQueue.async {
+                self.processors.removeValue(forKey: settingsID)
+            }
+            switch result {
+            case .success(let frames):
+                self.developBracketCapture(frames: frames, request: request)
+            case .failure(let error):
+                self.publish {
+                    self.isCapturing = false
+                    self.errorMessage = L("HDR 拍摄失败：\(error.localizedDescription)",
+                                          "HDR capture failed: \(error.localizedDescription)")
+                }
+            }
+        }
+        processors[settingsID] = processor
+        photoOutput.capturePhoto(with: bracketSettings, delegate: processor)
+    }
+
     private func developCapture(capture: CapturedPhotoData, request: CaptureRequest) {
         Task { [weak self] in
             let outcome = await CaptureProcessor.develop(
@@ -1042,7 +1109,39 @@ final class CameraModel: NSObject, ObservableObject {
                         image: developed.review,
                         thumbnail: developed.thumbnail,
                         savedOriginal: developed.savedOriginal,
-                        usedRAW: developed.usedRAW
+                        usedRAW: developed.usedRAW,
+                        usedHDR: developed.usedHDR
+                    )
+                    Haptics.notify(.success)
+                case .failure(let error):
+                    self.errorMessage = error.localizedDescription
+                    Haptics.notify(.error)
+                }
+            }
+        }
+    }
+
+    private func developBracketCapture(frames: [Data], request: CaptureRequest) {
+        Task { [weak self] in
+            let outcome = await CaptureProcessor.developBracket(
+                frames: frames,
+                settings: request.settings,
+                cubes: request.cubes,
+                exportFormat: request.outputFormat,
+                quality: request.outputQuality,
+                keepOriginal: request.keepOriginal
+            )
+            guard let self else { return }
+            await MainActor.run {
+                self.isCapturing = false
+                switch outcome {
+                case .success(let developed):
+                    self.lastCapture = CapturedReview(
+                        image: developed.review,
+                        thumbnail: developed.thumbnail,
+                        savedOriginal: developed.savedOriginal,
+                        usedRAW: developed.usedRAW,
+                        usedHDR: developed.usedHDR
                     )
                     Haptics.notify(.success)
                 case .failure(let error):

@@ -17,6 +17,9 @@ struct CameraScreen: View {
     /// Default on: the untouched ProRAW DNG (or standard capture) is saved next
     /// to the film render so every shot keeps its lossless negative.
     @AppStorage("capture.keepOriginal") private var keepOriginal = true
+    /// In-app HDR: three-frame exposure bracket (-2 / 0 / +2 EV) fused in the
+    /// render pipeline. Standard (HEIC / JPEG) format only, fixed 12 MP.
+    @AppStorage("capture.hdrEnabled") private var hdrEnabled = false
 
     @State private var focusPoint: CGPoint?
     @State private var focusHideTask: Task<Void, Never>?
@@ -65,16 +68,17 @@ struct CameraScreen: View {
                 HStack(spacing: 5) {
                     Image(systemName: flashSymbol)
                         .font(.system(size: 12, weight: .semibold))
-                    Text(L("闪光 ", "Flash ") + camera.flashSetting.label)
+                    Text(L("闪光 ", "Flash ") + effectiveFlashSetting.label)
                         .font(.system(size: 12, weight: .semibold))
                 }
-                .foregroundStyle(Palette.textPrimary)
+                .foregroundStyle(hdrEnabled ? Palette.textTertiary : Palette.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .glassPill()
+                .glassPill(interactive: !hdrEnabled)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(L("闪光灯", "Flash")))
+            .disabled(hdrEnabled)
+            .accessibilityLabel(Text(L("闪光灯（HDR 时不支持闪光）", "Flash (unavailable with HDR)")))
 
             Button {
                 showPresets = true
@@ -108,14 +112,14 @@ struct CameraScreen: View {
                         .font(.system(size: 8, weight: .bold))
                         .opacity(0.75)
                 }
-                .foregroundStyle(rawBadgeActive ? Palette.ink : (camera.supportsProRAW ? Palette.textPrimary : Palette.textTertiary))
+                .foregroundStyle(badgeHighlighted ? Palette.ink : (camera.supportsProRAW ? Palette.textPrimary : Palette.textTertiary))
                 .padding(.horizontal, 12)
                 .frame(height: 34)
                 .glassPill(
-                    tint: rawBadgeActive ? Palette.amber : nil,
+                    tint: badgeHighlighted ? Palette.amber : nil,
                     interactive: camera.status == .running,
-                    fallbackFill: rawBadgeActive ? Palette.amber : Palette.raised,
-                    fallbackStroke: !rawBadgeActive
+                    fallbackFill: badgeHighlighted ? Palette.amber : Palette.raised,
+                    fallbackStroke: !badgeHighlighted
                 )
             }
             .buttonStyle(.plain)
@@ -151,7 +155,18 @@ struct CameraScreen: View {
     }
 
     private var rawBadgeActive: Bool {
-        preferProRAW && camera.supportsProRAW
+        preferProRAW && camera.supportsProRAW && !hdrEnabled
+    }
+
+    /// Badge is tinted amber for either special capture mode (ProRAW or HDR).
+    private var badgeHighlighted: Bool {
+        rawBadgeActive || hdrEnabled
+    }
+
+    /// Bracketed capture does not support flash, so HDR always shoots with the
+    /// flash off and the top-bar control shows that locked state.
+    private var effectiveFlashSetting: CameraModel.FlashSetting {
+        hdrEnabled ? .off : camera.flashSetting
     }
 
     /// Resolution the next ProRAW shot will use: the explicit choice when the
@@ -174,6 +189,9 @@ struct CameraScreen: View {
     }
 
     private var rawBadgeTitle: String {
+        if hdrEnabled {
+            return L("HDR 12", "HDR 12")
+        }
         if rawBadgeActive {
             // A flash-lit ProRAW frame is fused in the 12 MP path, so a forced
             // flash lowers the badge to the flash bucket (matching the system
@@ -189,7 +207,7 @@ struct CameraScreen: View {
     }
 
     private var flashSymbol: String {
-        switch camera.flashSetting {
+        switch effectiveFlashSetting {
         case .auto: return "bolt.badge.automatic.fill"
         case .on: return "bolt.fill"
         case .off: return "bolt.slash.fill"
@@ -212,6 +230,7 @@ struct CameraScreen: View {
                 preferRAW: $preferProRAW,
                 rawMegapixelsChoice: $rawMegapixelsChoice,
                 standardMegapixelsChoice: $standardMegapixelsChoice,
+                hdrEnabled: $hdrEnabled,
                 onClose: {
                     withAnimation(.easeOut(duration: 0.16)) { showFormatMenu = false }
                 }
@@ -533,9 +552,12 @@ struct CameraScreen: View {
             cubes: library.resolve(activeSettings),
             outputFormat: outputFormat,
             outputQuality: outputQuality,
-            preferRAW: preferProRAW,
-            targetMegapixels: rawBadgeActive ? effectiveRawMegapixels : effectiveStandardMegapixels,
-            keepOriginal: keepOriginal
+            preferRAW: preferProRAW && !hdrEnabled,
+            targetMegapixels: hdrEnabled
+                ? CameraModel.hdrMegapixels
+                : (rawBadgeActive ? effectiveRawMegapixels : effectiveStandardMegapixels),
+            keepOriginal: keepOriginal,
+            useHDR: hdrEnabled
         )
         camera.capturePhoto(request)
     }
@@ -612,13 +634,16 @@ private struct CaptureFormatPanel: View {
     @Binding var preferRAW: Bool
     @Binding var rawMegapixelsChoice: Int
     @Binding var standardMegapixelsChoice: Int
+    @Binding var hdrEnabled: Bool
     let onClose: () -> Void
 
     private var camera: CameraModel { app.camera }
 
     /// ProRAW is only selectable on a lens that can actually shoot it.
     private var canShootRAW: Bool { camera.supportsProRAW }
-    private var shootingRAW: Bool { preferRAW && canShootRAW }
+    /// HDR brackets are processed-only (HEIC / JPEG), so HDR always shoots the
+    /// standard path even if a ProRAW preference is stored.
+    private var shootingRAW: Bool { preferRAW && canShootRAW && !hdrEnabled }
 
     private var activeOptions: [CaptureResolution] {
         shootingRAW ? camera.rawResolutionOptions : camera.standardResolutionOptions
@@ -629,6 +654,7 @@ private struct CaptureFormatPanel: View {
     }
 
     private var effectiveMegapixels: Int {
+        if hdrEnabled { return CameraModel.hdrMegapixels }
         if choice > 0, activeOptions.contains(where: { $0.megapixels == choice }) { return choice }
         return activeOptions.last?.megapixels ?? 0
     }
@@ -639,6 +665,10 @@ private struct CaptureFormatPanel: View {
     }
 
     private var summary: String {
+        if hdrEnabled {
+            return L("HDR · 标准 · \(CameraModel.hdrMegapixels) MP · 3 帧",
+                     "HDR · Standard · \(CameraModel.hdrMegapixels) MP · 3 frames")
+        }
         let format = shootingRAW ? "ProRAW" : L("标准", "Standard")
         if flashForcedTwelve {
             return L("\(format) · \(camera.rawFlashCaptureMegapixels) MP · 闪光固定",
@@ -654,6 +684,7 @@ private struct CaptureFormatPanel: View {
         VStack(alignment: .leading, spacing: 16) {
             header
             formatSection
+            hdrSection
             resolutionSection
         }
         .padding(16)
@@ -703,9 +734,9 @@ private struct CaptureFormatPanel: View {
             HStack(spacing: 8) {
                 formatChip(
                     title: "ProRAW",
-                    caption: "DNG",
+                    caption: hdrEnabled ? L("HDR 仅标准", "HDR: standard") : "DNG",
                     selected: shootingRAW,
-                    enabled: canShootRAW
+                    enabled: canShootRAW && !hdrEnabled
                 ) {
                     preferRAW = true
                 }
@@ -718,13 +749,59 @@ private struct CaptureFormatPanel: View {
                     preferRAW = false
                 }
             }
-            if !canShootRAW {
+            if hdrEnabled {
+                Text(L("HDR 多帧合成只走标准格式（HEIC / JPEG），关闭 HDR 后可切回 ProRAW。",
+                       "HDR fusion is standard-format only (HEIC / JPEG); turn HDR off to shoot ProRAW."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.textTertiary)
+            } else if !canShootRAW {
                 Text(L("当前镜头不支持 ProRAW，只能拍标准格式。",
                        "This lens can't shoot ProRAW; standard capture only."))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.textTertiary)
             }
         }
+    }
+
+    // MARK: HDR
+
+    private var hdrSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel("HDR")
+            HStack(spacing: 8) {
+                formatChip(
+                    title: L("关闭", "Off"),
+                    caption: L("单帧拍摄", "Single frame"),
+                    selected: !hdrEnabled,
+                    enabled: true
+                ) {
+                    hdrEnabled = false
+                }
+                formatChip(
+                    title: L("HDR 多帧", "HDR Bracket"),
+                    caption: "−2 / 0 / +2 EV",
+                    selected: hdrEnabled,
+                    enabled: true
+                ) {
+                    hdrEnabled = true
+                    preferRAW = false
+                    app.camera.setFlash(.off)
+                }
+            }
+            Text(hdrHint)
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var hdrHint: String {
+        if hdrEnabled {
+            return L("一次快门连拍 3 帧并机内融合：高光回得来、暗部更干净更亮；固定 12 MP 标准输出，不支持闪光灯，拍摄时请尽量拿稳。成片仍套用当前胶片风格。",
+                     "One shutter fires 3 frames fused in-app: recovered highlights and cleaner, lifted shadows. Fixed 12 MP standard output, no flash — hold steady. The active film look is still applied.")
+        }
+        return L("开启后一次快门连拍 −2 / 0 / +2 EV 三帧并机内合成 HDR 成片（仅标准格式、12 MP、不支持闪光）。",
+                 "When on, one shutter fires a −2 / 0 / +2 EV bracket fused in-app into an HDR photo (standard format, 12 MP only, no flash).")
     }
 
     private func formatChip(
@@ -745,6 +822,8 @@ private struct CaptureFormatPanel: View {
                 Text(caption)
                     .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     .opacity(0.8)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             .foregroundStyle(chipForeground(selected: selected, enabled: enabled))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -784,8 +863,16 @@ private struct CaptureFormatPanel: View {
 
     private func resolutionChip(_ megapixels: Int) -> some View {
         let option = activeOptions.first(where: { $0.megapixels == megapixels })
-        let enabled = option != nil
+        let enabled = option != nil && (!hdrEnabled || megapixels == CameraModel.hdrMegapixels)
         let selected = enabled && effectiveMegapixels == megapixels
+        let caption: String
+        if hdrEnabled && megapixels != CameraModel.hdrMegapixels {
+            caption = L("HDR 固定 12", "HDR: 12 MP")
+        } else if let option = option {
+            caption = option.dimensionText
+        } else {
+            caption = unavailableCaption(for: megapixels)
+        }
         return Button {
             guard let option, !selected else { return }
             if shootingRAW {
@@ -798,7 +885,7 @@ private struct CaptureFormatPanel: View {
             VStack(spacing: 3) {
                 Text("\(megapixels) MP")
                     .font(.system(size: 13, weight: .bold))
-                Text(option?.dimensionText ?? unavailableCaption(for: megapixels))
+                Text(caption)
                     .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -827,6 +914,10 @@ private struct CaptureFormatPanel: View {
     }
 
     private var resolutionHint: String {
+        if hdrEnabled {
+            return L("HDR 固定 \(CameraModel.hdrMegapixels) MP：包围曝光原生以 12 MP 档连拍，融合成片保持 12 MP（宽容度与暗部信噪比优先于像素数）。",
+                     "HDR is fixed at \(CameraModel.hdrMegapixels) MP: the bracket is shot natively in the 12 MP bucket and the fused result keeps that size.")
+        }
         if flashForcedTwelve {
             return L("闪光为「开启」：ProRAW 固定以 12 MP 拍摄，关闭闪光后才会输出 48 MP。",
                      "Flash is On: ProRAW is captured at 12 MP; turn flash off for 48 MP.")
@@ -1056,6 +1147,13 @@ struct CaptureReviewSheet: View {
     }
 
     private var reviewSubtitle: String {
+        if capture.usedHDR {
+            return capture.savedOriginal
+                ? L("HDR 多帧合成已冲洗：胶片成片 + 基准原片均已保存到相册",
+                    "HDR bracket fused: film render + base frame saved to Photos")
+                : L("HDR 多帧合成已冲洗为胶片成片并保存到相册",
+                    "HDR bracket fused and saved to Photos as a film render")
+        }
         switch (capture.usedRAW, capture.savedOriginal) {
         case (true, true):
             return L("ProRAW DNG 已冲洗：胶片成片 + 原始 DNG 均已保存到相册",

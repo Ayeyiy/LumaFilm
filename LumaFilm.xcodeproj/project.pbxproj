@@ -14,6 +14,7 @@
 		C476B562C2BD2763C9065487 /* LUTLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F114B0C8B25B4803C5BCD3 /* LUTLibrary.swift */; };
 		DD4BC6A89501D9DE73C97343 /* LUTModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B553CCBF496B92F03B827E /* LUTModels.swift */; };
 		0E7C58E5D3EC173AB74095C2 /* Presets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50750E2BD249501DCEDE562 /* Presets.swift */; };
+		7CF2B2B839A51F98BB0A92BB /* HDRFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */; };
 		C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C58D49C9C785D4F25D34D86 /* LookSettings.swift */; };
 		485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90673D308A57E3C968834AF8 /* PhotoExporter.swift */; };
 		A9C6697F34FD66848F5EC461 /* RenderPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDA35529AD4DFD5FEEB4C50 /* RenderPipeline.swift */; };
@@ -54,6 +55,7 @@
 		71F114B0C8B25B4803C5BCD3 /* LUTLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTLibrary.swift; sourceTree = "<group>"; };
 		73B553CCBF496B92F03B827E /* LUTModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTModels.swift; sourceTree = "<group>"; };
 		F50750E2BD249501DCEDE562 /* Presets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presets.swift; sourceTree = "<group>"; };
+		E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HDRFusion.swift; sourceTree = "<group>"; };
 		2C58D49C9C785D4F25D34D86 /* LookSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookSettings.swift; sourceTree = "<group>"; };
 		90673D308A57E3C968834AF8 /* PhotoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoExporter.swift; sourceTree = "<group>"; };
 		DEDA35529AD4DFD5FEEB4C50 /* RenderPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderPipeline.swift; sourceTree = "<group>"; };
@@ -168,6 +170,7 @@
 		68458F18F7A893D297E439F7 /* Render */ = {
 			isa = PBXGroup;
 			children = (
+				E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */,
 				2C58D49C9C785D4F25D34D86 /* LookSettings.swift */,
 				90673D308A57E3C968834AF8 /* PhotoExporter.swift */,
 				DEDA35529AD4DFD5FEEB4C50 /* RenderPipeline.swift */,
@@ -353,6 +356,7 @@
 				C476B562C2BD2763C9065487 /* LUTLibrary.swift in Sources */,
 				DD4BC6A89501D9DE73C97343 /* LUTModels.swift in Sources */,
 				0E7C58E5D3EC173AB74095C2 /* Presets.swift in Sources */,
+				7CF2B2B839A51F98BB0A92BB /* HDRFusion.swift in Sources */,
 				C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */,
 				485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */,
 				A9C6697F34FD66848F5EC461 /* RenderPipeline.swift in Sources */,
@@ -451,7 +455,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LumaFilm/Info.plist;
@@ -479,7 +483,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LumaFilm/Info.plist;
