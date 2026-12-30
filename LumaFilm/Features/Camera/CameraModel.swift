@@ -167,6 +167,9 @@ final class CameraModel: NSObject, ObservableObject {
                     self.status = .running
                     self.apply(state)
                 }
+                // availableRawPhotoPixelFormatTypes can populate a beat after
+                // startRunning() returns; re-check so the ProRAW badge turns on.
+                self.refreshProRAWSupport()
             } catch {
                 self.publish {
                     self.status = .unavailable(error.localizedDescription)
@@ -215,11 +218,51 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
+    /// Re-evaluates whether the active lens can shoot ProRAW. The photo
+    /// output's raw format list is only populated once the session is running
+    /// (and can lag slightly behind `startRunning()`), so this retries briefly
+    /// and enables ProRAW on the fly if support shows up late.
+    private func refreshProRAWSupport(retries: Int = 2) {
+        sessionQueue.asyncAfter(deadline: .now() + (retries == 2 ? 0.25 : 0.75)) { [weak self] in
+            guard let self else { return }
+            if !self.photoOutput.isAppleProRAWEnabled, self.photoOutput.isAppleProRAWSupported {
+                self.session.beginConfiguration()
+                self.photoOutput.isAppleProRAWEnabled = true
+                self.session.commitConfiguration()
+            }
+            let supported = self.proRAWFormat() != nil
+            self.publish {
+                if self.supportsProRAW != supported {
+                    self.supportsProRAW = supported
+                }
+            }
+            if !supported, retries > 0, self.photoOutput.isAppleProRAWEnabled {
+                self.refreshProRAWSupport(retries: retries - 1)
+            }
+        }
+    }
+
     private func configureSession() throws {
         session.beginConfiguration()
         let chosen: CameraLens
         do {
             session.sessionPreset = .photo
+
+            var candidates = Self.discoverLenses(position: .back)
+            if candidates.isEmpty {
+                candidates = Self.discoverLenses(position: .front)
+            }
+            guard let lens = candidates.first(where: { abs($0.displayFactor - 1.0) < 0.01 }) ?? candidates.first else {
+                throw CameraError.noCamera
+            }
+            // Connect the video input FIRST. Apple's ProRAW guide requires
+            // querying `isAppleProRAWSupported` on a photo output that is
+            // attached to a session with a connected video source; querying it
+            // while the session still had no input always returned false, so
+            // `isAppleProRAWEnabled` stayed off and every shot fell back to
+            // "标准" (standard HEIC/JPEG).
+            try swapInput(to: lens.device)
+            chosen = lens
 
             videoOutput.alwaysDiscardsLateVideoFrames = true
             videoOutput.videoSettings = [
@@ -235,18 +278,10 @@ final class CameraModel: NSObject, ObservableObject {
             session.addOutput(photoOutput)
             // Apple ProRAW must be enabled before the session starts (it adds an
             // entry to availableRawPhotoPixelFormatTypes on supported lenses).
-            photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
+            if photoOutput.isAppleProRAWSupported {
+                photoOutput.isAppleProRAWEnabled = true
+            }
             photoOutput.maxPhotoQualityPrioritization = .quality
-
-            var candidates = Self.discoverLenses(position: .back)
-            if candidates.isEmpty {
-                candidates = Self.discoverLenses(position: .front)
-            }
-            guard let lens = candidates.first(where: { abs($0.displayFactor - 1.0) < 0.01 }) ?? candidates.first else {
-                throw CameraError.noCamera
-            }
-            try swapInput(to: lens.device)
-            chosen = lens
         } catch {
             session.commitConfiguration()
             throw error
@@ -431,6 +466,9 @@ final class CameraModel: NSObject, ObservableObject {
                 self.maxZoomFactor = maxZoom
                 self.supportsProRAW = self.proRAWFormat() != nil
             }
+            // Raw format availability can change with the lens (and can settle
+            // a moment after the configuration is committed); re-check.
+            self.refreshProRAWSupport()
         }
     }
 
@@ -480,6 +518,12 @@ final class CameraModel: NSObject, ObservableObject {
             if device.isFocusPointOfInterestSupported {
                 device.focusPointOfInterest = CGPoint(x: x, y: y)
                 if device.isFocusModeSupported(.autoFocus) {
+                    // Re-assigning `.autoFocus` while already in single-shot
+                    // focus is a no-op on some devices; step through continuous
+                    // first so every tap starts a fresh focus scan.
+                    if device.focusMode == .autoFocus || device.focusMode == .locked {
+                        device.focusMode = .continuousAutoFocus
+                    }
                     device.focusMode = .autoFocus
                 } else if device.isFocusModeSupported(.continuousAutoFocus) {
                     device.focusMode = .continuousAutoFocus
@@ -488,6 +532,9 @@ final class CameraModel: NSObject, ObservableObject {
             if device.isExposurePointOfInterestSupported {
                 device.exposurePointOfInterest = CGPoint(x: x, y: y)
                 if device.isExposureModeSupported(.autoExpose) {
+                    if device.exposureMode == .autoExpose || device.exposureMode == .locked {
+                        device.exposureMode = .continuousAutoExposure
+                    }
                     device.exposureMode = .autoExpose
                 } else if device.isExposureModeSupported(.continuousAutoExposure) {
                     device.exposureMode = .continuousAutoExposure

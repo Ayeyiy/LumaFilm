@@ -6,23 +6,19 @@ import SwiftUI
 /// Live viewfinder. An `MTKView` pulls the newest camera frame from
 /// `PreviewFrameStore` on every display refresh, runs it through the same
 /// `RenderPipeline` used for exports and draws it aspect-fit on a dark canvas.
+/// Tap-to-focus is handled by a SwiftUI tap layer in `CameraScreen` above this
+/// view, so the UIKit view deliberately stays free of gesture handling.
 struct CameraPreviewView: UIViewRepresentable {
     let store: PreviewFrameStore
-    var onTap: (CGPoint, CGSize) -> Void = { _, _ in }
 
     func makeUIView(context: Context) -> MetalPreviewView {
-        let view = MetalPreviewView(store: store)
-        view.onTap = onTap
-        return view
+        MetalPreviewView(store: store)
     }
 
-    func updateUIView(_ uiView: MetalPreviewView, context: Context) {
-        uiView.onTap = onTap
-    }
+    func updateUIView(_ uiView: MetalPreviewView, context: Context) {}
 }
 
 final class MetalPreviewView: MTKView {
-    var onTap: ((CGPoint, CGSize) -> Void)?
     private let renderer: PreviewRenderer
 
     init(store: PreviewFrameStore) {
@@ -39,17 +35,11 @@ final class MetalPreviewView: MTKView {
         clearColor = canvas
         isOpaque = true
         backgroundColor = UIColor(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 15.0 / 255.0, alpha: 1)
-        isUserInteractionEnabled = true
+        isUserInteractionEnabled = false
     }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesEnded(touches, with: event)
-        guard let touch = touches.first else { return }
-        onTap?(touch.location(in: self), bounds.size)
     }
 }
 
@@ -80,7 +70,9 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         let drawableSize = view.drawableSize
         guard drawableSize.width > 1, drawableSize.height > 1, let drawable = view.currentDrawable else { return }
 
-        let source = CIImage(cvPixelBuffer: snapshot.buffer)
+        // Tag the BGRA camera buffer as sRGB so the pipeline linearises it the
+        // same way it does for imported photos / captured stills.
+        let source = CIImage(cvPixelBuffer: snapshot.buffer, options: [.colorSpace: colorSpace])
         let output = RenderPipeline.processPreview(
             source,
             settings: snapshot.settings,
@@ -107,6 +99,12 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
             bounds: CGRect(origin: .zero, size: drawableSize),
             colorSpace: colorSpace
         )
+        // Keep the frame's CVPixelBuffer alive until the GPU has finished with
+        // it; otherwise the capture pool can recycle and overwrite the buffer
+        // while the render is still in flight.
+        commandBuffer.addCompletedHandler { _ in
+            withExtendedLifetime(snapshot) {}
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }

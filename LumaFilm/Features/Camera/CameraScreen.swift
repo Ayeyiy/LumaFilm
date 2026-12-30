@@ -176,8 +176,20 @@ struct CameraScreen: View {
 
     private func viewfinderContent(size: CGSize) -> some View {
         ZStack {
-            CameraPreviewView(store: camera.previewStore) { location, _ in
-                handleTap(at: location, in: size)
+            CameraPreviewView(store: camera.previewStore)
+
+            // Tap-to-focus layer: sits directly above the preview so taps always
+            // reach focus handling (UIKit touchesEnded inside an
+            // UIViewRepresentable can be swallowed by SwiftUI gesture hosts).
+            // The lens / zoom / grid / reticle layers are added later in the
+            // ZStack, so buttons keep their own hit areas and decorative
+            // overlays stay non-interactive.
+            if camera.status == .running {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 1, coordinateSpace: .local) { location in
+                        handleTap(at: location, in: size)
+                    }
             }
 
             if showGrid && camera.status == .running {
@@ -192,6 +204,7 @@ struct CameraScreen: View {
             if camera.status == .running {
                 lookBadgeOverlay
                 bottomOverlay
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
 
             statusOverlay

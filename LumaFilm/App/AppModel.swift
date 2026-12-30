@@ -48,6 +48,13 @@ final class AppModel: ObservableObject {
         let available = Set(library.allLookIDs)
         if let id = loaded.primaryLookID, !available.contains(id) { loaded.primaryLookID = nil }
         if let id = loaded.secondaryLookID, !available.contains(id) { loaded.secondaryLookID = nil }
+        // Migration: builds before 1.0.3 kept the film texture (grain /
+        // halation / vignette / exposure trim) active in "原片" mode. "原片"
+        // now means an untouched camera feed, so normalise a persisted
+        // no-LUT look to fully neutral.
+        if loaded.primaryLookID == nil, loaded.secondaryLookID == nil {
+            loaded = .neutral
+        }
         cameraSettings = loaded
 
         // Re-publish child model changes through the environment object so that
@@ -73,18 +80,35 @@ final class AppModel: ObservableObject {
 
     /// Selects a LUT (or `nil` for "Original") as the viewfinder's primary look,
     /// applying the bake's tuned intensity and exposure trim.
+    ///
+    /// "原片 / Original" is a true straight-out-of-camera mode: it clears the LUT
+    /// *and* every tonal / texture adjustment (exposure trim, contrast, grain,
+    /// halation, vignette …) so the viewfinder shows the untouched camera feed.
+    /// Picking a film again restores the default film texture when none is set,
+    /// so switching 原片 → 胶片 keeps the film look's grain / halation / vignette.
     func chooseLookForCamera(_ id: String?) {
         guard let id else {
-            cameraSettings.primaryLookID = nil
+            cameraSettings = .neutral
             return
         }
-        cameraSettings.primaryLookID = id
-        if let look = library.look(for: id) {
-            cameraSettings.primaryIntensity = look.defaultIntensity
-            cameraSettings.exposure = look.defaultExposure
-        } else if library.isUserLUT(id), library.cube(for: id) != nil {
-            cameraSettings.primaryIntensity = 1.0
+        var next = cameraSettings
+        let defaults = LookSettings.cameraDefault
+        if next.grain <= 0.001 && next.halation <= 0.001 && next.vignette <= 0.001 {
+            next.grain = defaults.grain
+            next.grainSize = defaults.grainSize
+            next.halation = defaults.halation
+            next.halationThreshold = defaults.halationThreshold
+            next.halationRadius = defaults.halationRadius
+            next.vignette = defaults.vignette
         }
+        next.primaryLookID = id
+        if let look = library.look(for: id) {
+            next.primaryIntensity = look.defaultIntensity
+            next.exposure = look.defaultExposure
+        } else if library.isUserLUT(id), library.cube(for: id) != nil {
+            next.primaryIntensity = 1.0
+        }
+        cameraSettings = next
     }
 
     /// Applies a saved formula in the viewfinder. Geometry (rotation, flip,

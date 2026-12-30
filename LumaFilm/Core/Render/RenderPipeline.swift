@@ -288,6 +288,18 @@ enum RenderPipeline {
 
     /// Monochrome grain: uniform noise is softened to the requested grain size,
     /// centred on neutral grey and blended with soft light (neutral = no-op).
+    ///
+    /// `CIRandomGenerator` emits four *independent* random channels, alpha
+    /// included, and Core Image treats every filter image as premultiplied.
+    /// Running that raw noise through `CIColorMatrix` (forcing alpha to 1) is
+    /// not safe: the premultiplied colour channels are still `rgb = random ×
+    /// random alpha`, and any unpremultiply in the graph divides by a value
+    /// that can be close to zero, which explodes into heavy black / coloured
+    /// speckle. Flatten the noise over opaque black with `CISourceOverCompositing`
+    /// first — that yields an opaque image (alpha = 1) whose RGB is the raw
+    /// random value in [0, 1] with no division anywhere. Every stage after this
+    /// point keeps alpha at 1 and RGB inside [0, 1], so the soft-light blend is
+    /// provably bounded.
     static func applyGrain(
         _ image: CIImage,
         amount: Double,
@@ -297,32 +309,36 @@ enum RenderPipeline {
     ) -> CIImage {
         guard let noise = CIFilter(name: "CIRandomGenerator")?.outputImage?.cropped(to: extent) else { return image }
 
-        // CIRandomGenerator emits four independent random channels, including
-        // alpha. Core Image works with premultiplied alpha, so passing that
-        // random alpha through (inputAVector.w = 1) makes downstream blend
-        // filters divide the grain colour by a near-zero alpha and explode into
-        // heavy coloured speckle. Force alpha to a solid 1 in both matrices.
-        var grain = noise.applyingFilter("CIColorMatrix", parameters: [
+        // Flatten over opaque black: out.rgb = noise.rgb (bounded [0, 1]), out.a = 1.
+        let black = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: extent)
+        let opaqueNoise = noise.applyingFilter("CISourceOverCompositing", parameters: [
+            kCIInputBackgroundImageKey: black,
+        ])
+
+        // Collapse to a single grey channel (the red channel); alpha is already 1.
+        var grain = opaqueNoise.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
             "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
             "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
         ])
         let blurRadius = max(0.2, (0.3 + CGFloat(min(max(size, 0), 1)) * 1.5) * max(referenceScale, 0.04))
         grain = grain
             .applyingFilter("CIGaussianBlur", parameters: ["inputRadius": blurRadius])
             .cropped(to: extent)
 
+        // Centre the [0, 1] noise on neutral 0.5 and scale it to the requested
+        // strength: range [0.5 − k/2, 0.5 + k/2] with k = amount × 0.55.
         let strength = CGFloat(min(max(amount, 0), 1)) * 0.55
         let bias = 0.5 * (1 - strength)
         let layer = grain.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
             "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),
             "inputBVector": CIVector(x: 0, y: 0, z: strength, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 1),
-        ])
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0),
+        ]).cropped(to: extent)
         return layer
             .applyingFilter("CISoftLightBlendMode", parameters: [kCIInputBackgroundImageKey: image])
             .cropped(to: extent)
