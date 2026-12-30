@@ -699,8 +699,16 @@ final class CameraModel: NSObject, ObservableObject {
         stops.append(1.0)
         stops.append(2.0)
         if position == .back, let tele = factors.last(where: { $0 >= 1.9 }) {
-            stops.append(tele)
-            stops.append(tele * 2.0)
+            // A 2× telephoto duplicates the 2× main crop; keep its 2× crop
+            // (4×) but never emit a stop twice — the strip keys pills by value
+            // and the log ruler needs strictly increasing stop positions.
+            if let last = stops.last, tele - last > 0.001 {
+                stops.append(tele)
+            }
+            let teleCrop = tele * 2.0
+            if let last = stops.last, teleCrop - last > 0.001 {
+                stops.append(teleCrop)
+            }
         }
         return stops
     }

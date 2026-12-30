@@ -292,6 +292,55 @@ struct FocusReticle: View {
 
 // MARK: - Zoom control
 
+/// Geometry of the stop row read as a logarithmic zoom ruler: each pill centre
+/// is anchored at its stop's log2(zoom), neighbouring pills are joined linearly
+/// and the outer segments extrapolate. Moving the finger by one pill pitch
+/// changes zoom by exactly the log step printed on the pills crossed, so the
+/// mapping stays aligned for any stop list (two stops on the front camera,
+/// 0.5–8×, or a 5× telephoto with unequal log gaps).
+private struct ZoomStopScale {
+    static let spacing: CGFloat = 8
+
+    let logStops: [Double]
+    let centers: [Double]
+    let minLog: Double
+    let maxLog: Double
+
+    init(stops: [Double], width: Double) {
+        let logs = stops.map { log2(max($0, 0.0001)) }
+        let count = stops.count
+        let spacing = Double(Self.spacing)
+        let usable = width - spacing * Double(max(count - 1, 0))
+        let pill = max(usable / Double(max(count, 1)), 1)
+        let pitch = pill + spacing
+        self.logStops = logs
+        self.centers = (0..<count).map { pill / 2 + Double($0) * pitch }
+        self.minLog = logs.first ?? 0
+        self.maxLog = logs.last ?? 0
+    }
+
+    /// log2(zoom) corresponding to a horizontal position in the row.
+    func logPosition(at x: Double) -> Double {
+        let count = logStops.count
+        guard count > 1 else { return logStops.first ?? 0 }
+        if x <= centers[0] {
+            let slope = (logStops[1] - logStops[0]) / max(centers[1] - centers[0], 0.001)
+            return logStops[0] + (x - centers[0]) * slope
+        }
+        let last = count - 1
+        if x >= centers[last] {
+            let slope = (logStops[last] - logStops[last - 1]) / max(centers[last] - centers[last - 1], 0.001)
+            return logStops[last] + (x - centers[last]) * slope
+        }
+        for index in 0..<last where x <= centers[index + 1] {
+            let span = max(centers[index + 1] - centers[index], 0.001)
+            let t = (x - centers[index]) / span
+            return logStops[index] + (logStops[index + 1] - logStops[index]) * t
+        }
+        return logStops[last]
+    }
+}
+
 /// Stepless zoom control: fixed stops (0.5×, 1×, 2×, 4×, 8× on a triple-camera
 /// iPhone) sit in a row; tapping one jumps straight to it and dragging across
 /// the row scrubs continuous zoom in between. Pinching the viewfinder drives
@@ -302,16 +351,25 @@ struct ZoomControl: View {
     let onSelect: (Double) -> Void
     let onScrub: (Double) -> Void
 
-    @State private var tickedStop: Double?
-    /// Zoom captured when the current scrub began; dragging adjusts relative to
-    /// this anchor so the gesture never jumps to the finger's absolute position.
-    @State private var scrubStartZoom: Double?
+    @State private var tickedStopIndex: Int?
+    /// log2 of the zoom while a scrub is in flight. The scrub integrates the
+    /// ruler's log delta incrementally from `scrubLastX`, so hitting the ends
+    /// never leaves a dead zone and the first event can anchor at the finger
+    /// without jumping (the drag has already travelled `minimumDistance`).
+    @State private var scrubLog: Double?
+    @State private var scrubLastX: Double?
+    /// `startLocation.x` of the drag currently tracked, so a new drag always
+    /// re-anchors even if the previous gesture was cancelled without onEnded.
+    @State private var scrubStartX: Double?
 
+    /// `zoom` is stored at 0.01× resolution and stops are one-decimal values,
+    /// so exact equality marks "on a stop" — the same condition under which
+    /// the readout text equals the pill label.
     private var activeStop: Double? {
-        stops.first { abs($0 - zoom) < 0.02 }
+        stops.first { abs($0 - zoom) < 0.005 }
     }
 
-    private var isScrubbing: Bool { scrubStartZoom != nil }
+    private var isScrubbing: Bool { scrubLog != nil }
 
     private var showsReadout: Bool {
         isScrubbing || activeStop == nil
@@ -321,7 +379,7 @@ struct ZoomControl: View {
         VStack(spacing: 6) {
             // Fixed-height slot: showing the live value while scrubbing must
             // never push the stop row around under the user's finger.
-            Text(Fmt.zoom(zoom))
+            Text(Fmt.zoomLive(zoom))
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(Palette.amber)
                 .padding(.horizontal, 9)
@@ -351,19 +409,20 @@ struct ZoomControl: View {
 
     private var rowContent: some View {
         GeometryReader { geo in
-            HStack(spacing: 8) {
+            let scale = ZoomStopScale(stops: stops, width: Double(max(geo.size.width, 1)))
+            HStack(spacing: ZoomStopScale.spacing) {
                 ForEach(stops, id: \.self) { stop in
                     stopButton(stop)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
-            .simultaneousGesture(scrubGesture(width: max(geo.size.width, 1)))
+            .simultaneousGesture(scrubGesture(scale: scale))
         }
     }
 
     private func stopButton(_ stop: Double) -> some View {
-        let selected = abs(stop - zoom) < 0.02
+        let selected = abs(stop - zoom) < 0.005
         return Button {
             onSelect(stop)
         } label: {
@@ -382,41 +441,62 @@ struct ZoomControl: View {
         .accessibilityLabel(Text(L("变焦 \(Fmt.zoom(stop))", "Zoom \(Fmt.zoom(stop))")))
     }
 
-    /// Relative stepless zoom: the horizontal travel of the finger — not where
-    /// it touches the row — drives the zoom. The full row width spans the whole
-    /// range (four octaves on a triple-camera iPhone: 0.5 → 1 → 2 → 4 → 8), so
-    /// sliding past the 1× pill by ~one slot lands on 2×, and releasing between
-    /// stops leaves the zoom there. Taps on a pill still snap to it.
-    private func scrubGesture(width: CGFloat) -> some Gesture {
+    /// Relative stepless zoom on a log ruler. Horizontal travel of the finger —
+    /// not where it touches the row — moves zoom: every event converts the
+    /// travelled segment through `scale`, so sliding across one pill pitch
+    /// changes zoom by that pill's log step (×2 for 1×→2× on a 0.5–8× strip,
+    /// 1.32 octaves for 2×→5× on a 5× tele), independent of where the drag
+    /// started. Releasing leaves the zoom between stops; taps on a pill snap.
+    private func scrubGesture(scale: ZoomStopScale) -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .local)
             .onChanged { value in
-                guard let first = stops.first, let last = stops.last, last > first, width > 1 else { return }
-                let base = scrubStartZoom ?? zoom
-                if scrubStartZoom == nil { scrubStartZoom = base }
-                let octaves = max(log2(last / first), 0.01)
-                let pointsPerOctave = max(Double(width) / octaves, 24)
-                let delta = Double(value.translation.width) / pointsPerOctave
-                let target = min(max(base * pow(2.0, delta), first), last)
-                onScrub(target)
-                tickIfNeeded(target)
+                guard scale.logStops.count > 1 else { return }
+                let x = Double(value.location.x)
+                let startX = Double(value.startLocation.x)
+                guard let previousLog = scrubLog, let previousX = scrubLastX,
+                      let trackedStartX = scrubStartX, abs(trackedStartX - startX) < 0.5 else {
+                    // First event of a drag: the finger has already moved the
+                    // minimum distance. Anchor here so nothing jumps.
+                    scrubLog = min(max(log2(max(zoom, 0.0001)), scale.minLog), scale.maxLog)
+                    scrubLastX = x
+                    scrubStartX = startX
+                    return
+                }
+                scrubLastX = x
+                let delta = scale.logPosition(at: x) - scale.logPosition(at: previousX)
+                let logZoom = min(max(previousLog + delta, scale.minLog), scale.maxLog)
+                scrubLog = logZoom
+                guard logZoom != previousLog else { return }
+                onScrub(pow(2.0, logZoom))
+                tickIfNeeded(from: previousLog, to: logZoom)
             }
             .onEnded { _ in
-                scrubStartZoom = nil
-                tickedStop = nil
+                scrubLog = nil
+                scrubLastX = nil
+                scrubStartX = nil
+                tickedStopIndex = nil
             }
     }
 
-    /// Haptic tick as the scrub enters a fixed stop; re-armed after leaving it.
-    private func tickIfNeeded(_ target: Double) {
-        guard let nearest = stops.min(by: { abs($0 - target) < abs($1 - target) }) else { return }
-        let distance = abs(nearest - target) / nearest
-        if distance < 0.03 {
-            if tickedStop != nearest {
-                tickedStop = nearest
-                Haptics.selection()
+    /// Haptic tick when the scrub crosses a fixed stop, measured in log space
+    /// so the feel is identical at 0.5× and 8×; re-armed once the zoom moves
+    /// 0.04 octave away from the stop that ticked.
+    private func tickIfNeeded(from previousLog: Double, to logZoom: Double) {
+        guard !stops.isEmpty else { return }
+        let logs = stops.map { log2(max($0, 0.0001)) }
+        if let index = tickedStopIndex, index < logs.count, abs(logs[index] - logZoom) > 0.04 {
+            tickedStopIndex = nil
+        }
+        let crossed = logs.indices
+            .filter { index in
+                let stopLog = logs[index]
+                return (previousLog < stopLog && logZoom >= stopLog)
+                    || (previousLog > stopLog && logZoom <= stopLog)
             }
-        } else if let tickedStop, abs(tickedStop - target) / tickedStop > 0.05 {
-            self.tickedStop = nil
+            .min { abs(logs[$0] - logZoom) < abs(logs[$1] - logZoom) }
+        if let crossed, tickedStopIndex != crossed {
+            tickedStopIndex = crossed
+            Haptics.selection()
         }
     }
 }

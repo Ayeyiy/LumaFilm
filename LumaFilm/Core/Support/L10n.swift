@@ -39,6 +39,20 @@ enum Fmt {
         return String(format: "%.1f×", rounded)
     }
 
+    /// Live zoom readout. Mirrors the stored 0.01× resolution and drops
+    /// trailing zeros ("1×", "1.5×", "2.04×"), so it matches the fixed stop
+    /// labels exactly whenever the zoom sits on a stop.
+    static func zoomLive(_ value: Double) -> String {
+        let rounded = (value * 100).rounded() / 100
+        if abs(rounded - rounded.rounded()) < 0.001 {
+            return "\(Int(rounded.rounded()))×"
+        }
+        var text = String(format: "%.2f", rounded)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text + "×"
+    }
+
     static func percent(_ value: Double) -> String {
         "\(Int((value * 100).rounded()))%"
     }
