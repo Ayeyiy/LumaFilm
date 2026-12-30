@@ -17,8 +17,8 @@ enum PhotoExporter {
             case .encodeFailed:
                 return L("图片编码失败。", "The image could not be encoded.")
             case .permissionDenied:
-                return L("没有写入相册的权限，请在系统设置中允许 LumaFilm 添加照片。",
-                         "No permission to add photos. Allow LumaFilm to add photos in Settings.")
+                return L("没有访问相册的权限，请在系统设置中允许 LumaFilm 访问照片。",
+                         "No permission to access Photos. Allow LumaFilm to access Photos in Settings.")
             case .saveFailed(let message):
                 return L("保存到相册失败：\(message)", "Saving to Photos failed: \(message)")
             case .renderFailed:
@@ -46,7 +46,33 @@ enum PhotoExporter {
         return output as Data
     }
 
-    /// Requests add-only access and stores one photo resource.
+    /// Photo library access level LumaFilm uses. The darkroom reads the library
+    /// and every save path writes to it, so the app declares read-write access:
+    /// per Apple's guidance an app that reads and writes only declares
+    /// `NSPhotoLibraryUsageDescription` and requests `.readWrite` (declaring the
+    /// add-only key alongside it leaves the system showing "Add Photos Only").
+    static func authorizationStatus() -> PHAuthorizationStatus {
+        PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    }
+
+    /// Prompts for full access the first time and reports the resulting status.
+    @discardableResult
+    static func requestAccess() async -> PHAuthorizationStatus {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status == .notDetermined {
+            return await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        return status
+    }
+
+    private static func ensureAuthorized() async throws {
+        let status = await requestAccess()
+        guard status == .authorized || status == .limited else {
+            throw ExportError.permissionDenied
+        }
+    }
+
+    /// Requests access and stores one photo resource.
     static func saveToPhotoLibrary(data: Data, format: ExportFormat, creationDate: Date = Date()) async throws {
         try await saveToPhotoLibrary(data: data, uniformTypeIdentifier: format.utType.identifier, creationDate: creationDate)
     }
@@ -54,10 +80,7 @@ enum PhotoExporter {
     /// Lower-level variant used when saving an untouched original capture whose
     /// UTI is detected from the file data itself.
     static func saveToPhotoLibrary(data: Data, uniformTypeIdentifier: String?, creationDate: Date = Date()) async throws {
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            throw ExportError.permissionDenied
-        }
+        try await ensureAuthorized()
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
@@ -77,10 +100,7 @@ enum PhotoExporter {
     /// again. Used by the darkroom export to write the original ProRAW / RAW DNG
     /// to Photos byte-for-byte.
     static func saveFileToPhotoLibrary(url: URL, uniformTypeIdentifier: String?, creationDate: Date = Date()) async throws {
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            throw ExportError.permissionDenied
-        }
+        try await ensureAuthorized()
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()

@@ -1,7 +1,10 @@
+import Photos
 import SwiftUI
+import UIKit
 
 struct SettingsScreen: View {
     @EnvironmentObject private var app: AppModel
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("capture.preferProRAW") private var preferProRAW = true
     @AppStorage("capture.outputFormat") private var outputFormatRaw = ExportFormat.jpeg.rawValue
     @AppStorage("capture.keepOriginal") private var keepOriginal = true
@@ -9,6 +12,7 @@ struct SettingsScreen: View {
 
     @State private var showLicenses = false
     @State private var toastText: String?
+    @State private var photoAccess: PHAuthorizationStatus = PhotoExporter.authorizationStatus()
 
     private var manifest: LUTManifest? { app.library.manifest }
 
@@ -24,6 +28,7 @@ struct SettingsScreen: View {
 
                     shootingSection
                     cameraSection
+                    photoAccessSection
                     aboutSection
                     privacySection
                     footer
@@ -42,6 +47,15 @@ struct SettingsScreen: View {
         }
         .sheet(isPresented: $showLicenses) {
             LicensesScreen()
+        }
+        .onAppear {
+            photoAccess = PhotoExporter.authorizationStatus()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Coming back from system Settings: reflect the level the user picked.
+            if phase == .active {
+                photoAccess = PhotoExporter.authorizationStatus()
+            }
         }
     }
 
@@ -181,13 +195,100 @@ struct SettingsScreen: View {
         }
     }
 
+    private var photoAccessSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("权限", "Permissions"))
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("照片图库访问", "Photo library access"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Palette.textPrimary)
+                    Text(photoAccessDetail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                if photoAccess == .authorized {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(L("完全访问", "Full access"))
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(Palette.amber)
+                } else {
+                    Button(action: handlePhotoAccess) {
+                        Text(photoAccessButtonTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Palette.amber)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Palette.raised))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .cardBackground(cornerRadius: 18)
+        }
+    }
+
+    private var photoAccessDetail: String {
+        switch photoAccess {
+        case .authorized:
+            return L("已开启完全访问：可读取相册照片，并把胶片成片与原始文件保存回相册。",
+                     "Full access enabled: LumaFilm can read library photos and save film renders and originals back to Photos.")
+        case .limited:
+            return L("当前为受限访问：只能读取你选定的照片，仍可保存成片。可在系统设置中改为「完全访问」。",
+                     "Limited access: only the photos you selected can be read; saving still works. Switch to Full Access in Settings.")
+        case .denied, .restricted:
+            return L("未授权：请点右侧按钮，在系统设置 → 隐私与安全性 → 照片中允许 LumaFilm 访问。",
+                     "Not allowed: open Settings, then Privacy & Security > Photos, and allow LumaFilm access.")
+        case .notDetermined:
+            return L("尚未选择：开启后可在暗房读取相册照片编辑，并把成片与原始文件保存回相册。",
+                     "Not chosen yet: enable full access to read library photos for editing and save renders and originals back to Photos.")
+        @unknown default:
+            return ""
+        }
+    }
+
+    private var photoAccessButtonTitle: String {
+        photoAccess == .notDetermined ? L("开启完全访问", "Enable full access") : L("打开系统设置", "Open Settings")
+    }
+
+    private func handlePhotoAccess() {
+        switch photoAccess {
+        case .notDetermined:
+            Task {
+                let status = await PhotoExporter.requestAccess()
+                await MainActor.run {
+                    photoAccess = status
+                    switch status {
+                    case .authorized:
+                        flashToast(L("已开启照片图库完全访问", "Full photo library access enabled"))
+                    case .limited:
+                        flashToast(L("已开启受限访问，可在系统设置中改为完全访问", "Limited access enabled; switch to Full Access in Settings"))
+                    default:
+                        flashToast(L("未获得照片访问权限", "Photo access was not granted"))
+                    }
+                }
+            }
+        default:
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        }
+    }
+
     private var privacySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle(L("隐私", "Privacy"))
             VStack(alignment: .leading, spacing: 8) {
                 privacyLine("iphone.and.arrow.forward", L("不联网、不统计、不追踪，应用内没有任何网络请求代码。", "No networking, analytics or tracking code is included."))
                 privacyLine("internaldrive", L("导入的 LUT、保存的配方与取景设置都只保存在本机。", "Imported LUTs, saved formulas and viewfinder settings stay on this device."))
-                privacyLine("photo", L("只有你按下快门或点击导出时，成片才会写入系统相册，且不附带位置信息。", "Photos are written to the library only when you shoot or export, without location metadata."))
+                privacyLine("photo", L("成片只在你按下快门或点击导出时写入相册，且不附带位置信息；相册中的照片只会在你主动选取时于本机读取，绝不上传。", "Photos are written to the library only when you shoot or export, without location metadata. Library photos are read on-device only when you pick them, and are never uploaded."))
                 privacyLine("camera", L("相机权限仅用于实时取景与拍摄，画面不会离开设备。", "Camera access is used only for the live viewfinder and capture; frames never leave the device."))
             }
             .padding(14)

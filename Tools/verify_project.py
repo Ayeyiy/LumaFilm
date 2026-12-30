@@ -189,7 +189,7 @@ def check_info_plist() -> None:
         return
     required = [
         "CFBundleDisplayName", "CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion",
-        "NSCameraUsageDescription", "NSPhotoLibraryAddUsageDescription", "NSPhotoLibraryUsageDescription",
+        "NSCameraUsageDescription", "NSPhotoLibraryUsageDescription",
         "UILaunchScreen", "UISupportedInterfaceOrientations",
     ]
     for key in required:
@@ -197,9 +197,14 @@ def check_info_plist() -> None:
             fail(f"Info.plist: missing {key}")
     if info.get("UISupportedInterfaceOrientations") != ["UIInterfaceOrientationPortrait"]:
         fail("Info.plist: orientations should be portrait-only")
-    for key in ("NSCameraUsageDescription", "NSPhotoLibraryAddUsageDescription", "NSPhotoLibraryUsageDescription"):
+    for key in ("NSCameraUsageDescription", "NSPhotoLibraryUsageDescription"):
         if not str(info.get(key, "")).strip():
             fail(f"Info.plist: empty usage description {key}")
+    # PhotoKit rule: an app that reads and writes requests .readWrite and declares
+    # only NSPhotoLibraryUsageDescription. Keeping the add-only key too makes iOS
+    # offer "Add Photos Only" (and hides "Full Access") in Settings.
+    if "NSPhotoLibraryAddUsageDescription" in info:
+        fail("Info.plist: remove NSPhotoLibraryAddUsageDescription (read-write apps declare only NSPhotoLibraryUsageDescription)")
 
     privacy = plistlib.loads((RES / "PrivacyInfo.xcprivacy").read_bytes())
     if privacy.get("NSPrivacyTracking") is not False:

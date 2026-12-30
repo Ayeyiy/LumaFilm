@@ -97,7 +97,7 @@
 
 1. 用 Xcode 打开 `LumaFilm.xcodeproj`，Scheme 选择 `LumaFilm`。
 2. 真机运行：在 target → Signing & Capabilities 里选择你的开发团队，并把 `PRODUCT_BUNDLE_IDENTIFIER`（默认 `com.lumafilm.app`）改成自己的唯一标识。
-3. 运行。首次进入相机页会请求相机权限；首次保存时请求「仅添加」相册权限。
+3. 运行。首次进入相机页会请求相机权限；首次保存或首次在「设置 → 照片图库访问」点「开启完全访问」时请求照片图库的完全访问权限（`NSPhotoLibraryUsageDescription` + `.readWrite`，系统弹窗里选择「完全访问」即可；之后可随时在 设置 → 隐私与安全性 → 照片 中改回「受限访问」）。
 4. 模拟器可以浏览界面与导入照片，但**没有摄像头**（相机页会显示不可用提示）。
 
 命令行构建（模拟器，无需签名）：
@@ -306,6 +306,7 @@ python Tools/gen_xcodeproj.py --check # 工程文件是否最新
 - **ProRAW 的机型限制**：只有 iPhone 12 Pro 及后续 Pro 机型的受支持镜头（主摄，部分机型长焦）能拍 ProRAW；超广角、长焦（视机型）、前置镜头与 iPad / 非 Pro 机型会自动回退到标准 HEIC / JPEG 拍摄，顶部的 `ProRAW` 徽标会变成灰色「标准」。Bayer RAW（非 Pro 机型）未做单独适配。
 - **ProRAW 闪光灯为 12 MP**：ProRAW 支持闪光灯（`AVCapturePhotoSettings(rawPixelFormatType:)` 同样写入 `flashMode`，与系统相机一致，闪光融合走 12 MP 管线）。分辨率按选择栏的档位请求（`CaptureRequest.targetMegapixels`，0 = 最大档）：`闪光 关闭` 时 ProRAW 12 / 48 MP 均可；`闪光 开启` 时强制 ProRAW 12 MP 档（4032×3024，徽标显示 `ProRAW 12`，DNG 约 25 MB）；`闪光 自动` 仍按所选档位请求，系统判定不闪光时按所选档交付、触发闪光时由管线降为 12 MP。标准拍摄提供 12 / 24 MP 两档（`24 MP` 为多帧融合档，48 MP 档位保留给 ProRAW）。
 - **HDR 的限制**：机内 HDR 仅支持标准（HEIC / JPEG）格式且固定 **12 MP**（`AVCapturePhotoBracketSettings` 使用 12 MP 最小档）；不支持闪光灯（包围拍摄与闪光互斥，系统会抛异常），开启 HDR 时闪光会被锁为关闭；不支持与 ProRAW 同用（48 MP DNG 不参与包围）；取景器实时预览不显示 HDR 效果，融合只在按下快门后的成片 / 回看中生效；−2 / 0 / +2 EV 三帧顺序曝光，若拍摄时有明显运动（行人、树叶、手抖幅度过大）可能出现轻微重影，Vision 平移配准只补偿整帧平移、不处理局部运动；高光回收上限约 2 档（基准曝光下已完全溢出的极亮区域仍为白）。
+- **照片图库权限**：LumaFilm 以读写级别声明相册权限（只保留 `NSPhotoLibraryUsageDescription`，不再声明 `NSPhotoLibraryAddUsageDescription`）。按 Apple 的 PhotoKit 规则，同时声明两个键并只请求 `.addOnly` 会让系统把应用归为「仅添加照片」，系统设置里就不会出现「完全访问」选项；现在保存成片与原始文件走同一个 `.readWrite` 授权，首次保存会弹出「允许完全访问 / 受限访问 / 不允许」三选一；选「完全访问」后系统设置中的 照片 → LumaFilm 会显示 `无 / 受限访问 / 完全访问`，可在应用内「设置 → 权限 → 照片图库访问」查看当前状态或打开系统设置。受限访问下保存成片仍然可用（新照片自动加入受限选择），只是应用只能读取你选定的照片。
 - **暗房导出原始文件的前提**：只有导入的照片本身是 RAW / ProRAW DNG 时才有「原始文件」选项；从相册选图若被系统转码成 JPEG / HEIC，就无法再取回 DNG，建议从「文件」导入原始 DNG。
 - **ProRAW 开发方式**：DNG 通过 `CIRAWFilter` 以默认（as-shot）观感解码后再进入 LUT 管线，等同于「相机直出的观感 + 胶片 LUT + 质感」；未暴露 RAW 的白平衡 / 曝光 / 降噪等参数。ProRAW 文件较大（约 10–40 MB/张），连拍与保存比标准拍摄慢。
 - **裁剪为居中裁剪**：不支持拖动裁剪框与自由角度校正（提供 90° 旋转、水平翻转与 6 种画幅比例）。
