@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import CoreMedia
 import UIKit
 
 /// One physical camera lens offered as a viewfinder zoom choice.
@@ -85,6 +86,13 @@ final class CameraModel: NSObject, ObservableObject {
     @Published private(set) var flashSetting: FlashSetting = .auto
     /// True when the current lens can capture Apple ProRAW (Pro iPhones, main lens).
     @Published private(set) var supportsProRAW = false
+    /// Resolution the next ProRAW shot will use on the active lens: 48 on the
+    /// 48 MP lenses of an iPhone 16/17/18 Pro, 12 on the front camera or a 12 MP
+    /// telephoto. Zero until the session has resolved its active format.
+    @Published private(set) var rawCaptureMegapixels = 0
+    /// Resolution the next standard (HEIC / JPEG) shot will use: 24 on a Pro
+    /// iPhone's 24 MP fused output, 12 on 12 MP lenses.
+    @Published private(set) var standardCaptureMegapixels = 0
     @Published private(set) var isCapturing = false
     @Published private(set) var lastCapture: CapturedReview?
     @Published var errorMessage: String?
@@ -180,6 +188,10 @@ final class CameraModel: NSObject, ObservableObject {
                 if !self.session.isRunning {
                     self.session.startRunning()
                 }
+                // startRunning() can settle the active format and the ProRAW
+                // pixel formats; make sure the output ceiling matches before
+                // publishing what the next shot will request.
+                self.refreshCaptureSpec()
                 let state = self.currentStateSnapshot()
                 self.publish {
                     self.status = .running
@@ -208,19 +220,24 @@ final class CameraModel: NSObject, ObservableObject {
         let maxZoom: Double
         let zoomStops: [Double]
         let supportsProRAW: Bool
+        let rawMegapixels: Int
+        let standardMegapixels: Int
     }
 
     private func currentStateSnapshot() -> LensState {
         let position = activeDevice?.position ?? .back
         let list = Self.discoverLenses(position: position)
         let stops = Self.zoomStops(for: list, position: position)
+        let spec = captureSpec()
         return LensState(
             lenses: list,
             selectedID: activeDevice?.uniqueID,
             position: position,
             maxZoom: stops.last ?? 1.0,
             zoomStops: stops,
-            supportsProRAW: proRAWFormat() != nil
+            supportsProRAW: proRAWFormat() != nil,
+            rawMegapixels: spec.rawMegapixels,
+            standardMegapixels: spec.standardMegapixels
         )
     }
 
@@ -232,6 +249,8 @@ final class CameraModel: NSObject, ObservableObject {
         maxZoomFactor = state.maxZoom
         zoomStops = state.zoomStops
         supportsProRAW = state.supportsProRAW
+        rawCaptureMegapixels = state.rawMegapixels
+        standardCaptureMegapixels = state.standardMegapixels
     }
 
     /// The Apple ProRAW pixel format for the active lens, or nil when the lens
@@ -240,6 +259,89 @@ final class CameraModel: NSObject, ObservableObject {
         guard photoOutput.isAppleProRAWSupported, photoOutput.isAppleProRAWEnabled else { return nil }
         return photoOutput.availableRawPhotoPixelFormatTypes.first {
             AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+        }
+    }
+
+    // MARK: - High resolution capture (48 MP ProRAW / 24 MP standard)
+
+    /// Still resolutions offered by the active format. `raw` is the largest
+    /// bucket (48 MP on the wide / ultra-wide / tele of an iPhone 16/17/18 Pro,
+    /// 12 MP on older or front cameras); `standard` is the largest bucket up to
+    /// 24 MP, because the 48 MP bucket is reserved for ProRAW and standard
+    /// HEIC / JPEG stays at the 24 MP fused output.
+    private struct CaptureSpec {
+        let raw: CMVideoDimensions?
+        let standard: CMVideoDimensions?
+        let rawMegapixels: Int
+        let standardMegapixels: Int
+    }
+
+    private static func pixelCount(_ dims: CMVideoDimensions) -> Int {
+        Int(dims.width) * Int(dims.height)
+    }
+
+    private static func megapixels(_ dims: CMVideoDimensions?) -> Int {
+        guard let dims else { return 0 }
+        // 8064×6048 = 48.8 MP -> 48, 5712×4284 = 24.5 MP -> 24, 4032×3024 -> 12.
+        return Int(Double(pixelCount(dims)) / 1_000_000.0)
+    }
+
+    private func captureSpec() -> CaptureSpec {
+        guard let device = activeDevice else {
+            return CaptureSpec(raw: nil, standard: nil, rawMegapixels: 0, standardMegapixels: 0)
+        }
+        let supported = device.activeFormat.supportedMaxPhotoDimensions
+        guard !supported.isEmpty else {
+            return CaptureSpec(raw: nil, standard: nil, rawMegapixels: 0, standardMegapixels: 0)
+        }
+        let sorted = supported.sorted { Self.pixelCount($0) < Self.pixelCount($1) }
+        let raw = sorted.last
+        // 24 MP (5712×4284) sits well below 30 MP; the 48 MP bucket (48.8 MP) is above it.
+        let standard = sorted.last(where: { Self.pixelCount($0) <= 30_000_000 }) ?? sorted.first
+        return CaptureSpec(
+            raw: raw,
+            standard: standard,
+            rawMegapixels: Self.megapixels(raw),
+            standardMegapixels: Self.megapixels(standard)
+        )
+    }
+
+    /// A requested dimension is only valid when the active format supports it
+    /// and it does not exceed the photo output's configured maximum.
+    private func usableDimension(_ dims: CMVideoDimensions?) -> CMVideoDimensions? {
+        guard let dims else { return nil }
+        let output = photoOutput.maxPhotoDimensions
+        guard dims.width > 0, dims.height > 0,
+              dims.width <= output.width, dims.height <= output.height else { return nil }
+        return dims
+    }
+
+    /// Raises the photo output's maximum photo dimensions to the largest size
+    /// the active format supports (8064×6048 on an iPhone 16/17/18 Pro). Must
+    /// run on `sessionQueue` outside a configuration block; the device's
+    /// `activeFormat` settles when a configuration is committed, so this is
+    /// called after every commit and only reconfigures when the value changed.
+    private func syncPhotoOutputMaxDimensions() {
+        guard let desired = captureSpec().raw else { return }
+        let current = photoOutput.maxPhotoDimensions
+        if current.width == desired.width, current.height == desired.height { return }
+        session.beginConfiguration()
+        photoOutput.maxPhotoDimensions = desired
+        session.commitConfiguration()
+    }
+
+    /// Re-reads the active format's resolution buckets and publishes the sizes
+    /// the next ProRAW / standard shot will request.
+    private func refreshCaptureSpec() {
+        syncPhotoOutputMaxDimensions()
+        let spec = captureSpec()
+        publish {
+            if self.rawCaptureMegapixels != spec.rawMegapixels {
+                self.rawCaptureMegapixels = spec.rawMegapixels
+            }
+            if self.standardCaptureMegapixels != spec.standardMegapixels {
+                self.standardCaptureMegapixels = spec.standardMegapixels
+            }
         }
     }
 
@@ -255,6 +357,9 @@ final class CameraModel: NSObject, ObservableObject {
                 self.photoOutput.isAppleProRAWEnabled = true
                 self.session.commitConfiguration()
             }
+            // Enabling ProRAW / a late-settling active format can change the
+            // supported resolution buckets; keep the output ceiling in sync.
+            self.refreshCaptureSpec()
             let supported = self.proRAWFormat() != nil
             self.publish {
                 if self.supportsProRAW != supported {
@@ -309,6 +414,13 @@ final class CameraModel: NSObject, ObservableObject {
                 photoOutput.isAppleProRAWEnabled = true
             }
             photoOutput.maxPhotoQualityPrioritization = .quality
+            // The output defaults to the smallest resolution bucket (12 MP).
+            // Raise its ceiling to the active format's largest bucket (48 MP on
+            // a 16/17/18 Pro) before committing; per-shot settings then pick
+            // 48 MP for ProRAW or 24 MP for standard captures.
+            if let largest = captureSpec().raw {
+                photoOutput.maxPhotoDimensions = largest
+            }
         } catch {
             session.commitConfiguration()
             throw error
@@ -318,6 +430,7 @@ final class CameraModel: NSObject, ObservableObject {
         // Everything below runs after the configuration is committed.
         configureConnections(position: chosen.position)
         applyDeviceDefaults(chosen.device, zoom: 1.0)
+        syncPhotoOutputMaxDimensions()
         let state = currentStateSnapshot()
         DispatchQueue.main.async { [weak self] in
             self?.apply(state)
@@ -552,6 +665,9 @@ final class CameraModel: NSObject, ObservableObject {
         }
         session.commitConfiguration()
         activeLens = lens
+        // The new lens may offer different resolution buckets (e.g. 48 MP main
+        // vs 12 MP tele on a 16 Pro); resync the photo output's ceiling.
+        refreshCaptureSpec()
         configureConnections(position: lens.position)
         applyDeviceDefaults(lens.device, zoom: zoom)
         return true
@@ -742,20 +858,34 @@ final class CameraModel: NSObject, ObservableObject {
 
             let photoSettings: AVCapturePhotoSettings
             let isRAWCapture: Bool
+            let spec = self.captureSpec()
             if request.preferRAW, let rawFormat = self.proRAWFormat() {
                 // ProRAW-only capture: one lossless DNG asset per shot.
+                // 48 MP on the 48 MP lenses of a 16/17/18 Pro: request the
+                // active format's largest bucket. 48 MP ProRAW is only
+                // delivered when the settings use `.quality` prioritization.
                 photoSettings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat)
+                if let dims = self.usableDimension(spec.raw) {
+                    photoSettings.maxPhotoDimensions = dims
+                }
+                photoSettings.photoQualityPrioritization = .quality
                 isRAWCapture = true
             } else {
                 let wantsHEVC = request.outputFormat == .heic && self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
                 let codec: AVVideoCodecType = wantsHEVC ? .hevc : .jpeg
                 photoSettings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
+                // 24 MP standard stills: the largest bucket up to 24 MP, from
+                // the quality-prioritized multi-frame fused pipeline (the 48 MP
+                // bucket is reserved for ProRAW).
+                if let dims = self.usableDimension(spec.standard) {
+                    photoSettings.maxPhotoDimensions = dims
+                }
                 isRAWCapture = false
             }
             if isRAWCapture {
                 // RAW captures validate their settings strictly, so the RAW-only
-                // request keeps the defaults (flash off, balanced prioritization);
-                // the viewfinder disables the flash control while ProRAW is active.
+                // request keeps the defaults (flash off); the viewfinder disables
+                // the flash control while ProRAW is active.
             } else {
                 photoSettings.photoQualityPrioritization = .quality
                 if self.activeDevice?.hasFlash == true {

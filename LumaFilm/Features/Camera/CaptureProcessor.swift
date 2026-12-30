@@ -169,9 +169,10 @@ enum CaptureProcessor {
                 savedOriginal = true
             }
 
-            // Review image for the thumbnail button / quick look (never the full 12 MP buffer).
-            let review = await RenderService.shared.photo(source, settings: settings, cubes: cubes, maxDimension: 1600)?.image
-                ?? rendered.image
+            // Review image for the thumbnail button / quick look. Downsample the
+            // finished render rather than decoding and rendering the (48 MP)
+            // ProRAW a second time — that doubled RAW decode time and memory.
+            let review = downsample(rendered.image, maxDimension: 1600)
             let thumbnail = makeSquareThumbnail(from: review, side: 150)
             return .success(Outcome(
                 review: review,
@@ -183,6 +184,22 @@ enum CaptureProcessor {
             ))
         } catch {
             return .failure(error)
+        }
+    }
+
+    /// Downscales a freshly rendered photo so its long edge is at most
+    /// `maxDimension`, keeping the aspect ratio. Used for the on-screen review.
+    static func downsample(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension, longest > 0 else { return image }
+        let scale = maxDimension / longest
+        let target = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
         }
     }
 

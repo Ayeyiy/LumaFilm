@@ -139,8 +139,13 @@ struct CameraScreen: View {
     }
 
     private var rawBadgeTitle: String {
-        if rawBadgeActive { return "ProRAW" }
-        return L("标准", "Standard")
+        if rawBadgeActive {
+            return camera.rawCaptureMegapixels > 0
+                ? "ProRAW \(camera.rawCaptureMegapixels)"
+                : "ProRAW"
+        }
+        guard camera.standardCaptureMegapixels > 0 else { return L("标准", "Standard") }
+        return L("标准 \(camera.standardCaptureMegapixels)", "\(camera.standardCaptureMegapixels) MP")
     }
 
     /// RAW-only photo settings keep the flash off (see `CameraModel.capturePhoto`),
