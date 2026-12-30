@@ -145,7 +145,8 @@ def main() -> int:
     ap.add_argument("--resources", type=Path, default=DEFAULT_RESOURCES)
     ap.add_argument("--resolution", type=int, default=33)
     ap.add_argument("--stops", type=float, default=None,
-                    help="override stops-above-midgray (default: spektrafilm 'auto', 4.0 for sRGB)")
+                    help="override stops-above-midgray (default: leave unset so spektrafilm uses its own "
+                         "'auto' anchor: 4.0 for sRGB input, gain 2.88)")
     ap.add_argument("--only", default="", help="comma separated look ids")
     ap.add_argument("--force", action="store_true", help="ignore cached bundles and rebake")
     args = ap.parse_args()

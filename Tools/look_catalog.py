@@ -40,9 +40,11 @@ class LookSpec:
     kind: Literal["negative", "reversal", "cinema"]
     # Default in-app strength so the look lands where the bake intends.
     default_intensity: float = 1.0
-    # Fine exposure trim (EV) applied by the app before the LUT so the baked
-    # +4-stop sRGB gain does not wash out midtones. Tuned in eval_looks.py.
-    default_exposure: float = 0.1
+    # No exposure trim: the baked LUT already uses spektrafilm's own default
+    # sRGB anchor (``stops_above_midgray = "auto"`` -> 4.0, input gain 2.88),
+    # exactly as the upstream LUT creator does with no overrides. The camera
+    # screen's exposure slider remains available for per-shot trimming.
+    default_exposure: float = 0.0
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -116,19 +118,19 @@ LOOKS: tuple[LookSpec, ...] = (
         id="vision500t", name="Vision3 500T", brand="Kodak",
         tagline_zh="银幕夜色，钨丝平衡的电影负片", tagline_en="Tungsten cinema stock printed on Vision 2383",
         film="kodak_vision3_500t", print="kodak_2383",
-        category="cinema", kind="cinema", default_exposure=0.25,
+        category="cinema", kind="cinema",
     ),
     LookSpec(
         id="vision250d", name="Vision3 250D", brand="Kodak",
         tagline_zh="日光电影感，柔和高光与青蓝阴影", tagline_en="Daylight cinema negative with teal-leaning shadows",
         film="kodak_vision3_250d", print="kodak_2383",
-        category="cinema", kind="cinema", default_exposure=0.25,
+        category="cinema", kind="cinema",
     ),
     LookSpec(
         id="vision50d", name="Vision3 50D", brand="Kodak",
         tagline_zh="极细颗粒的日光电影底片，适合晴天", tagline_en="Fine-grain daylight cinema negative on Vision 2383",
         film="kodak_vision3_50d", print="kodak_2383",
-        category="cinema", kind="cinema", default_exposure=0.25,
+        category="cinema", kind="cinema",
     ),
 )
 

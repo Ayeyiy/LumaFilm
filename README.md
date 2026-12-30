@@ -55,23 +55,23 @@
 
 ## 内置胶片（13 枚，33³ sRGB → sRGB）
 
-全部由 `spektrafilm-lut` 以 `1lut` 拓扑、`stops_above_midgray = 2.47`（原生曝光锚点，增益约 1.0）烘焙，是**中性光谱渲染**：不含额外的风格化调色。颗粒、光晕、褪色、暗角等由 LumaFilm 在 LUT 之后叠加，因此同一枚胶片可以通过配方衍生出不同气质。
+全部由 `spektrafilm-lut` 以 `1lut` 拓扑按**上游默认参数**烘焙（不传 `--stops`，采用 sRGB 输入的 `auto` 曝光锚点：白点落在胶片 +4.0 档，线性增益 2.88），是**中性光谱渲染**：不含额外的风格化调色，App 侧也不再叠加自定义曝光微调（`defaultExposure = 0`）。颗粒、光晕、褪色、暗角等由 LumaFilm 在 LUT 之后叠加，因此同一枚胶片可以通过配方衍生出不同气质。
 
-| id | 胶片 | 类型 | spektrafilm 负片 → 相纸 / 正片 | 默认曝光微调 |
+| id | 胶片 | 类型 | spektrafilm 负片 → 相纸 / 正片 | 曝光微调 |
 |----|------|------|-------------------------------|--------------|
-| `portra400` | Kodak Portra 400 | 人像 | `kodak_portra_400` → `kodak_portra_endura` | +0.10 EV |
-| `portra160` | Kodak Portra 160 | 人像 | `kodak_portra_160` → `kodak_portra_endura` | +0.10 EV |
-| `portra800` | Kodak Portra 800 | 人像 | `kodak_portra_800` → `kodak_supra_endura` | +0.10 EV |
-| `portra800push1` | Kodak Portra 800 Push +1 | 人像 | `kodak_portra_800_push1` → `kodak_supra_endura` | +0.10 EV |
-| `gold200` | Kodak Gold 200 | 日常 | `kodak_gold_200` → `kodak_portra_endura` | +0.10 EV |
-| `ultramax400` | Kodak Ultramax 400 | 日常 | `kodak_ultramax_400` → `kodak_portra_endura` | +0.10 EV |
-| `c200` | Fujifilm C200 | 日常 | `fujifilm_c200` → `fujifilm_crystal_archive_typeii` | +0.10 EV |
-| `pro400h` | Fujifilm Pro 400H | 人像 | `fujifilm_pro_400h` → `fujifilm_crystal_archive_typeii` | +0.10 EV |
-| `xtra400` | Fujifilm Superia X-TRA 400 | 日常 | `fujifilm_xtra_400` → `fujifilm_crystal_archive_typeii` | +0.10 EV |
-| `ektar100` | Kodak Ektar 100 | 风光 | `kodak_ektar_100` → `kodak_supra_endura` | +0.10 EV |
-| `vision500t` | Kodak Vision3 500T | 电影 | `kodak_vision3_500t` → `kodak_2383` | +0.25 EV |
-| `vision250d` | Kodak Vision3 250D | 电影 | `kodak_vision3_250d` → `kodak_2383` | +0.25 EV |
-| `vision50d` | Kodak Vision3 50D | 电影 | `kodak_vision3_50d` → `kodak_2383` | +0.25 EV |
+| `portra400` | Kodak Portra 400 | 人像 | `kodak_portra_400` → `kodak_portra_endura` | 0 EV |
+| `portra160` | Kodak Portra 160 | 人像 | `kodak_portra_160` → `kodak_portra_endura` | 0 EV |
+| `portra800` | Kodak Portra 800 | 人像 | `kodak_portra_800` → `kodak_supra_endura` | 0 EV |
+| `portra800push1` | Kodak Portra 800 Push +1 | 人像 | `kodak_portra_800_push1` → `kodak_supra_endura` | 0 EV |
+| `gold200` | Kodak Gold 200 | 日常 | `kodak_gold_200` → `kodak_portra_endura` | 0 EV |
+| `ultramax400` | Kodak Ultramax 400 | 日常 | `kodak_ultramax_400` → `kodak_portra_endura` | 0 EV |
+| `c200` | Fujifilm C200 | 日常 | `fujifilm_c200` → `fujifilm_crystal_archive_typeii` | 0 EV |
+| `pro400h` | Fujifilm Pro 400H | 人像 | `fujifilm_pro_400h` → `fujifilm_crystal_archive_typeii` | 0 EV |
+| `xtra400` | Fujifilm Superia X-TRA 400 | 日常 | `fujifilm_xtra_400` → `fujifilm_crystal_archive_typeii` | 0 EV |
+| `ektar100` | Kodak Ektar 100 | 风光 | `kodak_ektar_100` → `kodak_supra_endura` | 0 EV |
+| `vision500t` | Kodak Vision3 500T | 电影 | `kodak_vision3_500t` → `kodak_2383` | 0 EV |
+| `vision250d` | Kodak Vision3 250D | 电影 | `kodak_vision3_250d` → `kodak_2383` | 0 EV |
+| `vision50d` | Kodak Vision3 50D | 电影 | `kodak_vision3_50d` → `kodak_2383` | 0 EV |
 
 > **为什么没有反转片（Velvia / Provia / Ektachrome / Kodachrome）？**
 > spektrafilm 的 LUT 生成器只走「负片 → 相纸 → 扫描」链路，并不会对正片（反转片）启用 `scan_film`，直接用相纸配置烘焙会得到反相的错误结果（烘焙验证时已确认）。为保证每枚 LUT 都是正确的物理渲染，本版本只内置负片与电影负片；你可以把第三方反转片 LUT 以 `.cube` 导入使用。
@@ -268,14 +268,14 @@ cd spektrafilm && git checkout 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc
 pip install -e .
 
 # 2) 回到本仓库，用装了 spektrafilm 依赖的解释器运行
-python Tools/bake_looks.py --spektrafilm-dir ../spektrafilm --stops 2.47
+python Tools/bake_looks.py --spektrafilm-dir ../spektrafilm
 python Tools/bake_looks.py --spektrafilm-dir ../spektrafilm --only portra400 --force   # 只重烤一枚
 python Tools/bake_looks.py --help                                                       # 分辨率 / 自定义目录等
 python Tools/make_docs.py                                                               # 刷新对照页
 ```
 
 - 脚本通过 TOML `--from spec.toml`（而不是 `--stops-above-gray`）传参：参考实现里该命令行参数的 `argparse dest` 与 TOML 字段名不一致，会被静默丢弃，脚本已绕开这个坑并留有注释。
-- 选择 `stops = 2.47` 的原因：默认的 `auto = 4.0` 会把 sRGB 白点放到胶片 +4 档处（增益 2.88），人像样张的中间调被抬高约 1.5 档、黑位明显发灰（实测平均亮度 0.43 → 0.60）。改用原生锚点后输出只比输入暗约 0.1–0.2 档，因此每枚胶片再用 `defaultExposure`（+0.10 / +0.25 EV）在 App 内做轻微补偿，并由 `--force` 重新烘焙时自动记录进清单。
+- **曝光锚点用上游默认（不传 `--stops`）**：spektrafilm LUT creator 对 sRGB 输入解析为 `stops_above_midgray = 4.0`（增益 2.88）。此前版本曾手动改成 `2.47`（原生线性锚点）再在 App 内用 `defaultExposure`（+0.10 / +0.25 EV）做补偿，结果把 sRGB 画面的阴影压进胶片趾部，成片 / 缩略图整体发暗、暗部发青，与参考项目（SpektraCam）按默认参数渲染的结果不一致；现已全部改回上游默认锚点，并移除全部自定义曝光微调。
 - 重烤后记得更新 `look_catalog.py` 里对应的文案，并运行 `python Tools/verify_project.py` 校验清单与文件是否一致。
 
 ---

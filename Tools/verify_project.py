@@ -268,7 +268,7 @@ def check_luts() -> None:
             fail(f"{entry['id']}: swatch mismatch between manifest and cube")
         if len(entry["swatch"]) != 6:
             fail(f"{entry['id']}: swatch should have 6 colours")
-    if manifest.get("stopsAboveMidgray") != 2.47:
+    if manifest.get("stopsAboveMidgray") != 4.0:
         warn(f"manifest stopsAboveMidgray = {manifest.get('stopsAboveMidgray')}")
 
     # Every look referenced from Swift defaults must exist in the manifest.

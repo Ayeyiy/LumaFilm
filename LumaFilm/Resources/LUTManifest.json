@@ -5,11 +5,11 @@
   "spektrafilmCommit": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
   "spektrafilmLicense": "GPLv3 (code) / CC BY-SA 4.0 (profiles and LUTs)",
   "lutAuthor": "Andrea Volpato",
-  "bakedAt": "2026-12-30T07:12:35Z",
+  "bakedAt": "2026-12-30T15:19:21Z",
   "inputColorSpace": "sRGB (encoded, full range)",
   "outputColorSpace": "sRGB (encoded, full range)",
   "resolution": 33,
-  "stopsAboveMidgray": 2.47,
+  "stopsAboveMidgray": 4.0,
   "reversalPlaceholderPrint": "kodak_portra_endura",
   "notes": "Each cube is the neutral spektrafilm spectral render of a film stock (and paper stock, for negative films) for sRGB-encoded input. Apply with trilinear or tetrahedral interpolation. LUTs by Andrea Volpato, CC BY-SA 4.0.",
   "looks": [
@@ -28,23 +28,23 @@
       "file": "LUTs/portra400.cube",
       "resolution": 33,
       "title": "v0_portra400_portraendura",
-      "sha256": "2896388d00727b37749e973a90675a9c9ae3bed3ff0a476b69a27adc729c5782",
-      "bytes": 1433946,
+      "sha256": "3c9f1f77b9d98fbd1e9e689347784e575844649734ca151f765bc1111c37f04f",
+      "bytes": 1428502,
       "swatch": [
-        "#0d0f11",
-        "#64351f",
-        "#c29474",
-        "#354e1c",
-        "#509cc8",
-        "#cecdc8"
+        "#101417",
+        "#b07654",
+        "#dfcab5",
+        "#7c9a42",
+        "#9fd1df",
+        "#dad9d7"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "portra400",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:09:32Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:17:53Z"
       }
     },
     {
@@ -62,23 +62,23 @@
       "file": "LUTs/portra160.cube",
       "resolution": 33,
       "title": "v0_portra160_portraendura",
-      "sha256": "bf49d60e860d0037626841a4a4bdaeb5652789079488f4a2d04dda1b3307c83e",
-      "bytes": 1433555,
+      "sha256": "38fafc3e29589ec00956557a074b3c7920b263cf5cd7a5e99a72ae2d65a6a617",
+      "bytes": 1428375,
       "swatch": [
-        "#0d0f12",
-        "#603724",
-        "#bf9373",
-        "#384d1f",
-        "#529fc9",
-        "#cccdca"
+        "#101519",
+        "#ad7554",
+        "#dccbb8",
+        "#819945",
+        "#a2d2df",
+        "#d8d9d7"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "portra160",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:09:36Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:06Z"
       }
     },
     {
@@ -96,23 +96,23 @@
       "file": "LUTs/portra800.cube",
       "resolution": 33,
       "title": "v0_portra800_supraendura",
-      "sha256": "3361592cf1c71cbcba5901f2ff5b61d43d323d06cab7c515a76f88010f70cd90",
-      "bytes": 1436076,
+      "sha256": "621a2e25911ed2d7e4e3b6159bc5cde5fe9c56bdc66c90c6df85b8e13198f22c",
+      "bytes": 1429376,
       "swatch": [
-        "#0a0c0e",
-        "#643319",
-        "#c49675",
-        "#244d19",
-        "#4d96c2",
-        "#d1cdc2"
+        "#0b1112",
+        "#b17751",
+        "#e2ccaf",
+        "#749944",
+        "#9ed0e1",
+        "#dbdbd7"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "portra800",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:09:41Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:20Z"
       }
     },
     {
@@ -130,23 +130,23 @@
       "file": "LUTs/portra800push1.cube",
       "resolution": 33,
       "title": "v0_portra800_supraendura",
-      "sha256": "70443b3a3f613492ecb1dbf5cd6583b316f358257cbabfc92a490325b11ea68c",
-      "bytes": 1438500,
+      "sha256": "69d3eedc14437fd3a9618f1edf3b5aafa8e1b16ea8119fcc2e90e06242b1963d",
+      "bytes": 1430849,
       "swatch": [
-        "#0a0c0e",
-        "#622712",
-        "#d09767",
-        "#134d1b",
-        "#3e98c8",
-        "#d6d2c9"
+        "#0a0e0f",
+        "#b97139",
+        "#e4cfaf",
+        "#789a2f",
+        "#9ed5e2",
+        "#dbdbda"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "portra800push1",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:09:45Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:32Z"
       }
     },
     {
@@ -164,23 +164,23 @@
       "file": "LUTs/gold200.cube",
       "resolution": 33,
       "title": "v0_gold200_portraendura",
-      "sha256": "c0164c98bae4e70a7931a79c1ad4d57342300089643a68a99d4f82350f5abade",
-      "bytes": 1432875,
+      "sha256": "3d2d8b71db4cdb3eed7e1351ff80a2c4e1f4baff4dfe1bc616fc6c9ac02aa75e",
+      "bytes": 1428421,
       "swatch": [
-        "#0d0f11",
-        "#67351e",
-        "#c39474",
-        "#274f1e",
-        "#5b9dc7",
-        "#ceccc7"
+        "#111416",
+        "#b27550",
+        "#decab6",
+        "#6d9947",
+        "#aad0de",
+        "#d9d9d7"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "gold200",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:09:50Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:38Z"
       }
     },
     {
@@ -198,23 +198,23 @@
       "file": "LUTs/ultramax400.cube",
       "resolution": 33,
       "title": "v0_ultramax400_portraendura",
-      "sha256": "d46bbea9f8de5f6f77eccef047b6462caf75cb7530f1d5b0d43858c8c25d5711",
-      "bytes": 1433196,
+      "sha256": "57025f5a95d856cb18940f3a52bfc80f39e73b200c4d06f7786dbc1aeda87437",
+      "bytes": 1428040,
       "swatch": [
-        "#0d0f12",
-        "#673921",
-        "#c29675",
-        "#2e511f",
-        "#5196c5",
-        "#cccbc6"
+        "#111518",
+        "#b17854",
+        "#decab5",
+        "#739a48",
+        "#9fcddf",
+        "#d9d9d7"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "ultramax400",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:09:54Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:43Z"
       }
     },
     {
@@ -232,23 +232,23 @@
       "file": "LUTs/c200.cube",
       "resolution": 33,
       "title": "v0_c200_crystalarchive",
-      "sha256": "6c8123da9c5f6cf1a7c922d3e04fc9a09cca38f557a281b895792b8c6c9e2ae7",
-      "bytes": 1435389,
+      "sha256": "a6ba3d31a2be338026b027fa2e0cf3b956ccfb92f701b7a41c07f8c5bef1a580",
+      "bytes": 1429028,
       "swatch": [
-        "#070e11",
-        "#602e1a",
-        "#d09b6d",
-        "#1d5c24",
-        "#4793c7",
-        "#d8d2c8"
+        "#081113",
+        "#bc7943",
+        "#e1d2b5",
+        "#7ead43",
+        "#a8d3e3",
+        "#dbdbd9"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "c200",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:10:00Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:48Z"
       }
     },
     {
@@ -266,23 +266,23 @@
       "file": "LUTs/pro400h.cube",
       "resolution": 33,
       "title": "v0_pro400h_crystalarchive",
-      "sha256": "717487ae262db7730681a6e03db54ca062f1b0efc39ff64fafc37030e374a4ef",
-      "bytes": 1435983,
+      "sha256": "30adcb57a068ffbf1955d932c81efe872a373c587ba3a2e63bfcb4fbab9f731c",
+      "bytes": 1429217,
       "swatch": [
-        "#070e11",
-        "#60331b",
-        "#c39979",
-        "#29591e",
-        "#5193c1",
-        "#d3cdc3"
+        "#081213",
+        "#b07a53",
+        "#e0ceb3",
+        "#7ea547",
+        "#a5cfe1",
+        "#dbdad8"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "pro400h",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:10:12Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:53Z"
       }
     },
     {
@@ -300,23 +300,23 @@
       "file": "LUTs/xtra400.cube",
       "resolution": 33,
       "title": "v0_xtra400_crystalarchive",
-      "sha256": "e941b1e45e6e87fe83a272b87c4a7d0d17a1963674cebff399041c5388d4f95b",
-      "bytes": 1435959,
+      "sha256": "13b1e9acd2a65f70525139a134f44fb6b612eac174d68b02bca7e140b49095ef",
+      "bytes": 1429276,
       "swatch": [
-        "#070e11",
-        "#5e2a18",
-        "#d29e69",
-        "#1c6125",
-        "#4392c9",
-        "#d9d3cb"
+        "#071013",
+        "#bd7a3e",
+        "#e2d3b5",
+        "#86b13c",
+        "#a7d4e3",
+        "#dcdbda"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "xtra400",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:10:23Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:18:59Z"
       }
     },
     {
@@ -334,23 +334,23 @@
       "file": "LUTs/ektar100.cube",
       "resolution": 33,
       "title": "v0_ektar100_supraendura",
-      "sha256": "fc5fa36ea6f973115a65eeeca467167d1ec23ded8fcf34318779184910e2680b",
-      "bytes": 1437587,
+      "sha256": "cbb816d8841ffafecd0075c614632ed5e35ed00d68ce11585f40123c5db586f3",
+      "bytes": 1429957,
       "swatch": [
-        "#0b0d0e",
-        "#622b15",
-        "#c8946d",
-        "#1d4a17",
-        "#429bc4",
-        "#d1cfc7"
+        "#0b1011",
+        "#b47245",
+        "#e2ccb1",
+        "#799736",
+        "#9dd4e1",
+        "#dbdbd8"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.1,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "ektar100",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:10:34Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:19:04Z"
       }
     },
     {
@@ -368,23 +368,23 @@
       "file": "LUTs/vision500t.cube",
       "resolution": 33,
       "title": "v0_vision3500t_2383",
-      "sha256": "5985102dc2b4edeb5d79d3872bbc52546aac48abc738d8cac3f5afb684782d3f",
-      "bytes": 1439523,
+      "sha256": "3d746d2c918b6121d680ef916d36011cd0c2095cd6c594d498733b6f28dd9d7a",
+      "bytes": 1429827,
       "swatch": [
-        "#010202",
-        "#563618",
-        "#b79374",
-        "#3a4c11",
-        "#6893b8",
-        "#cdc6b8"
+        "#03080a",
+        "#a47853",
+        "#ddc7a9",
+        "#85923e",
+        "#b2c9d5",
+        "#ddd9cb"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.25,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "vision500t",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:10:46Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:19:09Z"
       }
     },
     {
@@ -402,23 +402,23 @@
       "file": "LUTs/vision250d.cube",
       "resolution": 33,
       "title": "v0_vision3250d_2383",
-      "sha256": "6db3d033dd5c9f38cc1e391af66758f34497d468288ccf3e7bf5f5dbf4cc1731",
-      "bytes": 1439686,
+      "sha256": "36fafe43c0607309152573e0a0b1d74cf525d31ce6a6ea983be2d7c0ff92529b",
+      "bytes": 1430463,
       "swatch": [
-        "#010202",
-        "#5f3819",
-        "#bb9476",
-        "#2b4e14",
-        "#528fb4",
-        "#cdc6b8"
+        "#040809",
+        "#aa7a56",
+        "#dfc7aa",
+        "#759546",
+        "#a3c8d5",
+        "#ddd9cb"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.25,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "vision250d",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:10:58Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:19:14Z"
       }
     },
     {
@@ -436,23 +436,23 @@
       "file": "LUTs/vision50d.cube",
       "resolution": 33,
       "title": "v0_vision350d_2383",
-      "sha256": "19d5c72a731512c19268b639e3e91d34172aceea7296b1869a68f1f65ffe6195",
-      "bytes": 1439972,
+      "sha256": "b921303741cd1c76309beb08f5b6c931217d4f1e656c8861410f8dc522936482",
+      "bytes": 1430123,
       "swatch": [
-        "#010202",
-        "#5d3b1c",
-        "#be9676",
-        "#2c4f14",
-        "#558fb8",
-        "#cfc9bb"
+        "#03080a",
+        "#ac7b59",
+        "#e0caab",
+        "#769a49",
+        "#a6c9d7",
+        "#dedacd"
       ],
       "defaultIntensity": 1.0,
-      "defaultExposure": 0.25,
+      "defaultExposure": 0.0,
       "bake": {
         "bakeName": "vision50d",
-        "stopsAboveMidgray": 2.47,
-        "inputGain": 0.9972788170398659,
-        "created": "2026-12-30T07:11:10Z"
+        "stopsAboveMidgray": 4.0,
+        "inputGain": 2.88,
+        "created": "2026-12-30T15:19:19Z"
       }
     }
   ]

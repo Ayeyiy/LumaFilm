@@ -269,7 +269,7 @@ def build_html(manifest: dict, photos: list[dict]) -> str:
       </div>
       <div class="note">
         <p style="margin-top:0"><b>烘焙来源</b>　spektrafilm <code>{esc(manifest['spektrafilmCommit'])}</code>（{esc(manifest['spektrafilmProject'])}），由 Andrea Volpato 开发。</p>
-        <p><b>烘焙参数</b>　1-LUT 拓扑 · {manifest['resolution']}³ · sRGB → sRGB · 输入曝光锚点白点 +{manifest['stopsAboveMidgray']} 档（增益约 1.0，保持原生曝光）。</p>
+        <p><b>烘焙参数</b>　1-LUT 拓扑 · {manifest['resolution']}³ · sRGB → sRGB · 上游 spektrafilm LUT creator 默认曝光锚点（sRGB 输入 auto：白点落在胶片 +{manifest['stopsAboveMidgray']:.1f} 档，线性增益 {manifest['looks'][0]['bake'].get('inputGain', 1.0):.2f}），默认强度 1.0、曝光微调 0 EV。</p>
         <p><b>许可</b>　LUT 数据为 CC BY-SA 4.0；应用代码为 GPLv3。应用内附带完整许可文本与第三方声明。</p>
         <p style="margin-bottom:0"><b>说明</b>　LUT 是中性光谱渲染，不含风格化调色；颗粒、光晕、褪色、暗角由 App 在 LUT 之后叠加，因此同一枚胶片可通过配方衍生出不同气质。</p>
       </div>
