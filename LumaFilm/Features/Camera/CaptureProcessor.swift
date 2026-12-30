@@ -36,6 +36,10 @@ struct CaptureRequest {
     let outputQuality: Double
     /// Shoot Apple ProRAW DNG when the current lens supports it.
     let preferRAW: Bool
+    /// Resolution the viewfinder asked for, in megapixels (12 / 24 / 48);
+    /// 0 means the largest bucket of the active path. Ignored when the lens or
+    /// format has no matching bucket (falls back to its default).
+    let targetMegapixels: Int
     /// Also save the untouched capture (ProRAW DNG, or the camera's own HEIC / JPEG).
     let keepOriginal: Bool
 }

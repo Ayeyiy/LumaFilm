@@ -18,6 +18,17 @@ struct CameraLens: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
+/// One still-resolution choice offered by the active lens (12 / 24 / 48 MP).
+struct CaptureResolution: Identifiable, Hashable {
+    let megapixels: Int
+    let width: Int
+    let height: Int
+
+    var id: Int { megapixels }
+    /// e.g. "8064 × 6048"
+    var dimensionText: String { "\(width) × \(height)" }
+}
+
 /// Owns the AVFoundation capture stack and everything the viewfinder shows:
 /// lenses, digital zoom, tap-to-focus, exposure compensation, flash and photo
 /// capture. Captured photos are developed through `CaptureProcessor` with the
@@ -94,6 +105,11 @@ final class CameraModel: NSObject, ObservableObject {
     /// the pipeline fuses flash frames in the 12 MP path, matching the system
     /// Camera's "flash photos are always saved at 12 MP" rule.
     @Published private(set) var rawFlashCaptureMegapixels = 0
+    /// Resolution buckets the active lens offers for ProRAW (12 MP, and 48 MP
+    /// on a 48 MP lens) and for standard capture (12 MP, and 24 MP fused on a
+    /// 48 MP lens). Drives the format picker panel.
+    @Published private(set) var rawResolutionOptions: [CaptureResolution] = []
+    @Published private(set) var standardResolutionOptions: [CaptureResolution] = []
     /// Resolution the next standard (HEIC / JPEG) shot will use: 24 on a Pro
     /// iPhone's 24 MP fused output, 12 on 12 MP lenses.
     @Published private(set) var standardCaptureMegapixels = 0
@@ -227,6 +243,8 @@ final class CameraModel: NSObject, ObservableObject {
         let rawMegapixels: Int
         let rawFlashMegapixels: Int
         let standardMegapixels: Int
+        let rawOptions: [CaptureResolution]
+        let standardOptions: [CaptureResolution]
     }
 
     private func currentStateSnapshot() -> LensState {
@@ -243,7 +261,9 @@ final class CameraModel: NSObject, ObservableObject {
             supportsProRAW: proRAWFormat() != nil,
             rawMegapixels: spec.rawMegapixels,
             rawFlashMegapixels: spec.rawFlashMegapixels,
-            standardMegapixels: spec.standardMegapixels
+            standardMegapixels: spec.standardMegapixels,
+            rawOptions: spec.rawOptions,
+            standardOptions: spec.standardOptions
         )
     }
 
@@ -258,6 +278,8 @@ final class CameraModel: NSObject, ObservableObject {
         rawCaptureMegapixels = state.rawMegapixels
         rawFlashCaptureMegapixels = state.rawFlashMegapixels
         standardCaptureMegapixels = state.standardMegapixels
+        rawResolutionOptions = state.rawOptions
+        standardResolutionOptions = state.standardOptions
     }
 
     /// The Apple ProRAW pixel format for the active lens, or nil when the lens
@@ -285,6 +307,11 @@ final class CameraModel: NSObject, ObservableObject {
         let rawMegapixels: Int
         let rawFlashMegapixels: Int
         let standardMegapixels: Int
+        /// Selectable buckets: ProRAW offers the 12 MP class plus the full-size
+        /// bucket (12 / 48); standard offers 12 MP plus the fused ≤24 MP
+        /// bucket (12 / 24); the 48 MP bucket stays ProRAW-only.
+        let rawOptions: [CaptureResolution]
+        let standardOptions: [CaptureResolution]
     }
 
     private static func pixelCount(_ dims: CMVideoDimensions) -> Int {
@@ -300,12 +327,14 @@ final class CameraModel: NSObject, ObservableObject {
     private func captureSpec() -> CaptureSpec {
         guard let device = activeDevice else {
             return CaptureSpec(raw: nil, rawFlash: nil, standard: nil,
-                               rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0)
+                               rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0,
+                               rawOptions: [], standardOptions: [])
         }
         let supported = device.activeFormat.supportedMaxPhotoDimensions
         guard !supported.isEmpty else {
             return CaptureSpec(raw: nil, rawFlash: nil, standard: nil,
-                               rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0)
+                               rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0,
+                               rawOptions: [], standardOptions: [])
         }
         let sorted = supported.sorted { Self.pixelCount($0) < Self.pixelCount($1) }
         let raw = sorted.last
@@ -313,14 +342,47 @@ final class CameraModel: NSObject, ObservableObject {
         let rawFlash = sorted.last(where: { Self.pixelCount($0) <= 13_000_000 }) ?? sorted.first
         // 24 MP (5712×4284) sits well below 30 MP; the 48 MP bucket (48.8 MP) is above it.
         let standard = sorted.last(where: { Self.pixelCount($0) <= 30_000_000 }) ?? sorted.first
+
+        func resolution(_ dims: CMVideoDimensions?) -> CaptureResolution? {
+            guard let dims else { return nil }
+            return CaptureResolution(megapixels: Self.megapixels(dims),
+                                     width: Int(dims.width),
+                                     height: Int(dims.height))
+        }
+        let small = resolution(rawFlash)
+        var rawOptions: [CaptureResolution] = []
+        if let small { rawOptions.append(small) }
+        if let full = resolution(raw), !rawOptions.contains(where: { $0.megapixels == full.megapixels }) {
+            rawOptions.append(full)
+        }
+        var standardOptions: [CaptureResolution] = []
+        if let small { standardOptions.append(small) }
+        if let fused = resolution(standard), !standardOptions.contains(where: { $0.megapixels == fused.megapixels }) {
+            standardOptions.append(fused)
+        }
+
         return CaptureSpec(
             raw: raw,
             rawFlash: rawFlash,
             standard: standard,
             rawMegapixels: Self.megapixels(raw),
             rawFlashMegapixels: Self.megapixels(rawFlash),
-            standardMegapixels: Self.megapixels(standard)
+            standardMegapixels: Self.megapixels(standard),
+            rawOptions: rawOptions,
+            standardOptions: standardOptions
         )
+    }
+
+    /// The format bucket for an explicit resolution choice (12 / 24 / 48 MP).
+    /// Falls back to the default largest bucket when `targetMegapixels` is 0
+    /// or the active format has no bucket matching it.
+    private func bucket(for targetMegapixels: Int, spec: CaptureSpec, raw: Bool) -> CMVideoDimensions? {
+        let candidates: [CMVideoDimensions?] = raw ? [spec.rawFlash, spec.raw] : [spec.rawFlash, spec.standard]
+        if targetMegapixels > 0,
+           let match = candidates.compactMap({ $0 }).first(where: { Self.megapixels($0) == targetMegapixels }) {
+            return match
+        }
+        return raw ? spec.raw : spec.standard
     }
 
     /// A requested dimension is only valid when the active format supports it
@@ -361,6 +423,12 @@ final class CameraModel: NSObject, ObservableObject {
             }
             if self.standardCaptureMegapixels != spec.standardMegapixels {
                 self.standardCaptureMegapixels = spec.standardMegapixels
+            }
+            if self.rawResolutionOptions != spec.rawOptions {
+                self.rawResolutionOptions = spec.rawOptions
+            }
+            if self.standardResolutionOptions != spec.standardOptions {
+                self.standardResolutionOptions = spec.standardOptions
             }
         }
     }
@@ -910,7 +978,9 @@ final class CameraModel: NSObject, ObservableObject {
                 // forced flash asks for the 12 MP bucket up front. Auto keeps
                 // the full-size request: the pipeline drops to 12 MP only if
                 // it decides to fire.
-                let bucket = (flash == .on && spec.rawFlash != nil) ? spec.rawFlash : spec.raw
+                let bucket = flash == .on
+                    ? spec.rawFlash
+                    : self.bucket(for: request.targetMegapixels, spec: spec, raw: true)
                 if let dims = self.usableDimension(bucket) {
                     photoSettings.maxPhotoDimensions = dims
                 }
@@ -923,7 +993,8 @@ final class CameraModel: NSObject, ObservableObject {
                 // 24 MP standard stills: the largest bucket up to 24 MP, from
                 // the quality-prioritized multi-frame fused pipeline (the 48 MP
                 // bucket is reserved for ProRAW).
-                if let dims = self.usableDimension(spec.standard) {
+                let bucket = self.bucket(for: request.targetMegapixels, spec: spec, raw: false)
+                if let dims = self.usableDimension(bucket) {
                     photoSettings.maxPhotoDimensions = dims
                 }
                 photoSettings.photoQualityPrioritization = .quality

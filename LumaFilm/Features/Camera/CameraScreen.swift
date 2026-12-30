@@ -8,6 +8,10 @@ struct CameraScreen: View {
     @AppStorage("camera.showGrid") private var showGrid = true
     /// Default on: shoot Apple ProRAW DNG wherever the active lens supports it.
     @AppStorage("capture.preferProRAW") private var preferProRAW = true
+    /// Explicit resolution choice for ProRAW (12 / 48 MP) and standard
+    /// (12 / 24 MP) captures; 0 = the lens's largest bucket.
+    @AppStorage("capture.rawMegapixels") private var rawMegapixelsChoice = 0
+    @AppStorage("capture.standardMegapixels") private var standardMegapixelsChoice = 0
     /// Film-render format for saved captures. Default is JPEG at quality 1.0.
     @AppStorage("capture.outputFormat") private var outputFormatRaw = ExportFormat.jpeg.rawValue
     /// Default on: the untouched ProRAW DNG (or standard capture) is saved next
@@ -19,6 +23,7 @@ struct CameraScreen: View {
     @State private var pinchStartZoom: Double?
     @State private var reviewItem: CameraModel.CapturedReview?
     @State private var showPresets = false
+    @State private var showFormatMenu = false
 
     private var camera: CameraModel { app.camera }
     private var settings: LookSettings { app.cameraSettings }
@@ -32,6 +37,10 @@ struct CameraScreen: View {
                 viewfinder
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 controls
+            }
+            if showFormatMenu {
+                formatMenuOverlay
+                    .zIndex(2)
             }
         }
         .sheet(item: $reviewItem) { item in
@@ -83,27 +92,35 @@ struct CameraScreen: View {
             }
             .buttonStyle(.plain)
 
-            // Capture format badge: amber "ProRAW" when a ProRAW DNG will be shot,
-            // dim "标准" when the active lens has no ProRAW (unsupported device / lens).
+            // Capture format badge: shows the active format + resolution
+            // ("ProRAW 48" / "ProRAW 12" / "标准 24"). Tapping opens the format
+            // & resolution picker instead of blind-toggling.
             Button {
-                preferProRAW.toggle()
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+                    showFormatMenu.toggle()
+                }
                 Haptics.selection()
             } label: {
-                Text(rawBadgeTitle)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(rawBadgeActive ? Palette.ink : (camera.supportsProRAW ? Palette.textPrimary : Palette.textTertiary))
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .glassPill(
-                        tint: rawBadgeActive ? Palette.amber : nil,
-                        interactive: camera.supportsProRAW && camera.status == .running,
-                        fallbackFill: rawBadgeActive ? Palette.amber : Palette.raised,
-                        fallbackStroke: !rawBadgeActive
-                    )
+                HStack(spacing: 4) {
+                    Text(rawBadgeTitle)
+                        .font(.system(size: 12, weight: .bold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .opacity(0.75)
+                }
+                .foregroundStyle(rawBadgeActive ? Palette.ink : (camera.supportsProRAW ? Palette.textPrimary : Palette.textTertiary))
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .glassPill(
+                    tint: rawBadgeActive ? Palette.amber : nil,
+                    interactive: camera.status == .running,
+                    fallbackFill: rawBadgeActive ? Palette.amber : Palette.raised,
+                    fallbackStroke: !rawBadgeActive
+                )
             }
             .buttonStyle(.plain)
-            .disabled(!camera.supportsProRAW || camera.status != .running)
-            .accessibilityLabel(Text(L("拍摄格式：ProRAW 或标准", "Capture format: ProRAW or standard")))
+            .disabled(camera.status != .running)
+            .accessibilityLabel(Text(L("拍摄格式与分辨率，点击选择", "Capture format and resolution, tap to choose")))
 
             Spacer()
 
@@ -137,6 +154,25 @@ struct CameraScreen: View {
         preferProRAW && camera.supportsProRAW
     }
 
+    /// Resolution the next ProRAW shot will use: the explicit choice when the
+    /// active lens offers it, else the lens's largest ProRAW bucket.
+    private var effectiveRawMegapixels: Int {
+        let options = camera.rawResolutionOptions
+        if rawMegapixelsChoice > 0, options.contains(where: { $0.megapixels == rawMegapixelsChoice }) {
+            return rawMegapixelsChoice
+        }
+        return options.last?.megapixels ?? camera.rawCaptureMegapixels
+    }
+
+    /// Resolution the next standard (HEIC / JPEG) shot will use.
+    private var effectiveStandardMegapixels: Int {
+        let options = camera.standardResolutionOptions
+        if standardMegapixelsChoice > 0, options.contains(where: { $0.megapixels == standardMegapixelsChoice }) {
+            return standardMegapixelsChoice
+        }
+        return options.last?.megapixels ?? camera.standardCaptureMegapixels
+    }
+
     private var rawBadgeTitle: String {
         if rawBadgeActive {
             // A flash-lit ProRAW frame is fused in the 12 MP path, so a forced
@@ -144,11 +180,12 @@ struct CameraScreen: View {
             // Camera's "flash photos are always saved at 12 MP").
             let megapixels = camera.flashSetting == .on && camera.rawFlashCaptureMegapixels > 0
                 ? camera.rawFlashCaptureMegapixels
-                : camera.rawCaptureMegapixels
+                : effectiveRawMegapixels
             return megapixels > 0 ? "ProRAW \(megapixels)" : "ProRAW"
         }
-        guard camera.standardCaptureMegapixels > 0 else { return L("标准", "Standard") }
-        return L("标准 \(camera.standardCaptureMegapixels)", "\(camera.standardCaptureMegapixels) MP")
+        let megapixels = effectiveStandardMegapixels
+        guard megapixels > 0 else { return L("标准", "Standard") }
+        return L("标准 \(megapixels)", "\(megapixels) MP")
     }
 
     private var flashSymbol: String {
@@ -157,6 +194,32 @@ struct CameraScreen: View {
         case .on: return "bolt.fill"
         case .off: return "bolt.slash.fill"
         }
+    }
+
+    // MARK: - Format picker
+
+    /// Popup anchored under the top bar: pick the capture format (ProRAW /
+    /// standard) and the resolution (12 / 24 / 48 MP) for the active lens.
+    private var formatMenuOverlay: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.42)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.easeOut(duration: 0.16)) { showFormatMenu = false }
+                }
+
+            CaptureFormatPanel(
+                preferRAW: $preferProRAW,
+                rawMegapixelsChoice: $rawMegapixelsChoice,
+                standardMegapixelsChoice: $standardMegapixelsChoice,
+                onClose: {
+                    withAnimation(.easeOut(duration: 0.16)) { showFormatMenu = false }
+                }
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 46)
+        }
+        .transition(.opacity)
     }
 
     // MARK: - Viewfinder
@@ -471,6 +534,7 @@ struct CameraScreen: View {
             outputFormat: outputFormat,
             outputQuality: outputQuality,
             preferRAW: preferProRAW,
+            targetMegapixels: rawBadgeActive ? effectiveRawMegapixels : effectiveStandardMegapixels,
             keepOriginal: keepOriginal
         )
         camera.capturePhoto(request)
@@ -534,6 +598,286 @@ struct CameraScreen: View {
     private func openSystemSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
+    }
+}
+
+// MARK: - Capture format & resolution picker
+
+/// Popup card shown under the top bar when tapping the format badge: choose
+/// ProRAW or standard capture, then pick a resolution (12 / 24 / 48 MP).
+/// Options the active lens or format can't deliver stay visible but dimmed so
+/// it's clear why 48 MP is ProRAW-only or 24 MP is standard-only.
+private struct CaptureFormatPanel: View {
+    @EnvironmentObject private var app: AppModel
+    @Binding var preferRAW: Bool
+    @Binding var rawMegapixelsChoice: Int
+    @Binding var standardMegapixelsChoice: Int
+    let onClose: () -> Void
+
+    private var camera: CameraModel { app.camera }
+
+    /// ProRAW is only selectable on a lens that can actually shoot it.
+    private var canShootRAW: Bool { camera.supportsProRAW }
+    private var shootingRAW: Bool { preferRAW && canShootRAW }
+
+    private var activeOptions: [CaptureResolution] {
+        shootingRAW ? camera.rawResolutionOptions : camera.standardResolutionOptions
+    }
+
+    private var choice: Int {
+        shootingRAW ? rawMegapixelsChoice : standardMegapixelsChoice
+    }
+
+    private var effectiveMegapixels: Int {
+        if choice > 0, activeOptions.contains(where: { $0.megapixels == choice }) { return choice }
+        return activeOptions.last?.megapixels ?? 0
+    }
+
+    /// Forced flash on ProRAW always lands on the 12 MP bucket.
+    private var flashForcedTwelve: Bool {
+        shootingRAW && camera.flashSetting == .on && camera.rawFlashCaptureMegapixels > 0
+    }
+
+    private var summary: String {
+        let format = shootingRAW ? "ProRAW" : L("标准", "Standard")
+        if flashForcedTwelve {
+            return L("\(format) · \(camera.rawFlashCaptureMegapixels) MP · 闪光固定",
+                     "\(format) · \(camera.rawFlashCaptureMegapixels) MP · flash locked")
+        }
+        if let option = activeOptions.first(where: { $0.megapixels == effectiveMegapixels }) {
+            return "\(format) · \(option.megapixels) MP · \(option.dimensionText)"
+        }
+        return format
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            formatSection
+            resolutionSection
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Palette.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.55), radius: 26, x: 0, y: 12)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L("拍摄格式", "Capture Format"))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Palette.textPrimary)
+                Text(summary)
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Palette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 8)
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Palette.textPrimary)
+                    .frame(width: 30, height: 30)
+                    .glassCircle()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(L("关闭", "Close")))
+        }
+    }
+
+    // MARK: Format
+
+    private var formatSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel(L("格式", "Format"))
+            HStack(spacing: 8) {
+                formatChip(
+                    title: "ProRAW",
+                    caption: "DNG",
+                    selected: shootingRAW,
+                    enabled: canShootRAW
+                ) {
+                    preferRAW = true
+                }
+                formatChip(
+                    title: L("标准", "Standard"),
+                    caption: "HEIC / JPEG",
+                    selected: !shootingRAW,
+                    enabled: true
+                ) {
+                    preferRAW = false
+                }
+            }
+            if !canShootRAW {
+                Text(L("当前镜头不支持 ProRAW，只能拍标准格式。",
+                       "This lens can't shoot ProRAW; standard capture only."))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.textTertiary)
+            }
+        }
+    }
+
+    private func formatChip(
+        title: String,
+        caption: String,
+        selected: Bool,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            guard enabled, !selected else { return }
+            action()
+            Haptics.selection()
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13, weight: .bold))
+                Text(caption)
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .opacity(0.8)
+            }
+            .foregroundStyle(chipForeground(selected: selected, enabled: enabled))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .frame(height: 48)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(chipFill(selected: selected, enabled: enabled))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(chipStroke(selected: selected, enabled: enabled), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    // MARK: Resolution
+
+    private static let allMegapixels = [12, 24, 48]
+
+    private var resolutionSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel(L("分辨率", "Resolution"))
+            HStack(spacing: 8) {
+                ForEach(Self.allMegapixels, id: \.self) { megapixels in
+                    resolutionChip(megapixels)
+                }
+            }
+            Text(resolutionHint)
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func resolutionChip(_ megapixels: Int) -> some View {
+        let option = activeOptions.first(where: { $0.megapixels == megapixels })
+        let enabled = option != nil
+        let selected = enabled && effectiveMegapixels == megapixels
+        return Button {
+            guard let option, !selected else { return }
+            if shootingRAW {
+                rawMegapixelsChoice = option.megapixels
+            } else {
+                standardMegapixelsChoice = option.megapixels
+            }
+            Haptics.selection()
+        } label: {
+            VStack(spacing: 3) {
+                Text("\(megapixels) MP")
+                    .font(.system(size: 13, weight: .bold))
+                Text(option?.dimensionText ?? unavailableCaption(for: megapixels))
+                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(chipForeground(selected: selected, enabled: enabled))
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(chipFill(selected: selected, enabled: enabled))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(chipStroke(selected: selected, enabled: enabled), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(Text("\(megapixels) MP"))
+    }
+
+    private func unavailableCaption(for megapixels: Int) -> String {
+        if megapixels == 48 { return L("仅 ProRAW", "ProRAW only") }
+        if megapixels == 24 { return L("仅标准", "Standard only") }
+        return L("不支持", "Not supported")
+    }
+
+    private var resolutionHint: String {
+        if flashForcedTwelve {
+            return L("闪光为「开启」：ProRAW 固定以 12 MP 拍摄，关闭闪光后才会输出 48 MP。",
+                     "Flash is On: ProRAW is captured at 12 MP; turn flash off for 48 MP.")
+        }
+        let megapixels = effectiveMegapixels
+        if shootingRAW {
+            switch megapixels {
+            case 48:
+                return L("4800 万像素全分辨率（最高档）：细节最多、可大幅裁切；文件约 75 MB，仅在不闪光时输出。",
+                         "Full 48 MP: most detail and crop headroom, ~75 MB DNG, only without flash.")
+            case 12:
+                return L("1200 万像素像素合并输出：暗光更稳、文件约 25 MB。",
+                         "12 MP pixel-binned output: steadier in low light, ~25 MB DNG.")
+            default:
+                return ""
+            }
+        } else {
+            switch megapixels {
+            case 24:
+                return L("2400 万像素多帧融合直出：细节与文件体积均衡，推荐默认。",
+                         "24 MP fused output: balanced detail and file size, recommended.")
+            case 12:
+                return L("1200 万像素直出：文件更小、写入更快，适合连拍与分享。",
+                         "12 MP output: smaller files and faster saves for bursts and sharing.")
+            default:
+                return ""
+            }
+        }
+    }
+
+    // MARK: Chip styling
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Palette.textSecondary)
+    }
+
+    private func chipForeground(selected: Bool, enabled: Bool) -> Color {
+        if selected { return Palette.ink }
+        return enabled ? Palette.textPrimary : Palette.textTertiary
+    }
+
+    private func chipFill(selected: Bool, enabled: Bool) -> Color {
+        if selected { return Palette.amber }
+        return enabled ? Palette.raised : Palette.raised.opacity(0.4)
+    }
+
+    private func chipStroke(selected: Bool, enabled: Bool) -> Color {
+        if selected { return Color.clear }
+        return enabled ? Palette.hairline : Palette.hairline.opacity(0.6)
     }
 }
 
