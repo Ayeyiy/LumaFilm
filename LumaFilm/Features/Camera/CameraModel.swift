@@ -638,7 +638,21 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Must be called on `sessionQueue` (inside or after a configuration block).
     private func configurePhotoConnection() {
-        let angle: CGFloat = 90
+        preparePhotoConnection(forRaw: false)
+    }
+
+    /// Sets the photo connection orientation for the next capture.
+    ///
+    /// Standard photos: `AVCapturePhotoOutput` applies sensor orientation
+    /// compensation on the iPhone 17 / Air / 17 Pro Center Stage front camera
+    /// (default on iOS 26), delivering pixels in the legacy landscape-left
+    /// shape, so the 90° EXIF rotation still makes them upright everywhere.
+    /// RAW photos are never compensated: when the raw frames arrive in portrait
+    /// shape (the portrait-mounted front sensor) the DNG is already upright and
+    /// asking for 90° would rotate it sideways, so it gets 0°.
+    private func preparePhotoConnection(forRaw raw: Bool) {
+        let portraitSensor = previewStore.rawSensorIsPortrait() ?? false
+        let angle: CGFloat = (raw && portraitSensor) ? 0 : 90
         guard let connection = photoOutput.connection(with: .video) else { return }
         if connection.isVideoRotationAngleSupported(angle) {
             connection.videoRotationAngle = angle
@@ -1090,7 +1104,9 @@ final class CameraModel: NSObject, ObservableObject {
                 self.captureHDRBracket(request)
                 return
             }
+            var capturesRAW = false
             if request.preferRAW, let rawFormat = self.proRAWFormat() {
+                capturesRAW = true
                 // ProRAW-only capture: one lossless DNG asset per shot.
                 // 48 MP on the 48 MP lenses of a 16/17/18 Pro: request the
                 // active format's largest bucket. 48 MP ProRAW is only
@@ -1142,6 +1158,7 @@ final class CameraModel: NSObject, ObservableObject {
                 }
             }
             self.processors[settingsID] = processor
+            self.preparePhotoConnection(forRaw: capturesRAW)
             self.photoOutput.capturePhoto(with: photoSettings, delegate: processor)
         }
     }
@@ -1191,6 +1208,9 @@ final class CameraModel: NSObject, ObservableObject {
             }
         }
         processors[settingsID] = processor
+        // HDR brackets are processed (HEIC / JPEG) photos, which always use the
+        // legacy compensated orientation and therefore the 90° EXIF rotation.
+        preparePhotoConnection(forRaw: false)
         photoOutput.capturePhoto(with: bracketSettings, delegate: processor)
     }
 
