@@ -75,8 +75,12 @@ final class CameraModel: NSObject, ObservableObject {
     @Published private(set) var selectedLensID: String?
     @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
     @Published private(set) var isUsingFrontCamera = false
-    @Published private(set) var maxZoomFactor: Double = 6.0
+    /// Equivalent zoom relative to the 1× main camera (0.5× ... 8× on a
+    /// triple-camera iPhone). Stepless: every value in between is valid.
     @Published private(set) var zoomFactor: Double = 1.0
+    /// Fixed stops for the active camera side (0.5×, 1×, 2×, 4×, 8× on iPhone 17 Pro).
+    @Published private(set) var zoomStops: [Double] = [1.0]
+    @Published private(set) var maxZoomFactor: Double = 8.0
     @Published private(set) var exposureBias: Double = 0.0
     @Published private(set) var flashSetting: FlashSetting = .auto
     /// True when the current lens can capture Apple ProRAW (Pro iPhones, main lens).
@@ -98,6 +102,19 @@ final class CameraModel: NSObject, ObservableObject {
     private var processors: [Int64: PhotoCaptureProcessor] = [:]
     private var isConfigured = false
     private var observers: [NSObjectProtocol] = []
+
+    // Stepless zoom state (session queue). `setZoom` coalesces rapid gesture
+    // updates through `pendingZoom` so a pinch or scrub never queues a backlog
+    // of lockForConfiguration / lens-switch work behind the camera pipeline.
+    private var activeLens: CameraLens?
+    private var availableLenses: [CameraLens] = []
+    private struct ZoomRequest {
+        var target: Double
+        var snapLens: Bool
+    }
+    private let zoomLock = NSLock()
+    private var pendingZoom: ZoomRequest?
+    private var zoomDrainScheduled = false
 
     // MARK: - Init
 
@@ -152,6 +169,7 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     private func prepareAndRun() {
+        let restoredZoom = zoomFactor
         sessionQueue.async { [weak self] in
             guard let self else { return }
             do {
@@ -167,6 +185,9 @@ final class CameraModel: NSObject, ObservableObject {
                     self.status = .running
                     self.apply(state)
                 }
+                // Re-apply the equivalent zoom (and its lens) after the session
+                // (re)starts so returning to the app keeps the chosen framing.
+                self.enqueueZoom(ZoomRequest(target: restoredZoom, snapLens: true))
                 // availableRawPhotoPixelFormatTypes can populate a beat after
                 // startRunning() returns; re-check so the ProRAW badge turns on.
                 self.refreshProRAWSupport()
@@ -185,17 +206,20 @@ final class CameraModel: NSObject, ObservableObject {
         let selectedID: String?
         let position: AVCaptureDevice.Position
         let maxZoom: Double
+        let zoomStops: [Double]
         let supportsProRAW: Bool
     }
 
     private func currentStateSnapshot() -> LensState {
         let position = activeDevice?.position ?? .back
         let list = Self.discoverLenses(position: position)
+        let stops = Self.zoomStops(for: list, position: position)
         return LensState(
             lenses: list,
             selectedID: activeDevice?.uniqueID,
             position: position,
-            maxZoom: Self.maxZoom(for: activeDevice),
+            maxZoom: stops.last ?? 1.0,
+            zoomStops: stops,
             supportsProRAW: proRAWFormat() != nil
         )
     }
@@ -206,6 +230,7 @@ final class CameraModel: NSObject, ObservableObject {
         cameraPosition = state.position
         isUsingFrontCamera = state.position == .front
         maxZoomFactor = state.maxZoom
+        zoomStops = state.zoomStops
         supportsProRAW = state.supportsProRAW
     }
 
@@ -263,6 +288,8 @@ final class CameraModel: NSObject, ObservableObject {
             // "标准" (standard HEIC/JPEG).
             try swapInput(to: lens.device)
             chosen = lens
+            activeLens = lens
+            availableLenses = candidates
 
             videoOutput.alwaysDiscardsLateVideoFrames = true
             videoOutput.videoSettings = [
@@ -290,7 +317,7 @@ final class CameraModel: NSObject, ObservableObject {
 
         // Everything below runs after the configuration is committed.
         configureConnections(position: chosen.position)
-        applyDeviceDefaults(chosen.device)
+        applyDeviceDefaults(chosen.device, zoom: 1.0)
         let state = currentStateSnapshot()
         DispatchQueue.main.async { [weak self] in
             self?.apply(state)
@@ -340,7 +367,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    private func applyDeviceDefaults(_ device: AVCaptureDevice) {
+    private func applyDeviceDefaults(_ device: AVCaptureDevice, zoom: Double? = nil) {
         guard let _ = try? device.lockForConfiguration() else { return }
         if device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
@@ -351,8 +378,11 @@ final class CameraModel: NSObject, ObservableObject {
         if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
         }
-        let low = max(1.0, Double(device.minAvailableVideoZoomFactor))
-        device.videoZoomFactor = CGFloat(low)
+        if let zoom {
+            let upper = Double(device.maxAvailableVideoZoomFactor)
+            let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
+            device.videoZoomFactor = CGFloat(min(max(zoom, lower), upper))
+        }
         device.unlockForConfiguration()
     }
 
@@ -413,17 +443,57 @@ final class CameraModel: NSObject, ObservableObject {
         return best
     }
 
-    static func maxZoom(for device: AVCaptureDevice?) -> Double {
-        guard let device else { return 1.0 }
-        let limit = Double(device.activeFormat.videoMaxZoomFactor)
-        return max(1.0, min(limit, 6.0))
+    /// Fixed zoom stops (equivalent, relative to the 1× main camera) for the
+    /// active side of the device. A triple-camera iPhone (17 Pro / 16 Pro / 15
+    /// Pro ...) exposes 0.5×, 1×, 2× (main crop), the telephoto stop (4× on
+    /// 17 Pro, 5× on 16 Pro, 3× on 15 Pro) and a 2× tele crop (8× / 10× / 6×).
+    static func zoomStops(for lenses: [CameraLens], position: AVCaptureDevice.Position) -> [Double] {
+        let factors = lenses.map(\.displayFactor).sorted()
+        var stops: [Double] = []
+        if let ultra = factors.first(where: { $0 < 0.95 }) {
+            stops.append(ultra)
+        }
+        stops.append(1.0)
+        stops.append(2.0)
+        if position == .back, let tele = factors.last(where: { $0 >= 1.9 }) {
+            stops.append(tele)
+            stops.append(tele * 2.0)
+        }
+        return stops
+    }
+
+    /// Picks the physical lens that should serve an equivalent zoom value.
+    /// `snap` is used by the fixed-stop buttons so 1× is always the main camera
+    /// and 4× is always the telephoto; without it small hysteresis bands keep a
+    /// pinch that hovers around a boundary from reconfiguring the session.
+    static func lens(forZoom zoom: Double, in lenses: [CameraLens], current: CameraLens?, snap: Bool) -> CameraLens? {
+        let sorted = lenses.sorted { $0.displayFactor < $1.displayFactor }
+        guard let first = sorted.first else { return nil }
+        if snap {
+            var pick = first
+            for lens in sorted where lens.displayFactor <= zoom + 0.001 {
+                pick = lens
+            }
+            return pick
+        }
+        let main = sorted.first(where: { abs($0.displayFactor - 1.0) < 0.05 }) ?? first
+        if let ultra = sorted.first(where: { $0.displayFactor < 0.95 }) {
+            if zoom < 1.0 { return ultra }
+            if current?.id == ultra.id, zoom < 1.06 { return ultra }
+        }
+        if let tele = sorted.last(where: { $0.displayFactor >= 1.9 }) {
+            if zoom >= tele.displayFactor - 0.001 { return tele }
+            if current?.id == tele.id, zoom >= tele.displayFactor * 0.94 { return tele }
+        }
+        return main
     }
 
     // MARK: - Lens switching
 
+    /// Selects the lens whose native factor matches `lens.displayFactor` (used
+    /// by zoom-stop buttons and the pinch engine via `setZoom`).
     func selectLens(_ lens: CameraLens) {
-        guard lens.id != activeDevice?.uniqueID else { return }
-        switchTo(lens: lens, list: nil)
+        setZoom(lens.displayFactor, snapLens: true)
     }
 
     /// Flips between the back camera group and the front camera.
@@ -437,33 +507,26 @@ final class CameraModel: NSObject, ObservableObject {
         switchTo(lens: lens, list: list)
     }
 
+    /// Switches the whole camera side (back ↔ front): swaps the input, resets
+    /// zoom to 1× and refreshes the fixed stops for the new side.
     private func switchTo(lens: CameraLens, list: [CameraLens]?) {
         Haptics.selection()
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            self.session.beginConfiguration()
-            do {
-                try self.swapInput(to: lens.device)
-                self.session.commitConfiguration()
-            } catch {
-                self.session.commitConfiguration()
-                self.publish {
-                    self.errorMessage = L("无法切换到该镜头。", "Could not switch to this lens.")
-                }
-                return
-            }
-            self.configureConnections(position: lens.position)
-            self.applyDeviceDefaults(lens.device)
-            let lenses = list ?? Self.discoverLenses(position: lens.position)
-            let maxZoom = Self.maxZoom(for: lens.device)
+            self.availableLenses = list ?? Self.discoverLenses(position: lens.position)
+            self.clearPendingZoom()
+            guard self.reconfigureInput(to: lens, zoom: 1.0) else { return }
+            let lenses = self.availableLenses
+            let stops = Self.zoomStops(for: lenses, position: lens.position)
             self.publish {
                 self.lenses = lenses
                 self.selectedLensID = lens.id
                 self.cameraPosition = lens.position
                 self.isUsingFrontCamera = lens.position == .front
                 self.zoomFactor = 1.0
+                self.zoomStops = stops
                 self.exposureBias = 0.0
-                self.maxZoomFactor = maxZoom
+                self.maxZoomFactor = stops.last ?? 1.0
                 self.supportsProRAW = self.proRAWFormat() != nil
             }
             // Raw format availability can change with the lens (and can settle
@@ -472,20 +535,101 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Zoom
-
-    /// Sets digital zoom within the current lens (1.0 = native field of view).
-    func setZoom(_ factor: Double) {
-        let target = min(max(factor, 1.0), maxZoomFactor)
-        zoomFactor = target
-        let device = activeDevice
-        sessionQueue.async {
-            guard let device, let _ = try? device.lockForConfiguration() else { return }
-            let upper = Double(device.maxAvailableVideoZoomFactor)
-            let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
-            device.videoZoomFactor = CGFloat(min(max(target, lower), upper))
-            device.unlockForConfiguration()
+    /// Replaces the capture input with `lens` on the session queue. When `zoom`
+    /// is non-nil the new device gets that zoom factor in the same
+    /// `lockForConfiguration` pass as its focus / exposure defaults, so a zoom
+    /// driven lens switch only reconfigured the session once.
+    private func reconfigureInput(to lens: CameraLens, zoom: Double?) -> Bool {
+        session.beginConfiguration()
+        do {
+            try swapInput(to: lens.device)
+        } catch {
+            session.commitConfiguration()
+            publish {
+                self.errorMessage = L("无法切换到该镜头。", "Could not switch to this lens.")
+            }
+            return false
         }
+        session.commitConfiguration()
+        activeLens = lens
+        configureConnections(position: lens.position)
+        applyDeviceDefaults(lens.device, zoom: zoom)
+        return true
+    }
+
+    // MARK: - Zoom (stepless, 0.5× ... 8× equivalent)
+
+    /// Sets an equivalent zoom factor relative to the 1× main camera. Values in
+    /// between the fixed stops are valid; the lens (ultra-wide / main /
+    /// telephoto) is picked automatically and swapped only when the zoom crosses
+    /// a lens boundary. Updates are coalesced on the session queue so rapid
+    /// pinch / scrub events never pile up.
+    func setZoom(_ factor: Double, snapLens: Bool = false) {
+        let stops = zoomStops
+        let low = stops.first ?? 1.0
+        let high = stops.last ?? 1.0
+        let clamped = min(max(factor, low), high)
+        let rounded = (clamped * 100).rounded() / 100
+        if abs(zoomFactor - rounded) > 0.0005 {
+            zoomFactor = rounded
+        }
+        enqueueZoom(ZoomRequest(target: rounded, snapLens: snapLens))
+    }
+
+    private func enqueueZoom(_ request: ZoomRequest) {
+        zoomLock.lock()
+        pendingZoom = request
+        let schedule = !zoomDrainScheduled
+        if schedule { zoomDrainScheduled = true }
+        zoomLock.unlock()
+        guard schedule else { return }
+        sessionQueue.async { [weak self] in self?.drainZoom() }
+    }
+
+    private func drainZoom() {
+        while true {
+            zoomLock.lock()
+            let request = pendingZoom
+            pendingZoom = nil
+            if request == nil { zoomDrainScheduled = false }
+            zoomLock.unlock()
+            guard let request else { return }
+            applyZoom(request)
+        }
+    }
+
+    private func clearPendingZoom() {
+        zoomLock.lock()
+        pendingZoom = nil
+        zoomLock.unlock()
+    }
+
+    /// Runs on the session queue.
+    private func applyZoom(_ request: ZoomRequest) {
+        guard !availableLenses.isEmpty else { return }
+        let stops = Self.zoomStops(for: availableLenses, position: availableLenses[0].position)
+        guard let low = stops.first, let high = stops.last else { return }
+        let target = min(max(request.target, low), high)
+        guard let lens = Self.lens(forZoom: target, in: availableLenses, current: activeLens, snap: request.snapLens) else { return }
+        let deviceZoom = max(1.0, target / max(lens.displayFactor, 0.01))
+
+        if lens.id != activeLens?.id {
+            guard reconfigureInput(to: lens, zoom: deviceZoom) else { return }
+            publish {
+                self.selectedLensID = lens.id
+                self.supportsProRAW = self.proRAWFormat() != nil
+            }
+            // ProRAW availability can change with the lens; re-check once the
+            // new input has had a moment to settle.
+            refreshProRAWSupport()
+            return
+        }
+
+        guard let device = activeDevice, let _ = try? device.lockForConfiguration() else { return }
+        defer { device.unlockForConfiguration() }
+        let upper = Double(device.maxAvailableVideoZoomFactor)
+        let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
+        device.videoZoomFactor = CGFloat(min(max(deviceZoom, lower), upper))
     }
 
     // MARK: - Exposure & focus

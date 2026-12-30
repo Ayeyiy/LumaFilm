@@ -52,8 +52,12 @@ struct IconButton: View {
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(active ? Palette.ink : Palette.textPrimary)
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(active ? Palette.amber : Palette.raised))
-                .overlay(Circle().strokeBorder(active ? Color.clear : Palette.hairline, lineWidth: 1))
+                .glassCircle(
+                    tint: active ? Palette.amber : nil,
+                    interactive: !disabled,
+                    fallbackFill: active ? Palette.amber : Palette.raised,
+                    fallbackStroke: !active
+                )
                 .opacity(disabled ? 0.35 : 1)
         }
         .buttonStyle(.plain)
@@ -83,8 +87,11 @@ struct PillButton: View {
             .foregroundStyle(isSelected ? Palette.ink : Palette.textPrimary)
             .padding(.horizontal, compact ? 11 : 14)
             .frame(height: compact ? 30 : 36)
-            .background(Capsule().fill(isSelected ? Palette.amber : Palette.raised))
-            .overlay(Capsule().strokeBorder(isSelected ? Color.clear : Palette.hairline, lineWidth: 1))
+            .glassPill(
+                tint: isSelected ? Palette.amber : nil,
+                fallbackFill: isSelected ? Palette.amber : Palette.raised,
+                fallbackStroke: !isSelected
+            )
         }
         .buttonStyle(.plain)
     }
@@ -148,8 +155,7 @@ struct ToastView: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Capsule().fill(Palette.raisedHigh))
-            .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
+            .glassPill(interactive: false, fallbackFill: Palette.raisedHigh)
             .shadow(color: Color.black.opacity(0.4), radius: 14, y: 6)
             .padding(.horizontal, 28)
     }
@@ -281,6 +287,116 @@ struct FocusReticle: View {
             .onAppear {
                 withAnimation(.easeOut(duration: 0.2)) { settled = true }
             }
+    }
+}
+
+// MARK: - Zoom control
+
+/// Stepless zoom control: fixed stops (0.5×, 1×, 2×, 4×, 8× on a triple-camera
+/// iPhone) sit in a row; tapping one jumps straight to it and dragging across
+/// the row scrubs continuous zoom in between. Pinching the viewfinder drives
+/// the same zoom state from `CameraScreen`.
+struct ZoomControl: View {
+    let stops: [Double]
+    let zoom: Double
+    let onSelect: (Double) -> Void
+    let onScrub: (Double) -> Void
+
+    @State private var tickedStop: Double?
+
+    private var activeStop: Double? {
+        stops.first { abs($0 - zoom) < 0.02 }
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if activeStop == nil {
+                Text(Fmt.zoom(zoom))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Palette.amber)
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .glassPill(interactive: false, fallbackFill: Color.black.opacity(0.55), fallbackStroke: false)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+            stopRow
+                .frame(height: 30)
+        }
+        .frame(maxWidth: 310)
+        .animation(.easeOut(duration: 0.16), value: activeStop)
+    }
+
+    @ViewBuilder
+    private var stopRow: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) {
+                rowContent
+            }
+        } else {
+            rowContent
+        }
+    }
+
+    private var rowContent: some View {
+        GeometryReader { geo in
+            HStack(spacing: 8) {
+                ForEach(stops, id: \.self) { stop in
+                    stopButton(stop)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .simultaneousGesture(scrubGesture(width: max(geo.size.width, 1)))
+        }
+    }
+
+    private func stopButton(_ stop: Double) -> some View {
+        let selected = abs(stop - zoom) < 0.02
+        return Button {
+            onSelect(stop)
+        } label: {
+            Text(Fmt.zoom(stop))
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(selected ? Palette.ink : Palette.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 30)
+                .glassPill(
+                    tint: selected ? Palette.amber : nil,
+                    fallbackFill: Color.black.opacity(0.55),
+                    fallbackStroke: !selected
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(L("变焦 \(Fmt.zoom(stop))", "Zoom \(Fmt.zoom(stop))")))
+    }
+
+    /// Horizontal scrub mapped logarithmically across the stops (0.5 → 8× is
+    /// four equal doublings, matching the equal-width stop slots).
+    private func scrubGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .local)
+            .onChanged { value in
+                guard let first = stops.first, let last = stops.last, last > first, width > 1 else { return }
+                let t = min(max(Double(value.location.x / width), 0), 1)
+                let lo = log2(first)
+                let hi = log2(last)
+                let target = pow(2.0, lo + (hi - lo) * t)
+                onScrub(target)
+
+                // Haptic tick when the scrub passes near a fixed stop, re-armed
+                // once the zoom has moved away from it again.
+                if let nearest = stops.min(by: { abs($0 - target) < abs($1 - target) }) {
+                    if abs(nearest - target) / nearest < 0.05 {
+                        if tickedStop != nearest {
+                            tickedStop = nearest
+                            Haptics.selection()
+                        }
+                    } else if let tickedStop, abs(tickedStop - target) / tickedStop > 0.07 {
+                        self.tickedStop = nil
+                    }
+                }
+            }
+            .onEnded { _ in tickedStop = nil }
     }
 }
 

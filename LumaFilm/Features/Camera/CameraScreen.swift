@@ -62,8 +62,7 @@ struct CameraScreen: View {
                 .foregroundStyle(rawBadgeActive ? Palette.textTertiary : Palette.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .background(Capsule().fill(Palette.raised))
-                .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
+                .glassPill(interactive: !rawBadgeActive)
             }
             .buttonStyle(.plain)
             .disabled(rawBadgeActive)
@@ -81,13 +80,12 @@ struct CameraScreen: View {
                 .foregroundStyle(Palette.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .background(Capsule().fill(Palette.raised))
-                .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
+                .glassPill()
             }
             .buttonStyle(.plain)
 
             // Capture format badge: amber "ProRAW" when a ProRAW DNG will be shot,
-            // dim "标准" when the active lens has no ProRAW (front / ultra-wide / non-Pro).
+            // dim "标准" when the active lens has no ProRAW (unsupported device / lens).
             Button {
                 preferProRAW.toggle()
                 Haptics.selection()
@@ -97,8 +95,12 @@ struct CameraScreen: View {
                     .foregroundStyle(rawBadgeActive ? Palette.ink : (camera.supportsProRAW ? Palette.textPrimary : Palette.textTertiary))
                     .padding(.horizontal, 12)
                     .frame(height: 34)
-                    .background(Capsule().fill(rawBadgeActive ? Palette.amber : Palette.raised))
-                    .overlay(Capsule().strokeBorder(rawBadgeActive ? Color.clear : Palette.hairline, lineWidth: 1))
+                    .glassPill(
+                        tint: rawBadgeActive ? Palette.amber : nil,
+                        interactive: camera.supportsProRAW && camera.status == .running,
+                        fallbackFill: rawBadgeActive ? Palette.amber : Palette.raised,
+                        fallbackStroke: !rawBadgeActive
+                    )
             }
             .buttonStyle(.plain)
             .disabled(!camera.supportsProRAW || camera.status != .running)
@@ -226,8 +228,7 @@ struct CameraScreen: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.black.opacity(0.5)))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                    .glassPill(interactive: false, fallbackFill: Color.black.opacity(0.5), fallbackStroke: false)
                 }
                 Spacer()
             }
@@ -239,37 +240,17 @@ struct CameraScreen: View {
 
     private var bottomOverlay: some View {
         VStack(spacing: 8) {
-            if camera.zoomFactor > 1.05 {
-                Text(Fmt.zoom(camera.zoomFactor))
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Palette.amber)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.black.opacity(0.55)))
-                    .allowsHitTesting(false)
-            }
-            if camera.lenses.count > 1 {
-                HStack(spacing: 8) {
-                    ForEach(camera.lenses) { lens in
-                        Button {
-                            camera.selectLens(lens)
-                        } label: {
-                            Text(lens.zoomLabel)
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
-                                .foregroundStyle(camera.selectedLensID == lens.id ? Palette.amber : Palette.textPrimary)
-                                .frame(width: 44, height: 30)
-                                .background(Capsule().fill(Color.black.opacity(0.55)))
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        camera.selectedLensID == lens.id ? Palette.amber.opacity(0.9) : Color.white.opacity(0.16),
-                                        lineWidth: 1
-                                    )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
+            ZoomControl(
+                stops: camera.zoomStops,
+                zoom: camera.zoomFactor,
+                onSelect: { stop in
+                    camera.setZoom(stop, snapLens: true)
+                    Haptics.selection()
+                },
+                onScrub: { value in
+                    camera.setZoom(value)
                 }
-            }
+            )
         }
         .padding(.bottom, 12)
     }
@@ -371,7 +352,7 @@ struct CameraScreen: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Palette.textPrimary)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(Palette.raised))
+                    .glassCircle()
             }
             .buttonStyle(.plain)
 
@@ -391,7 +372,7 @@ struct CameraScreen: View {
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Palette.textPrimary)
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(Palette.raised))
+                    .glassCircle()
             }
             .buttonStyle(.plain)
 
@@ -656,7 +637,7 @@ struct CaptureReviewSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Palette.textPrimary)
                             .frame(width: 36, height: 36)
-                            .background(Circle().fill(Palette.raised))
+                            .glassCircle()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(L("关闭", "Close")))
@@ -727,7 +708,7 @@ struct CameraPresetSheet: View {
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(Palette.textPrimary)
                             .frame(width: 36, height: 36)
-                            .background(Circle().fill(Palette.raised))
+                            .glassCircle()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(L("关闭", "Close")))

@@ -59,4 +59,52 @@ extension View {
                 .strokeBorder(Palette.hairline, lineWidth: 1)
         )
     }
+
+    /// Capsule-shaped control surface: Liquid Glass on iOS 26+, the original
+    /// raised capsule on earlier systems.
+    @ViewBuilder
+    func glassPill(
+        tint: Color? = nil,
+        interactive: Bool = true,
+        fallbackFill: Color = Palette.raised,
+        fallbackStroke: Bool = true
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(makeGlass(tint: tint, interactive: interactive), in: Capsule())
+        } else {
+            self
+                .background(Capsule().fill(fallbackFill))
+                .overlay(Capsule().strokeBorder(fallbackStroke ? Palette.hairline : Color.clear, lineWidth: 1))
+        }
+    }
+
+    /// Circular control surface with the same Liquid Glass treatment.
+    @ViewBuilder
+    func glassCircle(
+        tint: Color? = nil,
+        interactive: Bool = true,
+        fallbackFill: Color = Palette.raised,
+        fallbackStroke: Bool = true
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(makeGlass(tint: tint, interactive: interactive), in: Circle())
+        } else {
+            self
+                .background(Circle().fill(fallbackFill))
+                .overlay(Circle().strokeBorder(fallbackStroke ? Palette.hairline : Color.clear, lineWidth: 1))
+        }
+    }
+}
+
+/// Builds the Liquid Glass style used by `glassPill` / `glassCircle`.
+@available(iOS 26.0, *)
+private func makeGlass(tint: Color?, interactive: Bool) -> Glass {
+    var glass = Glass.regular
+    if let tint {
+        glass = glass.tint(tint)
+    }
+    if interactive {
+        glass = glass.interactive()
+    }
+    return glass
 }

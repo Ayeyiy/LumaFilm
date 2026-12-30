@@ -82,7 +82,12 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         let extent = output.extent
         guard extent.width > 1, extent.height > 1 else { return }
 
-        // Aspect-fit inside the drawable, centred; the MTKView's clear colour fills the bars.
+        // Aspect-fit inside the drawable, centred. The camera frame is then
+        // composited over an opaque canvas that covers the whole drawable:
+        // `CIContext.render(_:to:)` only writes the image extent, so without
+        // this the parts of a recycled drawable outside the new frame kept
+        // pixels from an older frame — visible as overlapping ghost images
+        // whenever the frame geometry changed (e.g. while switching lenses).
         let scale = min(drawableSize.width / extent.width, drawableSize.height / extent.height)
         let scaledWidth = extent.width * scale
         let scaledHeight = extent.height * scale
@@ -92,11 +97,16 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
             .concatenating(CGAffineTransform(translationX: translateX, y: translateY))
         let placed = output.transformed(by: transform)
 
+        let bounds = CGRect(origin: .zero, size: drawableSize)
+        let canvas = CIImage(color: CIColor(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 15.0 / 255.0, alpha: 1.0))
+            .cropped(to: bounds)
+        let composed = placed.composited(over: canvas)
+
         context.render(
-            placed,
+            composed,
             to: drawable.texture,
             commandBuffer: commandBuffer,
-            bounds: CGRect(origin: .zero, size: drawableSize),
+            bounds: bounds,
             colorSpace: colorSpace
         )
         // Keep the frame's CVPixelBuffer alive until the GPU has finished with
