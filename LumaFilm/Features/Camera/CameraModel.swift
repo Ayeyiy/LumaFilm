@@ -1,0 +1,683 @@
+import AVFoundation
+import CoreImage
+import UIKit
+
+/// One physical camera lens offered as a viewfinder zoom choice.
+struct CameraLens: Identifiable, Hashable {
+    let id: String                  // AVCaptureDevice.uniqueID
+    let deviceType: AVCaptureDevice.DeviceType
+    let position: AVCaptureDevice.Position
+    let displayName: String
+    let displayFactor: Double       // 0.5, 1, 2, 3 ...
+    let device: AVCaptureDevice
+
+    var zoomLabel: String { Fmt.zoom(displayFactor) }
+
+    static func == (lhs: CameraLens, rhs: CameraLens) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// Owns the AVFoundation capture stack and everything the viewfinder shows:
+/// lenses, digital zoom, tap-to-focus, exposure compensation, flash and photo
+/// capture. Captured photos are developed through `CaptureProcessor` with the
+/// look that was active at the moment the shutter was pressed.
+///
+/// Threading: `@Published` state is mutated on the main thread through
+/// `publish(_:)`; session configuration, lens switching, zoom and capture run
+/// on a private serial queue; frames arrive on a separate video queue and are
+/// handed to `previewStore` by a non-isolated `FrameRelay`.
+final class CameraModel: NSObject, ObservableObject {
+    enum Status: Equatable {
+        case idle
+        case requestingPermission
+        case unauthorized
+        case interrupted
+        case unavailable(String)
+        case running
+    }
+
+    enum FlashSetting: String, CaseIterable {
+        case auto, on, off
+
+        var label: String {
+            switch self {
+            case .auto: return L("自动", "Auto")
+            case .on: return L("开启", "On")
+            case .off: return L("关闭", "Off")
+            }
+        }
+
+        var next: FlashSetting {
+            switch self {
+            case .auto: return .on
+            case .on: return .off
+            case .off: return .auto
+            }
+        }
+    }
+
+    /// The finished photo kept for the thumbnail button and quick look.
+    struct CapturedReview: Identifiable {
+        let id = UUID()
+        let image: UIImage
+        let thumbnail: UIImage
+        let savedOriginal: Bool
+        /// True when the capture was an Apple ProRAW DNG.
+        let usedRAW: Bool
+    }
+
+    // MARK: Published state
+
+    let previewStore = PreviewFrameStore()
+
+    @Published private(set) var status: Status = .idle
+    @Published private(set) var lenses: [CameraLens] = []
+    @Published private(set) var selectedLensID: String?
+    @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
+    @Published private(set) var isUsingFrontCamera = false
+    @Published private(set) var maxZoomFactor: Double = 6.0
+    @Published private(set) var zoomFactor: Double = 1.0
+    @Published private(set) var exposureBias: Double = 0.0
+    @Published private(set) var flashSetting: FlashSetting = .auto
+    /// True when the current lens can capture Apple ProRAW (Pro iPhones, main lens).
+    @Published private(set) var supportsProRAW = false
+    @Published private(set) var isCapturing = false
+    @Published private(set) var lastCapture: CapturedReview?
+    @Published var errorMessage: String?
+
+    // MARK: Capture stack
+
+    private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "com.lumifilm.camera.session", qos: .userInitiated)
+    private let videoQueue = DispatchQueue(label: "com.lumifilm.camera.video", qos: .userInteractive)
+    private let photoOutput = AVCapturePhotoOutput()
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private var activeInput: AVCaptureDeviceInput?
+    private var activeDevice: AVCaptureDevice?
+    private var frameRelay: FrameRelay?
+    private var processors: [Int64: PhotoCaptureProcessor] = [:]
+    private var isConfigured = false
+    private var observers: [NSObjectProtocol] = []
+
+    // MARK: - Init
+
+    override init() {
+        super.init()
+        observeSession()
+    }
+
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    // MARK: - Lifecycle
+
+    /// Requests permission if needed, configures the session once and starts it.
+    /// Safe to call repeatedly (e.g. when returning to the foreground).
+    func start() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            prepareAndRun()
+        case .notDetermined:
+            publish { self.status = .requestingPermission }
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                guard let self else { return }
+                DispatchQueue.main.async {
+                    if granted {
+                        self.prepareAndRun()
+                    } else {
+                        self.status = .unauthorized
+                    }
+                }
+            }
+        default:
+            publish { self.status = .unauthorized }
+        }
+    }
+
+    /// Stops the capture session (called when leaving the camera tab or backgrounding).
+    func stop() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if self.session.isRunning {
+                self.session.stopRunning()
+            }
+            self.previewStore.clear()
+            self.publish {
+                if self.status == .running || self.status == .interrupted {
+                    self.status = .idle
+                }
+            }
+        }
+    }
+
+    private func prepareAndRun() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            do {
+                if !self.isConfigured {
+                    try self.configureSession()
+                    self.isConfigured = true
+                }
+                if !self.session.isRunning {
+                    self.session.startRunning()
+                }
+                let state = self.currentStateSnapshot()
+                self.publish {
+                    self.status = .running
+                    self.apply(state)
+                }
+            } catch {
+                self.publish {
+                    self.status = .unavailable(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    // MARK: - Session configuration (sessionQueue only)
+
+    private struct LensState {
+        let lenses: [CameraLens]
+        let selectedID: String?
+        let position: AVCaptureDevice.Position
+        let maxZoom: Double
+        let supportsProRAW: Bool
+    }
+
+    private func currentStateSnapshot() -> LensState {
+        let position = activeDevice?.position ?? .back
+        let list = Self.discoverLenses(position: position)
+        return LensState(
+            lenses: list,
+            selectedID: activeDevice?.uniqueID,
+            position: position,
+            maxZoom: Self.maxZoom(for: activeDevice),
+            supportsProRAW: proRAWFormat() != nil
+        )
+    }
+
+    private func apply(_ state: LensState) {
+        lenses = state.lenses
+        selectedLensID = state.selectedID
+        cameraPosition = state.position
+        isUsingFrontCamera = state.position == .front
+        maxZoomFactor = state.maxZoom
+        supportsProRAW = state.supportsProRAW
+    }
+
+    /// The Apple ProRAW pixel format for the active lens, or nil when the lens
+    /// (front camera, ultra-wide, tele, non-Pro iPhone, iPad) cannot shoot ProRAW.
+    private func proRAWFormat() -> OSType? {
+        guard photoOutput.isAppleProRAWSupported, photoOutput.isAppleProRAWEnabled else { return nil }
+        return photoOutput.availableRawPhotoPixelFormatTypes.first {
+            AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
+        }
+    }
+
+    private func configureSession() throws {
+        session.beginConfiguration()
+        let chosen: CameraLens
+        do {
+            session.sessionPreset = .photo
+
+            videoOutput.alwaysDiscardsLateVideoFrames = true
+            videoOutput.videoSettings = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ]
+            let relay = FrameRelay(store: previewStore)
+            videoOutput.setSampleBufferDelegate(relay, queue: videoQueue)
+            frameRelay = relay
+            guard session.canAddOutput(videoOutput) else { throw CameraError.configurationFailed }
+            session.addOutput(videoOutput)
+
+            guard session.canAddOutput(photoOutput) else { throw CameraError.configurationFailed }
+            session.addOutput(photoOutput)
+            // Apple ProRAW must be enabled before the session starts (it adds an
+            // entry to availableRawPhotoPixelFormatTypes on supported lenses).
+            photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
+            photoOutput.maxPhotoQualityPrioritization = .quality
+
+            var candidates = Self.discoverLenses(position: .back)
+            if candidates.isEmpty {
+                candidates = Self.discoverLenses(position: .front)
+            }
+            guard let lens = candidates.first(where: { abs($0.displayFactor - 1.0) < 0.01 }) ?? candidates.first else {
+                throw CameraError.noCamera
+            }
+            try swapInput(to: lens.device)
+            chosen = lens
+        } catch {
+            session.commitConfiguration()
+            throw error
+        }
+        session.commitConfiguration()
+
+        // Everything below runs after the configuration is committed.
+        configureConnections(position: chosen.position)
+        applyDeviceDefaults(chosen.device)
+        let state = currentStateSnapshot()
+        DispatchQueue.main.async { [weak self] in
+            self?.apply(state)
+        }
+    }
+
+    /// Must be called between `beginConfiguration()` and `commitConfiguration()`.
+    private func swapInput(to device: AVCaptureDevice) throws {
+        let input = try AVCaptureDeviceInput(device: device)
+        let previous = activeInput
+        if let previous {
+            session.removeInput(previous)
+        }
+        if session.canAddInput(input) {
+            session.addInput(input)
+            activeInput = input
+            activeDevice = device
+        } else {
+            if let previous {
+                session.addInput(previous)
+            }
+            throw CameraError.cannotUseLens
+        }
+    }
+
+    /// Locks video + photo connections to portrait (the UI is portrait-only) and
+    /// mirrors the preview for the front camera while keeping captures unmirrored.
+    private func configureConnections(position: AVCaptureDevice.Position) {
+        let angle: CGFloat = 90
+        if let connection = videoOutput.connection(with: .video) {
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+            if connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = (position == .front)
+            }
+        }
+        if let connection = photoOutput.connection(with: .video) {
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+            if connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = false
+            }
+        }
+    }
+
+    private func applyDeviceDefaults(_ device: AVCaptureDevice) {
+        guard let _ = try? device.lockForConfiguration() else { return }
+        if device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+        }
+        if device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposureMode = .continuousAutoExposure
+        }
+        if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            device.whiteBalanceMode = .continuousAutoWhiteBalance
+        }
+        let low = max(1.0, Double(device.minAvailableVideoZoomFactor))
+        device.videoZoomFactor = CGFloat(low)
+        device.unlockForConfiguration()
+    }
+
+    // MARK: - Lens discovery
+
+    static func discoverLenses(position: AVCaptureDevice.Position) -> [CameraLens] {
+        let types: [AVCaptureDevice.DeviceType] = position == .front
+            ? [.builtInWideAngleCamera]
+            : [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
+        let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: position)
+        let devices = discovery.devices
+        guard !devices.isEmpty else { return [] }
+        let wide = devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) ?? devices[0]
+        let wideFOV = Double(wide.activeFormat.videoFieldOfView)
+        let wideID = wide.uniqueID
+
+        var lenses: [CameraLens] = devices.map { device in
+            var factor = 1.0
+            if device.uniqueID != wideID {
+                let fov = Double(device.activeFormat.videoFieldOfView)
+                if fov > 1, wideFOV > 1 {
+                    let halfWide = tan(wideFOV * .pi / 360)
+                    let halfLens = tan(fov * .pi / 360)
+                    if halfLens > 0.001 {
+                        factor = Self.snapFactor(halfWide / halfLens)
+                    }
+                } else if device.deviceType == .builtInUltraWideCamera {
+                    factor = 0.5
+                } else if device.deviceType == .builtInTelephotoCamera {
+                    factor = 2.0
+                }
+            }
+            return CameraLens(
+                id: device.uniqueID,
+                deviceType: device.deviceType,
+                position: device.position,
+                displayName: device.localizedName,
+                displayFactor: factor,
+                device: device
+            )
+        }
+        lenses.sort { $0.displayFactor < $1.displayFactor }
+        return lenses
+    }
+
+    /// Rounds a computed focal ratio to a familiar camera-badge value.
+    static func snapFactor(_ raw: Double) -> Double {
+        let candidates: [Double] = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0]
+        var best = candidates[0]
+        var bestDelta = Double.greatestFiniteMagnitude
+        for candidate in candidates {
+            let delta = abs(candidate - raw)
+            if delta < bestDelta {
+                bestDelta = delta
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    static func maxZoom(for device: AVCaptureDevice?) -> Double {
+        guard let device else { return 1.0 }
+        let limit = Double(device.activeFormat.videoMaxZoomFactor)
+        return max(1.0, min(limit, 6.0))
+    }
+
+    // MARK: - Lens switching
+
+    func selectLens(_ lens: CameraLens) {
+        guard lens.id != activeDevice?.uniqueID else { return }
+        switchTo(lens: lens, list: nil)
+    }
+
+    /// Flips between the back camera group and the front camera.
+    func toggleCamera() {
+        let target: AVCaptureDevice.Position = cameraPosition == .back ? .front : .back
+        let list = Self.discoverLenses(position: target)
+        guard let lens = list.first(where: { abs($0.displayFactor - 1.0) < 0.2 }) ?? list.first else {
+            errorMessage = L("没有可用的摄像头。", "No camera is available.")
+            return
+        }
+        switchTo(lens: lens, list: list)
+    }
+
+    private func switchTo(lens: CameraLens, list: [CameraLens]?) {
+        Haptics.selection()
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.session.beginConfiguration()
+            do {
+                try self.swapInput(to: lens.device)
+                self.session.commitConfiguration()
+            } catch {
+                self.session.commitConfiguration()
+                self.publish {
+                    self.errorMessage = L("无法切换到该镜头。", "Could not switch to this lens.")
+                }
+                return
+            }
+            self.configureConnections(position: lens.position)
+            self.applyDeviceDefaults(lens.device)
+            let lenses = list ?? Self.discoverLenses(position: lens.position)
+            let maxZoom = Self.maxZoom(for: lens.device)
+            self.publish {
+                self.lenses = lenses
+                self.selectedLensID = lens.id
+                self.cameraPosition = lens.position
+                self.isUsingFrontCamera = lens.position == .front
+                self.zoomFactor = 1.0
+                self.exposureBias = 0.0
+                self.maxZoomFactor = maxZoom
+                self.supportsProRAW = self.proRAWFormat() != nil
+            }
+        }
+    }
+
+    // MARK: - Zoom
+
+    /// Sets digital zoom within the current lens (1.0 = native field of view).
+    func setZoom(_ factor: Double) {
+        let target = min(max(factor, 1.0), maxZoomFactor)
+        zoomFactor = target
+        let device = activeDevice
+        sessionQueue.async {
+            guard let device, let _ = try? device.lockForConfiguration() else { return }
+            let upper = Double(device.maxAvailableVideoZoomFactor)
+            let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
+            device.videoZoomFactor = CGFloat(min(max(target, lower), upper))
+            device.unlockForConfiguration()
+        }
+    }
+
+    // MARK: - Exposure & focus
+
+    func setExposureBias(_ value: Double) {
+        let clamped = min(max(value, -2.0), 2.0)
+        exposureBias = clamped
+        let device = activeDevice
+        sessionQueue.async {
+            guard let device, let _ = try? device.lockForConfiguration() else { return }
+            defer { device.unlockForConfiguration() }
+            let minBias = device.minExposureTargetBias
+            let maxBias = device.maxExposureTargetBias
+            if maxBias > minBias {
+                device.setExposureTargetBias(Float(clamped), completionHandler: nil)
+            }
+        }
+    }
+
+    /// Tap-to-focus / tap-to-meter. `point` uses capture-device coordinates
+    /// (0...1, origin top-left in the sensor's landscape orientation).
+    func focus(atDevicePoint point: CGPoint) {
+        let x = min(max(point.x, 0.02), 0.98)
+        let y = min(max(point.y, 0.02), 0.98)
+        let device = activeDevice
+        sessionQueue.async {
+            guard let device, let _ = try? device.lockForConfiguration() else { return }
+            defer { device.unlockForConfiguration() }
+
+            if device.isFocusPointOfInterestSupported {
+                device.focusPointOfInterest = CGPoint(x: x, y: y)
+                if device.isFocusModeSupported(.autoFocus) {
+                    device.focusMode = .autoFocus
+                } else if device.isFocusModeSupported(.continuousAutoFocus) {
+                    device.focusMode = .continuousAutoFocus
+                }
+            }
+            if device.isExposurePointOfInterestSupported {
+                device.exposurePointOfInterest = CGPoint(x: x, y: y)
+                if device.isExposureModeSupported(.autoExpose) {
+                    device.exposureMode = .autoExpose
+                } else if device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+            }
+        }
+    }
+
+    /// Returns focus and metering to the centre with continuous autofocus.
+    func resetFocusAndExposure() {
+        focus(atDevicePoint: CGPoint(x: 0.5, y: 0.5))
+        let device = activeDevice
+        sessionQueue.async {
+            guard let device, let _ = try? device.lockForConfiguration() else { return }
+            if device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            device.unlockForConfiguration()
+        }
+    }
+
+    // MARK: - Flash
+
+    func cycleFlash() {
+        publish { self.flashSetting = self.flashSetting.next }
+        Haptics.selection()
+    }
+
+    // MARK: - Preview sync
+
+    /// Pushes the active look into the frame store so the next preview draw uses it.
+    func syncPreview(settings: LookSettings, cubes: ResolvedCubes) {
+        previewStore.update(settings: settings, cubes: cubes)
+    }
+
+    // MARK: - Capture
+
+    /// Captures a photo with the look that is active right now. When `request.preferRAW`
+    /// is set and the current lens supports Apple ProRAW, the shutter writes a lossless
+    /// ProRAW DNG; otherwise it falls back to a standard HEIC / JPEG capture. The
+    /// captured data is then developed at full resolution, saved to Photos and
+    /// surfaced through `lastCapture`.
+    func capturePhoto(_ request: CaptureRequest) {
+        guard status == .running, !isCapturing else { return }
+        publish { self.isCapturing = true; self.errorMessage = nil }
+        Haptics.impact(.medium)
+
+        let flash = flashSetting
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.session.isRunning else {
+                self.publish {
+                    self.isCapturing = false
+                    self.errorMessage = L("相机尚未就绪，请稍候再试。", "The camera is not ready yet. Please try again.")
+                }
+                return
+            }
+
+            let photoSettings: AVCapturePhotoSettings
+            let isRAWCapture: Bool
+            if request.preferRAW, let rawFormat = self.proRAWFormat() {
+                // ProRAW-only capture: one lossless DNG asset per shot.
+                photoSettings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat)
+                isRAWCapture = true
+            } else {
+                let wantsHEVC = request.outputFormat == .heic && self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
+                let codec: AVVideoCodecType = wantsHEVC ? .hevc : .jpeg
+                photoSettings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
+                isRAWCapture = false
+            }
+            if isRAWCapture {
+                // RAW captures validate their settings strictly, so the RAW-only
+                // request keeps the defaults (flash off, balanced prioritization);
+                // the viewfinder disables the flash control while ProRAW is active.
+            } else {
+                photoSettings.photoQualityPrioritization = .quality
+                if self.activeDevice?.hasFlash == true {
+                    switch flash {
+                    case .auto: photoSettings.flashMode = .auto
+                    case .on: photoSettings.flashMode = .on
+                    case .off: photoSettings.flashMode = .off
+                    }
+                }
+            }
+
+            let settingsID = photoSettings.uniqueID
+            let processor = PhotoCaptureProcessor { [weak self] result in
+                guard let self else { return }
+                self.sessionQueue.async {
+                    self.processors.removeValue(forKey: settingsID)
+                }
+                switch result {
+                case .success(let data):
+                    self.developCapture(capture: data, request: request)
+                case .failure(let error):
+                    self.publish {
+                        self.isCapturing = false
+                        self.errorMessage = L("拍照失败：\(error.localizedDescription)",
+                                              "Capture failed: \(error.localizedDescription)")
+                    }
+                }
+            }
+            self.processors[settingsID] = processor
+            self.photoOutput.capturePhoto(with: photoSettings, delegate: processor)
+        }
+    }
+
+    private func developCapture(capture: CapturedPhotoData, request: CaptureRequest) {
+        Task { [weak self] in
+            let outcome = await CaptureProcessor.develop(
+                capture: capture,
+                settings: request.settings,
+                cubes: request.cubes,
+                exportFormat: request.outputFormat,
+                quality: request.outputQuality,
+                keepOriginal: request.keepOriginal
+            )
+            guard let self else { return }
+            await MainActor.run {
+                self.isCapturing = false
+                switch outcome {
+                case .success(let developed):
+                    self.lastCapture = CapturedReview(
+                        image: developed.review,
+                        thumbnail: developed.thumbnail,
+                        savedOriginal: developed.savedOriginal,
+                        usedRAW: developed.usedRAW
+                    )
+                    Haptics.notify(.success)
+                case .failure(let error):
+                    self.errorMessage = error.localizedDescription
+                    Haptics.notify(.error)
+                }
+            }
+        }
+    }
+
+    func dismissLastCapture() {
+        lastCapture = nil
+    }
+
+    // MARK: - Session notifications
+
+    private func observeSession() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { [weak self] _ in
+            self?.status = .interrupted
+        })
+        observers.append(center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            if self.session.isRunning {
+                self.status = .running
+            } else {
+                self.prepareAndRun()
+            }
+        })
+        observers.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] note in
+            let error = note.userInfo?[AVCaptureSessionErrorKey] as? Error
+            let message = error?.localizedDescription ?? L("相机运行时出错。", "A camera runtime error occurred.")
+            self?.status = .unavailable(message)
+        })
+    }
+
+    // MARK: - Helpers
+
+    private func publish(_ block: @escaping () -> Void) {
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.async(execute: block)
+        }
+    }
+}
+
+enum CameraError: LocalizedError {
+    case noCamera
+    case configurationFailed
+    case cannotUseLens
+
+    var errorDescription: String? {
+        switch self {
+        case .noCamera:
+            return L("此设备没有可用的摄像头（模拟器不支持相机）。", "No camera is available on this device (the Simulator has no camera).")
+        case .configurationFailed:
+            return L("无法配置相机会话。", "The capture session could not be configured.")
+        case .cannotUseLens:
+            return L("无法启用所选镜头。", "The selected lens could not be activated.")
+        }
+    }
+}

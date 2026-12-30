@@ -1,0 +1,204 @@
+import AVFoundation
+import CoreImage
+import Foundation
+import UIKit
+
+/// Errors surfaced while developing a capture.
+enum CaptureError: LocalizedError {
+    case noImageData
+    case decodeFailed
+    case renderFailed
+    case encodeFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .noImageData:
+            return L("相机没有返回照片数据。", "The camera returned no photo data.")
+        case .decodeFailed:
+            return L("无法解码拍摄的照片（ProRAW DNG 需要 iPhone 12 Pro 及后续 Pro 机型）。",
+                     "The captured photo could not be decoded (ProRAW DNG requires an iPhone 12 Pro or later Pro model).")
+        case .renderFailed:
+            return L("胶片渲染失败，请重试。", "Film rendering failed. Please try again.")
+        case .encodeFailed:
+            return L("照片编码失败。", "The photo could not be encoded.")
+        }
+    }
+}
+
+/// Everything that defines one shutter press: the look captured at that moment
+/// plus the output / RAW preferences.
+struct CaptureRequest {
+    let settings: LookSettings
+    let cubes: ResolvedCubes
+    /// Format of the film-rendered photo written to Photos.
+    let outputFormat: ExportFormat
+    /// Encoder quality for the film-rendered photo (1.0 for the default JPEG).
+    let outputQuality: Double
+    /// Shoot Apple ProRAW DNG when the current lens supports it.
+    let preferRAW: Bool
+    /// Also save the untouched capture (ProRAW DNG, or the camera's own HEIC / JPEG).
+    let keepOriginal: Bool
+}
+
+/// Raw and/or processed payload collected for one capture request.
+struct CapturedPhotoData {
+    let rawData: Data?
+    let processedData: Data?
+
+    var isRAW: Bool { rawData != nil }
+    /// ProRAW DNG takes precedence over the processed fallback.
+    var primaryData: Data? { rawData ?? processedData }
+}
+
+/// Receives video frames on `CameraModel.videoQueue` and stores the newest one.
+final class FrameRelay: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    private let store: PreviewFrameStore
+
+    init(store: PreviewFrameStore) {
+        self.store = store
+    }
+
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        store.submit(buffer)
+    }
+}
+
+/// One-shot delegate for `AVCapturePhotoOutput.capturePhoto(with:delegate:)`.
+///
+/// A capture with a RAW format invokes `didFinishProcessingPhoto` once per
+/// requested representation (ProRAW DNG, or DNG + processed), so the payload is
+/// collected there and delivered from `didFinishCaptureFor`, which the photo
+/// output calls last for every capture request.
+final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
+    private let completion: (Result<CapturedPhotoData, Error>) -> Void
+    private var rawData: Data?
+    private var processedData: Data?
+    private var processingError: Error?
+    private var hasCompleted = false
+
+    init(completion: @escaping (Result<CapturedPhotoData, Error>) -> Void) {
+        self.completion = completion
+    }
+
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didFinishProcessingPhoto photo: AVCapturePhoto,
+        error: Error?
+    ) {
+        if let error {
+            if processingError == nil { processingError = error }
+            return
+        }
+        guard let data = photo.fileDataRepresentation() else { return }
+        if photo.isRawPhoto {
+            rawData = data
+        } else {
+            processedData = data
+        }
+    }
+
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+        error: Error?
+    ) {
+        guard !hasCompleted else { return }
+        hasCompleted = true
+        if let error {
+            completion(.failure(error))
+            return
+        }
+        if let processingError {
+            completion(.failure(processingError))
+            return
+        }
+        guard rawData != nil || processedData != nil else {
+            completion(.failure(CaptureError.noImageData))
+            return
+        }
+        completion(.success(CapturedPhotoData(rawData: rawData, processedData: processedData)))
+    }
+}
+
+/// Turns freshly captured camera data into a finished film-rendered photo:
+/// decode (CIRAWFilter for ProRAW DNG, ImageIO for HEIC / JPEG) → full-resolution
+/// pipeline → encode → save to Photos (optionally keeping the untouched capture
+/// alongside), plus a review image for the viewfinder thumbnail.
+enum CaptureProcessor {
+    struct Outcome {
+        let review: UIImage
+        let thumbnail: UIImage
+        let savedOriginal: Bool
+        let usedRAW: Bool
+        let pixelWidth: Int
+        let pixelHeight: Int
+    }
+
+    static func develop(
+        capture: CapturedPhotoData,
+        settings: LookSettings,
+        cubes: ResolvedCubes,
+        exportFormat: ExportFormat,
+        quality: Double,
+        keepOriginal: Bool
+    ) async -> Result<Outcome, Error> {
+        guard let primary = capture.primaryData, let source = RenderService.decode(data: primary) else {
+            return .failure(CaptureError.decodeFailed)
+        }
+        guard let rendered = await RenderService.shared.photo(source, settings: settings, cubes: cubes, maxDimension: nil) else {
+            return .failure(CaptureError.renderFailed)
+        }
+        guard let encoded = PhotoExporter.encode(rendered.cgImage, format: exportFormat, quality: quality) else {
+            return .failure(CaptureError.encodeFailed)
+        }
+
+        do {
+            try await PhotoExporter.saveToPhotoLibrary(data: encoded, format: exportFormat)
+
+            var savedOriginal = false
+            if keepOriginal {
+                // ProRAW: the untouched lossless DNG. Standard: the camera's own HEIC / JPEG.
+                let original = capture.rawData ?? capture.processedData ?? primary
+                let uti = PhotoExporter.imageUTI(of: original)
+                try await PhotoExporter.saveToPhotoLibrary(data: original, uniformTypeIdentifier: uti)
+                savedOriginal = true
+            }
+
+            // Review image for the thumbnail button / quick look (never the full 12 MP buffer).
+            let review = await RenderService.shared.photo(source, settings: settings, cubes: cubes, maxDimension: 1600)?.image
+                ?? rendered.image
+            let thumbnail = makeSquareThumbnail(from: review, side: 150)
+            return .success(Outcome(
+                review: review,
+                thumbnail: thumbnail,
+                savedOriginal: savedOriginal,
+                usedRAW: capture.isRAW,
+                pixelWidth: rendered.pixelWidth,
+                pixelHeight: rendered.pixelHeight
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Aspect-fills `image` into a square thumbnail.
+    static func makeSquareThumbnail(from image: UIImage, side: CGFloat) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        return renderer.image { _ in
+            let size = image.size
+            guard size.width > 0, size.height > 0 else { return }
+            let scale = max(side / size.width, side / size.height)
+            let width = size.width * scale
+            let height = size.height * scale
+            image.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
+        }
+    }
+}

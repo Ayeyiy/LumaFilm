@@ -1,0 +1,343 @@
+import CoreImage
+import Foundation
+
+/// Builds the Core Image filter graph for one look.
+///
+/// Pipeline order (mirrors a negative → print → scan workflow as far as a
+/// display-referred sRGB signal allows):
+///
+///   geometry (rotate / flip / crop)
+///   → exposure (linear light)
+///   → warmth / tint channel gains
+///   → LUT stack (spektrafilm look, optional second LUT, each with strength)
+///   → contrast → highlight recovery / shadow lift → saturation → vibrance → fade
+///   → unsharp mask
+///   → halation → film grain → vignette
+///
+/// The functions are pure: the same code runs for the Metal viewfinder preview,
+/// the editor preview and the full-resolution export.
+enum RenderPipeline {
+    /// Long edge used to normalise pixel-based effect radii, so a 1440 px
+    /// preview and a 4032 px export show the same grain and halation size.
+    static let referenceExtent: CGFloat = 1600
+
+    // MARK: - Entry points
+
+    /// Full pipeline for a still image (export / editor preview / thumbnails).
+    static func process(_ input: CIImage, settings: LookSettings, cubes: ResolvedCubes) -> CIImage {
+        var image = normalize(input)
+        image = applyGeometry(image, settings: settings)
+        let extent = image.extent
+        let referenceScale = max(extent.width, extent.height) / referenceExtent
+        image = applyColor(image, settings: settings, cubes: cubes)
+        image = applyEffects(image, settings: settings, referenceScale: referenceScale, extent: extent)
+        return image
+    }
+
+    /// Live viewfinder path: downscale the sensor frame first, then run the
+    /// same pipeline. `maxDimension` keeps the per-frame GPU cost bounded.
+    static func processPreview(
+        _ source: CIImage,
+        settings: LookSettings,
+        cubes: ResolvedCubes,
+        maxDimension: CGFloat = 1440
+    ) -> CIImage {
+        var image = normalize(source)
+        let longest = max(image.extent.width, image.extent.height)
+        if longest > maxDimension, longest > 0 {
+            let scale = maxDimension / longest
+            image = image.applyingFilter("CILanczosScaleTransform", parameters: [
+                "inputScale": scale,
+                "inputAspectRatio": 1.0,
+            ])
+        }
+        return normalize(process(image, settings: settings, cubes: cubes))
+    }
+
+    /// Moves the image origin to (0, 0). Rotation, flips and blurs all shift
+    /// extents; normalising keeps every downstream crop straightforward.
+    static func normalize(_ image: CIImage) -> CIImage {
+        let extent = image.extent
+        if extent.origin == .zero { return image }
+        return image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+    }
+
+    // MARK: - Geometry
+
+    static func applyGeometry(_ image: CIImage, settings: LookSettings) -> CIImage {
+        var output = normalize(image)
+
+        let turns = ((settings.rotationQuarterTurns % 4) + 4) % 4
+        if turns != 0 {
+            // Negative angle = clockwise in Core Image's y-up coordinate space.
+            let angle = -CGFloat(turns) * .pi / 2
+            output = output.transformed(by: CGAffineTransform(rotationAngle: angle))
+            output = normalize(output)
+        }
+
+        if settings.flipHorizontal {
+            output = output.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
+            output = normalize(output)
+        }
+
+        if let ratio = settings.aspectRatio.ratio {
+            let extent = output.extent
+            let current = extent.width / max(extent.height, 1)
+            var crop = extent
+            if current > ratio + 0.0001 {
+                let width = max(1, (extent.height * ratio).rounded(.down))
+                crop = CGRect(x: ((extent.width - width) / 2).rounded(.down), y: 0, width: width, height: extent.height)
+            } else if current < ratio - 0.0001 {
+                let height = max(1, (extent.width / ratio).rounded(.down))
+                crop = CGRect(x: 0, y: ((extent.height - height) / 2).rounded(.down), width: extent.width, height: height)
+            }
+            if crop.width >= 1, crop.height >= 1 {
+                output = output.cropped(to: crop)
+            }
+            output = normalize(output)
+        }
+        return output
+    }
+
+    // MARK: - Colour
+
+    static func applyColor(_ input: CIImage, settings: LookSettings, cubes: ResolvedCubes) -> CIImage {
+        var image = input
+
+        // 1. Exposure in linear light.
+        if abs(settings.exposure) > 0.001 {
+            image = image.applyingFilter("CIExposureAdjust", parameters: ["inputEV": settings.exposure])
+        }
+
+        // 2. Warmth / tint as simple, predictable channel gains.
+        if abs(settings.warmth) > 0.001 || abs(settings.tint) > 0.001 {
+            let warmth = Float(min(max(settings.warmth, -1), 1))
+            let tint = Float(min(max(settings.tint, -1), 1))
+            let red = 1 + 0.16 * warmth
+            let green = 1 + 0.10 * tint - 0.02 * abs(warmth)
+            let blue = 1 - 0.16 * warmth
+            image = applyChannelGains(image, red: red, green: green, blue: blue)
+        }
+
+        // 3. LUT stack: primary look, then optional secondary LUT.
+        if let primary = cubes.cube(for: settings.primaryLookID) {
+            image = applyLUT(image, cube: primary, intensity: settings.primaryIntensity)
+        }
+        if let secondary = cubes.cube(for: settings.secondaryLookID) {
+            image = applyLUT(image, cube: secondary, intensity: settings.secondaryIntensity)
+        }
+
+        // 4. Tone: contrast, then highlight recovery / shadow lift.
+        let monochrome = settings.monochrome
+        let contrastAmount = Float(1 + settings.contrast * 0.55) + (monochrome ? 0.06 : 0)
+        let saturationAmount: Float = monochrome ? 0 : Float(max(0, 1 + settings.saturation))
+        if abs(contrastAmount - 1) > 0.001 || abs(saturationAmount - 1) > 0.001 || monochrome {
+            image = image.applyingFilter("CIColorControls", parameters: [
+                "inputContrast": contrastAmount,
+                "inputSaturation": saturationAmount,
+                "inputBrightness": 0.0,
+            ])
+        }
+
+        if settings.highlights > 0.001 || settings.shadows > 0.001 {
+            let highlightAmount = Float(max(0.2, 1 - min(max(settings.highlights, 0), 1) * 0.6))
+            let shadowAmount = Float(min(max(settings.shadows, 0), 1) * 0.55)
+            image = image.applyingFilter("CIHighlightShadowAdjust", parameters: [
+                "inputHighlightAmount": highlightAmount,
+                "inputShadowAmount": shadowAmount,
+            ])
+        }
+
+        // 5. Vibrance (skipped for monochrome).
+        if !monochrome, abs(settings.vibrance) > 0.001 {
+            image = image.applyingFilter("CIVibrance", parameters: [
+                "inputAmount": Float(min(max(settings.vibrance, -1), 1)),
+            ])
+        }
+
+        // 6. Fade: lifted blacks with a gentle roll-off toward white.
+        if settings.fade > 0.001 {
+            let lift = CGFloat(min(max(settings.fade, 0), 1)) * 0.13
+            image = image.applyingFilter("CIToneCurve", parameters: [
+                "inputPoint0": CIVector(x: 0, y: lift),
+                "inputPoint1": CIVector(x: 0.25, y: 0.25 + lift * 0.55),
+                "inputPoint2": CIVector(x: 0.5, y: 0.5 + lift * 0.25),
+                "inputPoint3": CIVector(x: 0.75, y: 0.75 + lift * 0.06),
+                "inputPoint4": CIVector(x: 1, y: 1),
+            ])
+        }
+
+        // 7. Detail.
+        if settings.sharpen > 0.001 {
+            image = image.applyingFilter("CISharpenLuminance", parameters: [
+                "inputSharpness": Float(min(max(settings.sharpen, 0), 1)) * 0.9,
+            ])
+        }
+        return image
+    }
+
+    /// Multiplies the RGB channels by independent gains (alpha untouched).
+    static func applyChannelGains(_ image: CIImage, red: Float, green: Float, blue: Float) -> CIImage {
+        image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: CGFloat(red), y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: CGFloat(green), z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: CGFloat(blue), w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+        ])
+    }
+
+    /// Applies a 3D LUT in sRGB-encoded space, then mixes it with the input by
+    /// `intensity` (0 = untouched, 1 = full LUT).
+    static func applyLUT(_ image: CIImage, cube: CubeLUT, intensity: Double) -> CIImage {
+        let level = Float(min(max(intensity, 0), 1))
+        guard level > 0.001, let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return image }
+        let graded = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+            "inputCubeDimension": cube.size,
+            "inputCubeData": cube.rgbaData,
+            "inputColorSpace": sRGB,
+        ])
+        guard level < 0.999 else { return graded }
+        return image.applyingFilter("CIDissolveTransition", parameters: [
+            "inputTargetImage": graded,
+            "inputTime": level,
+        ])
+    }
+
+    // MARK: - Film texture
+
+    static func applyEffects(
+        _ input: CIImage,
+        settings: LookSettings,
+        referenceScale: CGFloat,
+        extent: CGRect
+    ) -> CIImage {
+        var image = input
+        if settings.halation > 0.001 {
+            image = applyHalation(
+                image,
+                strength: settings.halation,
+                threshold: settings.halationThreshold,
+                radius: settings.halationRadius,
+                referenceScale: referenceScale,
+                extent: extent
+            )
+        }
+        if settings.grain > 0.001 {
+            image = applyGrain(
+                image,
+                amount: settings.grain,
+                size: settings.grainSize,
+                referenceScale: referenceScale,
+                extent: extent
+            )
+        }
+        if settings.vignette > 0.001 {
+            image = applyVignette(image, amount: settings.vignette, extent: extent)
+        }
+        return image.cropped(to: extent)
+    }
+
+    /// Halation: bright areas bleed through the film base as a soft red-orange
+    /// glow. Isolate highlights above `threshold`, blur them, tint warm and add.
+    static func applyHalation(
+        _ image: CIImage,
+        strength: Double,
+        threshold: Double,
+        radius: Double,
+        referenceScale: CGFloat,
+        extent: CGRect
+    ) -> CIImage {
+        let cutoff = Float(min(max(threshold, 0.3), 0.98))
+        let gain = 1.0 / max(1.0 - cutoff, 0.02)
+        let bias = -cutoff * gain
+        let lumaWeights = CIVector(
+            x: CGFloat(0.2126 * gain),
+            y: CGFloat(0.7152 * gain),
+            z: CGFloat(0.0722 * gain),
+            w: 0
+        )
+        var glow = image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": lumaWeights,
+            "inputGVector": lumaWeights,
+            "inputBVector": lumaWeights,
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: CGFloat(bias), y: CGFloat(bias), z: CGFloat(bias), w: 0),
+        ])
+        glow = glow.applyingFilter("CIColorClamp", parameters: [
+            "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1),
+        ])
+        let blurRadius = max(1.0, (5.0 + 42.0 * CGFloat(min(max(radius, 0), 1))) * max(referenceScale, 0.04))
+        glow = glow
+            .applyingFilter("CIGaussianBlur", parameters: ["inputRadius": blurRadius])
+            .cropped(to: extent)
+
+        let level = CGFloat(min(max(strength, 0), 1)) * 0.95
+        glow = glow.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 1.0 * level, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 0.36 * level, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0.14 * level, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+        ])
+        return glow
+            .applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: image])
+            .cropped(to: extent)
+    }
+
+    /// Monochrome grain: uniform noise is softened to the requested grain size,
+    /// centred on neutral grey and blended with soft light (neutral = no-op).
+    static func applyGrain(
+        _ image: CIImage,
+        amount: Double,
+        size: Double,
+        referenceScale: CGFloat,
+        extent: CGRect
+    ) -> CIImage {
+        guard let noise = CIFilter(name: "CIRandomGenerator")?.outputImage?.cropped(to: extent) else { return image }
+
+        var grain = noise.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+        ])
+        let blurRadius = max(0.2, (0.3 + CGFloat(min(max(size, 0), 1)) * 1.5) * max(referenceScale, 0.04))
+        grain = grain
+            .applyingFilter("CIGaussianBlur", parameters: ["inputRadius": blurRadius])
+            .cropped(to: extent)
+
+        let strength = CGFloat(min(max(amount, 0), 1)) * 0.55
+        let bias = 0.5 * (1 - strength)
+        let layer = grain.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: strength, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0),
+        ])
+        return layer
+            .applyingFilter("CISoftLightBlendMode", parameters: [kCIInputBackgroundImageKey: image])
+            .cropped(to: extent)
+    }
+
+    /// Vignette: radial gradient multiplied over the image (white centre → grey edge).
+    static func applyVignette(_ image: CIImage, amount: Double, extent: CGRect) -> CIImage {
+        let level = CGFloat(min(max(amount, 0), 1))
+        let edge = 1 - level * 0.85
+        let inner = min(extent.width, extent.height) * 0.32
+        let outer = CGFloat(hypot(Double(extent.width), Double(extent.height))) * 0.56
+        guard let gradient = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": CIVector(x: extent.midX, y: extent.midY),
+            "inputRadius0": inner,
+            "inputRadius1": max(outer, inner + 1),
+            "inputColor0": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
+            "inputColor1": CIColor(red: edge, green: edge, blue: edge, alpha: 1),
+        ])?.outputImage?.cropped(to: extent) else { return image }
+        return gradient
+            .applyingFilter("CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: image])
+            .cropped(to: extent)
+    }
+}

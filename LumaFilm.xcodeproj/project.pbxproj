@@ -1,0 +1,524 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		447CDE89543B103ACD878613 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C5660576F12049C54E11ECA /* AppModel.swift */; };
+		DCB4439B1953F5864D879255 /* LumaFilmApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11002FBF48D28BBD3C6707E0 /* LumaFilmApp.swift */; };
+		567938ACB4940A438A08DC84 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00B98A02C16A562BE045C9A /* RootView.swift */; };
+		D558C3CE68991C91E5314D30 /* CubeLUT.swift in Sources */ = {isa = PBXBuildFile; fileRef = D72B4E8EFEA0C55E6FEECDA8 /* CubeLUT.swift */; };
+		C476B562C2BD2763C9065487 /* LUTLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F114B0C8B25B4803C5BCD3 /* LUTLibrary.swift */; };
+		DD4BC6A89501D9DE73C97343 /* LUTModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B553CCBF496B92F03B827E /* LUTModels.swift */; };
+		0E7C58E5D3EC173AB74095C2 /* Presets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50750E2BD249501DCEDE562 /* Presets.swift */; };
+		C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C58D49C9C785D4F25D34D86 /* LookSettings.swift */; };
+		485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90673D308A57E3C968834AF8 /* PhotoExporter.swift */; };
+		A9C6697F34FD66848F5EC461 /* RenderPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDA35529AD4DFD5FEEB4C50 /* RenderPipeline.swift */; };
+		3692F29FFB487ADA1BBF13E7 /* RenderService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF9EC935CD47E8AC69646E4F /* RenderService.swift */; };
+		5DC58C2A8AFC7D6D4989BEF7 /* ThumbnailProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CAAAEC525B220F43F6CD399 /* ThumbnailProvider.swift */; };
+		C950E0AA4F74F5BED60524ED /* AppDirectories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FC5ABF05A5A27D2C1677EE2 /* AppDirectories.swift */; };
+		881A5DB59DEF627BE6819C3F /* L10n.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7600FEC4CCA9AE5D43481D /* L10n.swift */; };
+		48F93028A67F808ED393938B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBAA0568EEF3C89CE8713C83 /* Theme.swift */; };
+		4F6E142DBB4468E07292A1DC /* CameraModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DBA02318E89B10867560B0E /* CameraModel.swift */; };
+		44086C057F7011417FEB49F0 /* CameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CEE2E2FE0F8135000FA32CA /* CameraPreviewView.swift */; };
+		63DF4C69C78F8A16E13C1503 /* CameraScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A8D1379260888590AA83DB2 /* CameraScreen.swift */; };
+		CDDB865D231245D5B751FDA0 /* CaptureProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FDCD534BE0CCE33B155445A /* CaptureProcessor.swift */; };
+		67C8AC70C5D4DFD470F16A64 /* PreviewFrameStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 893D0746A0394AB6C6977090 /* PreviewFrameStore.swift */; };
+		96D54152AB91A0AC33F72EE7 /* EditorModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9CD8F4EF49981A8AF657FAC /* EditorModel.swift */; };
+		14E0BDCBB5A3C3DCAC01D70F /* EditorPanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92621367BDD4205C47164646 /* EditorPanels.swift */; };
+		6464A6215A52AF245C19EF23 /* EditorScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F9C56CA81A80DD9B029836 /* EditorScreen.swift */; };
+		67A4D4CEAB7E1A6591EED853 /* ExportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BAF320F214EE9CB8755F80C /* ExportSheet.swift */; };
+		55D188BA4BC90155E5CD32DA /* LooksScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AD9F4A68B5095E361B4684F /* LooksScreen.swift */; };
+		280805A6657A7FD5B826D79E /* LicensesScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B50621BA3F6E0D6F91E76 /* LicensesScreen.swift */; };
+		75E989B342735982F7A71C08 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6690897D18C9E07381B2798 /* SettingsScreen.swift */; };
+		92250AC27C4CEF179ECB762A /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 747CF011A4D4768902E61EA2 /* Components.swift */; };
+		88894F09A289E78A3422FC5A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 916E20BBABFDEEC3E7628E29 /* Assets.xcassets */; };
+		1E0BF19668E1FFFDF8145041 /* LUTManifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 8942E17E65F332C1E4044609 /* LUTManifest.json */; };
+		9EA0C18C59CCED0AD583998A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F1AB819C471FE37B33ADB3E4 /* PrivacyInfo.xcprivacy */; };
+		947AF06F8E4151F1A094E12F /* LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5A1B8AE8D34DE77344745478 /* LICENSE.txt */; };
+		CDB14823206A21C710CEEBF4 /* SPEKTRAFILM_LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 197776E0773B3C0CE3068207 /* SPEKTRAFILM_LICENSE.txt */; };
+		CE5E00405B834C153714A429 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = B99508C1C689AE1C38C3480A /* ThirdPartyNotices.txt */; };
+		8A531BB3F02044C4EB0E9EEF /* LUTs in Resources */ = {isa = PBXBuildFile; fileRef = B9177D6F05C7CD973ED5CC5E /* LUTs */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0F472D83D7059099989F4202 /* LumaFilm.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaFilm.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9C5660576F12049C54E11ECA /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		11002FBF48D28BBD3C6707E0 /* LumaFilmApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaFilmApp.swift; sourceTree = "<group>"; };
+		D00B98A02C16A562BE045C9A /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		D72B4E8EFEA0C55E6FEECDA8 /* CubeLUT.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CubeLUT.swift; sourceTree = "<group>"; };
+		71F114B0C8B25B4803C5BCD3 /* LUTLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTLibrary.swift; sourceTree = "<group>"; };
+		73B553CCBF496B92F03B827E /* LUTModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTModels.swift; sourceTree = "<group>"; };
+		F50750E2BD249501DCEDE562 /* Presets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presets.swift; sourceTree = "<group>"; };
+		2C58D49C9C785D4F25D34D86 /* LookSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookSettings.swift; sourceTree = "<group>"; };
+		90673D308A57E3C968834AF8 /* PhotoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoExporter.swift; sourceTree = "<group>"; };
+		DEDA35529AD4DFD5FEEB4C50 /* RenderPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderPipeline.swift; sourceTree = "<group>"; };
+		DF9EC935CD47E8AC69646E4F /* RenderService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderService.swift; sourceTree = "<group>"; };
+		9CAAAEC525B220F43F6CD399 /* ThumbnailProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailProvider.swift; sourceTree = "<group>"; };
+		8FC5ABF05A5A27D2C1677EE2 /* AppDirectories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDirectories.swift; sourceTree = "<group>"; };
+		0E7600FEC4CCA9AE5D43481D /* L10n.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = L10n.swift; sourceTree = "<group>"; };
+		FBAA0568EEF3C89CE8713C83 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		9DBA02318E89B10867560B0E /* CameraModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraModel.swift; sourceTree = "<group>"; };
+		8CEE2E2FE0F8135000FA32CA /* CameraPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreviewView.swift; sourceTree = "<group>"; };
+		3A8D1379260888590AA83DB2 /* CameraScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraScreen.swift; sourceTree = "<group>"; };
+		4FDCD534BE0CCE33B155445A /* CaptureProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureProcessor.swift; sourceTree = "<group>"; };
+		893D0746A0394AB6C6977090 /* PreviewFrameStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewFrameStore.swift; sourceTree = "<group>"; };
+		E9CD8F4EF49981A8AF657FAC /* EditorModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorModel.swift; sourceTree = "<group>"; };
+		92621367BDD4205C47164646 /* EditorPanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorPanels.swift; sourceTree = "<group>"; };
+		D3F9C56CA81A80DD9B029836 /* EditorScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorScreen.swift; sourceTree = "<group>"; };
+		7BAF320F214EE9CB8755F80C /* ExportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportSheet.swift; sourceTree = "<group>"; };
+		8AD9F4A68B5095E361B4684F /* LooksScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LooksScreen.swift; sourceTree = "<group>"; };
+		E63B50621BA3F6E0D6F91E76 /* LicensesScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicensesScreen.swift; sourceTree = "<group>"; };
+		D6690897D18C9E07381B2798 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
+		747CF011A4D4768902E61EA2 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		916E20BBABFDEEC3E7628E29 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		8942E17E65F332C1E4044609 /* LUTManifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LUTManifest.json; sourceTree = "<group>"; };
+		F1AB819C471FE37B33ADB3E4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		5A1B8AE8D34DE77344745478 /* LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE.txt; sourceTree = "<group>"; };
+		197776E0773B3C0CE3068207 /* SPEKTRAFILM_LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SPEKTRAFILM_LICENSE.txt; sourceTree = "<group>"; };
+		B99508C1C689AE1C38C3480A /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
+		B9177D6F05C7CD973ED5CC5E /* LUTs */ = {isa = PBXFileReference; lastKnownFileType = folder; path = LUTs; sourceTree = "<group>"; };
+		CC637901ACFE841FF5877B6C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EA8594C83D82D703505DFABE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AE4926AF26C836145485B4D6 = {
+			isa = PBXGroup;
+			children = (
+				4815E8BA076BC7E930F44831 /* LumaFilm */,
+				5582482A4C6CCAC0C53BCDF4 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5582482A4C6CCAC0C53BCDF4 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				0F472D83D7059099989F4202 /* LumaFilm.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		4815E8BA076BC7E930F44831 /* LumaFilm */ = {
+			isa = PBXGroup;
+			children = (
+				22EE43E5F9A80405E6DFEACD /* App */,
+				39173558B7F8BBD9119F85A1 /* Core */,
+				2E50D69C8052B9944A189A26 /* Features */,
+				CC637901ACFE841FF5877B6C /* Info.plist */,
+				D7836E24B5D1D972A77E37FB /* Resources */,
+			);
+			name = LumaFilm;
+			path = LumaFilm;
+			sourceTree = "<group>";
+		};
+		22EE43E5F9A80405E6DFEACD /* App */ = {
+			isa = PBXGroup;
+			children = (
+				9C5660576F12049C54E11ECA /* AppModel.swift */,
+				11002FBF48D28BBD3C6707E0 /* LumaFilmApp.swift */,
+				D00B98A02C16A562BE045C9A /* RootView.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		39173558B7F8BBD9119F85A1 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				D21A497CC3B8EC5E1ABFA7D1 /* LUT */,
+				0635269F352608454904858E /* Presets */,
+				68458F18F7A893D297E439F7 /* Render */,
+				64D9551F383395B20D6E5121 /* Support */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		D21A497CC3B8EC5E1ABFA7D1 /* LUT */ = {
+			isa = PBXGroup;
+			children = (
+				D72B4E8EFEA0C55E6FEECDA8 /* CubeLUT.swift */,
+				71F114B0C8B25B4803C5BCD3 /* LUTLibrary.swift */,
+				73B553CCBF496B92F03B827E /* LUTModels.swift */,
+			);
+			path = LUT;
+			sourceTree = "<group>";
+		};
+		0635269F352608454904858E /* Presets */ = {
+			isa = PBXGroup;
+			children = (
+				F50750E2BD249501DCEDE562 /* Presets.swift */,
+			);
+			path = Presets;
+			sourceTree = "<group>";
+		};
+		68458F18F7A893D297E439F7 /* Render */ = {
+			isa = PBXGroup;
+			children = (
+				2C58D49C9C785D4F25D34D86 /* LookSettings.swift */,
+				90673D308A57E3C968834AF8 /* PhotoExporter.swift */,
+				DEDA35529AD4DFD5FEEB4C50 /* RenderPipeline.swift */,
+				DF9EC935CD47E8AC69646E4F /* RenderService.swift */,
+				9CAAAEC525B220F43F6CD399 /* ThumbnailProvider.swift */,
+			);
+			path = Render;
+			sourceTree = "<group>";
+		};
+		64D9551F383395B20D6E5121 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				8FC5ABF05A5A27D2C1677EE2 /* AppDirectories.swift */,
+				0E7600FEC4CCA9AE5D43481D /* L10n.swift */,
+				FBAA0568EEF3C89CE8713C83 /* Theme.swift */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
+		2E50D69C8052B9944A189A26 /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				BB2D9D84B719B1889C2F39A9 /* Camera */,
+				24C84B617CD7258FAB597CB2 /* Editor */,
+				1982D8962CE747D263C1B3B8 /* Looks */,
+				B90BCA02C55598DF413ACBEB /* Settings */,
+				567AF2100AE4347E476103FE /* Shared */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+		BB2D9D84B719B1889C2F39A9 /* Camera */ = {
+			isa = PBXGroup;
+			children = (
+				9DBA02318E89B10867560B0E /* CameraModel.swift */,
+				8CEE2E2FE0F8135000FA32CA /* CameraPreviewView.swift */,
+				3A8D1379260888590AA83DB2 /* CameraScreen.swift */,
+				4FDCD534BE0CCE33B155445A /* CaptureProcessor.swift */,
+				893D0746A0394AB6C6977090 /* PreviewFrameStore.swift */,
+			);
+			path = Camera;
+			sourceTree = "<group>";
+		};
+		24C84B617CD7258FAB597CB2 /* Editor */ = {
+			isa = PBXGroup;
+			children = (
+				E9CD8F4EF49981A8AF657FAC /* EditorModel.swift */,
+				92621367BDD4205C47164646 /* EditorPanels.swift */,
+				D3F9C56CA81A80DD9B029836 /* EditorScreen.swift */,
+				7BAF320F214EE9CB8755F80C /* ExportSheet.swift */,
+			);
+			path = Editor;
+			sourceTree = "<group>";
+		};
+		1982D8962CE747D263C1B3B8 /* Looks */ = {
+			isa = PBXGroup;
+			children = (
+				8AD9F4A68B5095E361B4684F /* LooksScreen.swift */,
+			);
+			path = Looks;
+			sourceTree = "<group>";
+		};
+		B90BCA02C55598DF413ACBEB /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				E63B50621BA3F6E0D6F91E76 /* LicensesScreen.swift */,
+				D6690897D18C9E07381B2798 /* SettingsScreen.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		567AF2100AE4347E476103FE /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				747CF011A4D4768902E61EA2 /* Components.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		D7836E24B5D1D972A77E37FB /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				916E20BBABFDEEC3E7628E29 /* Assets.xcassets */,
+				118BBB152A4DF4BC81F8903A /* Licenses */,
+				8942E17E65F332C1E4044609 /* LUTManifest.json */,
+				B9177D6F05C7CD973ED5CC5E /* LUTs */,
+				F1AB819C471FE37B33ADB3E4 /* PrivacyInfo.xcprivacy */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		118BBB152A4DF4BC81F8903A /* Licenses */ = {
+			isa = PBXGroup;
+			children = (
+				5A1B8AE8D34DE77344745478 /* LICENSE.txt */,
+				197776E0773B3C0CE3068207 /* SPEKTRAFILM_LICENSE.txt */,
+				B99508C1C689AE1C38C3480A /* ThirdPartyNotices.txt */,
+			);
+			path = Licenses;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		8E5C4709A57A60F2F305E392 /* LumaFilm */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1DE0483524BA20778FFAAD38 /* Build configuration list for PBXNativeTarget "LumaFilm" */;
+			buildPhases = (
+				80DAA310FC779194862C0D32 /* Sources */,
+				EA8594C83D82D703505DFABE /* Frameworks */,
+				16B6DB84760A9CCAF0F0E448 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LumaFilm;
+			productName = LumaFilm;
+			productReference = 0F472D83D7059099989F4202 /* LumaFilm.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		80567640A68AF05245FB305E /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					8E5C4709A57A60F2F305E392 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = 2E8BD960515B9B81A017CFC8 /* Build configuration list for PBXProject "LumaFilm" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = AE4926AF26C836145485B4D6;
+			productRefGroup = 5582482A4C6CCAC0C53BCDF4 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				8E5C4709A57A60F2F305E392 /* LumaFilm */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		16B6DB84760A9CCAF0F0E448 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				88894F09A289E78A3422FC5A /* Assets.xcassets in Resources */,
+				1E0BF19668E1FFFDF8145041 /* LUTManifest.json in Resources */,
+				9EA0C18C59CCED0AD583998A /* PrivacyInfo.xcprivacy in Resources */,
+				947AF06F8E4151F1A094E12F /* LICENSE.txt in Resources */,
+				CDB14823206A21C710CEEBF4 /* SPEKTRAFILM_LICENSE.txt in Resources */,
+				CE5E00405B834C153714A429 /* ThirdPartyNotices.txt in Resources */,
+				8A531BB3F02044C4EB0E9EEF /* LUTs in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		80DAA310FC779194862C0D32 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				447CDE89543B103ACD878613 /* AppModel.swift in Sources */,
+				DCB4439B1953F5864D879255 /* LumaFilmApp.swift in Sources */,
+				567938ACB4940A438A08DC84 /* RootView.swift in Sources */,
+				D558C3CE68991C91E5314D30 /* CubeLUT.swift in Sources */,
+				C476B562C2BD2763C9065487 /* LUTLibrary.swift in Sources */,
+				DD4BC6A89501D9DE73C97343 /* LUTModels.swift in Sources */,
+				0E7C58E5D3EC173AB74095C2 /* Presets.swift in Sources */,
+				C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */,
+				485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */,
+				A9C6697F34FD66848F5EC461 /* RenderPipeline.swift in Sources */,
+				3692F29FFB487ADA1BBF13E7 /* RenderService.swift in Sources */,
+				5DC58C2A8AFC7D6D4989BEF7 /* ThumbnailProvider.swift in Sources */,
+				C950E0AA4F74F5BED60524ED /* AppDirectories.swift in Sources */,
+				881A5DB59DEF627BE6819C3F /* L10n.swift in Sources */,
+				48F93028A67F808ED393938B /* Theme.swift in Sources */,
+				4F6E142DBB4468E07292A1DC /* CameraModel.swift in Sources */,
+				44086C057F7011417FEB49F0 /* CameraPreviewView.swift in Sources */,
+				63DF4C69C78F8A16E13C1503 /* CameraScreen.swift in Sources */,
+				CDDB865D231245D5B751FDA0 /* CaptureProcessor.swift in Sources */,
+				67C8AC70C5D4DFD470F16A64 /* PreviewFrameStore.swift in Sources */,
+				96D54152AB91A0AC33F72EE7 /* EditorModel.swift in Sources */,
+				14E0BDCBB5A3C3DCAC01D70F /* EditorPanels.swift in Sources */,
+				6464A6215A52AF245C19EF23 /* EditorScreen.swift in Sources */,
+				67A4D4CEAB7E1A6591EED853 /* ExportSheet.swift in Sources */,
+				55D188BA4BC90155E5CD32DA /* LooksScreen.swift in Sources */,
+				280805A6657A7FD5B826D79E /* LicensesScreen.swift in Sources */,
+				75E989B342735982F7A71C08 /* SettingsScreen.swift in Sources */,
+				92250AC27C4CEF179ECB762A /* Components.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		48F3D7DC62B4B8078CC6A59F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		04FEDF5A845CCBC1F9D469D1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		48C8D6707BF49A55F22619CB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LumaFilm/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		3FF490A190DBD79B901FDE99 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LumaFilm/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2E8BD960515B9B81A017CFC8 /* Build configuration list for PBXProject "LumaFilm" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				48F3D7DC62B4B8078CC6A59F /* Debug */,
+				04FEDF5A845CCBC1F9D469D1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		1DE0483524BA20778FFAAD38 /* Build configuration list for PBXNativeTarget "LumaFilm" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				48C8D6707BF49A55F22619CB /* Debug */,
+				3FF490A190DBD79B901FDE99 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 80567640A68AF05245FB305E /* Project object */;
+}

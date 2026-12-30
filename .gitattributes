@@ -1,0 +1,8 @@
+# Keep LF line endings in the repository regardless of the OS used to edit.
+* text=auto eol=lf
+
+*.exe binary
+*.png binary
+*.jpg binary
+*.heic binary
+*.cube text eol=lf

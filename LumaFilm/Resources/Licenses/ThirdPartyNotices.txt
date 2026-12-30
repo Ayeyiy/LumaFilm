@@ -1,0 +1,64 @@
+ThirdPartyNotices for LumaFilm
+================================
+
+LumaFilm is an open-source iOS camera and LUT darkroom released under the GNU
+General Public License v3.0 (see LICENSE.txt). It builds on the following
+open-source works and datasets. Their licences and attribution requirements
+are reproduced or referenced below.
+
+
+1. spektrafilm — spectral film simulation (reference implementation)
+--------------------------------------------------------------------
+Project : https://github.com/andreavolpato/spektrafilm
+Author  : Andrea Volpato
+Commit  : 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc
+Licence : GPLv3 (source code) / CC BY-SA 4.0 (profiles and LUTs)
+
+LumaFilm's built-in film looks are 33^3 sRGB .cube LUTs baked with the
+spektrafilm LUT creator (spektrafilm_lut_creator) from the published film and
+paper profiles at the commit above. Each cube is the neutral spectral render of
+a negative film -> paper -> scan chain for sRGB-encoded input, baked with the
+native exposure anchor (source white at +2.47 stops above 0.18 linear, gain
+~1.0). No additional creative grade is baked in.
+
+The film and paper profiles and the derived LUT data are licensed under
+Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
+The full licence text and the attribution requirements are shipped in
+SPEKTRAFILM_LICENSE.txt. When redistributing LumaFilm or the LUTs, keep that
+file, credit Andrea Volpato and link to the spektrafilm project.
+
+If you use these LUTs in academic work, please cite spektrafilm (see its
+CITATION.cff).
+
+
+2. SpektraCam — open-source film emulation for iOS (workflow reference)
+-----------------------------------------------------------------------
+Project : https://github.com/runzeni/SpektraCam
+Licence : GPLv3 (code) / CC BY-SA 4.0 (spektrafilm profiles and LUT data)
+
+LumaFilm's product design — a viewfinder with live spektrafilm looks, a
+non-destructive darkroom with saved "formulas" that can also be used while
+shooting, formula cards and LUT management — was inspired by SpektraCam. No
+SpektraCam source files or bundled LUT assets are included in LumaFilm; the
+Swift code in this repository was written from scratch for this project. The
+camera compatibility approach (Apple ProRAW / HEIC / JPEG, pipeline precision
+options) was studied as a reference and simplified for LumaFilm's LUT-based
+pipeline.
+
+If you redistribute a derivative that incorporates SpektraCam code or assets,
+you must comply with GPLv3 and CC BY-SA 4.0 and keep runzeni's attribution.
+
+
+3. Apple frameworks
+-------------------
+LumaFilm uses only system frameworks shipped with iOS: SwiftUI, AVFoundation,
+Core Image, Metal / MetalKit, Photos / PhotosUI, ImageIO, UniformTypeIdentifiers
+and CoreVideo. No third-party binary dependencies are linked.
+
+
+4. Sample photographs used in documentation
+-------------------------------------------
+The contact sheets and screenshots in docs/ and README.md were rendered from
+photographs served by Lorem Picsum (https://picsum.photos), which distributes
+Unsplash photographs under the Unsplash Licence. They are documentation
+material only and are not bundled with the application.

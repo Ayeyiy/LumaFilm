@@ -1,0 +1,113 @@
+import CoreImage
+import Metal
+import MetalKit
+import SwiftUI
+
+/// Live viewfinder. An `MTKView` pulls the newest camera frame from
+/// `PreviewFrameStore` on every display refresh, runs it through the same
+/// `RenderPipeline` used for exports and draws it aspect-fit on a dark canvas.
+struct CameraPreviewView: UIViewRepresentable {
+    let store: PreviewFrameStore
+    var onTap: (CGPoint, CGSize) -> Void = { _, _ in }
+
+    func makeUIView(context: Context) -> MetalPreviewView {
+        let view = MetalPreviewView(store: store)
+        view.onTap = onTap
+        return view
+    }
+
+    func updateUIView(_ uiView: MetalPreviewView, context: Context) {
+        uiView.onTap = onTap
+    }
+}
+
+final class MetalPreviewView: MTKView {
+    var onTap: ((CGPoint, CGSize) -> Void)?
+    private let renderer: PreviewRenderer
+
+    init(store: PreviewFrameStore) {
+        renderer = PreviewRenderer(store: store)
+        super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
+        delegate = renderer
+        isPaused = false
+        enableSetNeedsDisplay = false
+        preferredFramesPerSecond = 30
+        framebufferOnly = false
+        autoResizeDrawable = true
+        colorPixelFormat = .bgra8Unorm
+        let canvas = MTLClearColor(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 15.0 / 255.0, alpha: 1)
+        clearColor = canvas
+        isOpaque = true
+        backgroundColor = UIColor(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 15.0 / 255.0, alpha: 1)
+        isUserInteractionEnabled = true
+    }
+
+    required init(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        guard let touch = touches.first else { return }
+        onTap?(touch.location(in: self), bounds.size)
+    }
+}
+
+/// Draws the processed preview into the MTKView's drawable.
+final class PreviewRenderer: NSObject, MTKViewDelegate {
+    private let store: PreviewFrameStore
+    private let context: CIContext
+    private let colorSpace: CGColorSpace
+    private let commandQueue: MTLCommandQueue?
+    /// Frames are downscaled to this long edge before the effect pipeline runs.
+    private let previewMaxDimension: CGFloat = 1440
+
+    init(store: PreviewFrameStore) {
+        self.store = store
+        let device = MTLCreateSystemDefaultDevice()
+        context = RenderService.makeContext(device: device)
+        commandQueue = device?.makeCommandQueue()
+        colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        super.init()
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        guard let commandQueue,
+              let snapshot = store.snapshot(),
+              let commandBuffer = commandQueue.makeCommandBuffer() else { return }
+        let drawableSize = view.drawableSize
+        guard drawableSize.width > 1, drawableSize.height > 1, let drawable = view.currentDrawable else { return }
+
+        let source = CIImage(cvPixelBuffer: snapshot.buffer)
+        let output = RenderPipeline.processPreview(
+            source,
+            settings: snapshot.settings,
+            cubes: snapshot.cubes,
+            maxDimension: previewMaxDimension
+        )
+        let extent = output.extent
+        guard extent.width > 1, extent.height > 1 else { return }
+
+        // Aspect-fit inside the drawable, centred; the MTKView's clear colour fills the bars.
+        let scale = min(drawableSize.width / extent.width, drawableSize.height / extent.height)
+        let scaledWidth = extent.width * scale
+        let scaledHeight = extent.height * scale
+        let translateX = (drawableSize.width - scaledWidth) / 2 - extent.origin.x * scale
+        let translateY = (drawableSize.height - scaledHeight) / 2 - extent.origin.y * scale
+        let transform = CGAffineTransform(scaleX: scale, y: scale)
+            .concatenating(CGAffineTransform(translationX: translateX, y: translateY))
+        let placed = output.transformed(by: transform)
+
+        context.render(
+            placed,
+            to: drawable.texture,
+            commandBuffer: commandBuffer,
+            bounds: CGRect(origin: .zero, size: drawableSize),
+            colorSpace: colorSpace
+        )
+        commandBuffer.present(drawable)
+        commandBuffer.commit()
+    }
+}

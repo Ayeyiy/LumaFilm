@@ -1,0 +1,110 @@
+name: iOS IPA
+
+# Builds an unsigned (ad-hoc signed) LumaFilm.ipa on GitHub's macOS runner,
+# the same packaging shape S2Arm publishes: a prebuilt Payload/LumaFilm.app
+# inside LumaFilm.ipa that a sideload tool signs with the user's own Apple ID.
+#
+# - Every push / PR: IPA is uploaded as the workflow artifact "LumaFilm-ipa".
+# - Push a tag like v1.0.2: the IPA is also attached to a GitHub Release.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Build unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift --version
+          plutil -lint LumaFilm/Info.plist
+          xcodebuild -list -project LumaFilm.xcodeproj
+
+      - name: Static checks
+        run: |
+          set -euo pipefail
+          python3 Tools/verify_project.py
+          python3 Tools/gen_xcodeproj.py --check
+
+      - name: Build LumaFilm.app (unsigned)
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          set -o pipefail
+          xcodebuild \
+            -project LumaFilm.xcodeproj \
+            -scheme LumaFilm \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee build/xcodebuild.log
+
+      - name: Package Payload/LumaFilm.app into LumaFilm.ipa
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release-iphoneos/LumaFilm.app"
+          test -d "$APP"
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          # Ad-hoc signature only: Impactor / Sideloadly / AltStore re-sign the
+          # whole app with the user's Apple ID (same idea as S2Arm's
+          # S2A_SIGN=adhoc pipeline).
+          codesign --force --sign - build/ipa/Payload/LumaFilm.app
+          (cd build/ipa && zip -qry ../LumaFilm.ipa Payload)
+          ls -lh build/LumaFilm.ipa
+          unzip -l build/LumaFilm.ipa | sed -n '1,14p'
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumaFilm-ipa
+          path: build/LumaFilm.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Attach IPA to GitHub Release (v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" build/LumaFilm.ipa --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" build/LumaFilm.ipa \
+              --title "LumaFilm $GITHUB_REF_NAME" --generate-notes
+          fi

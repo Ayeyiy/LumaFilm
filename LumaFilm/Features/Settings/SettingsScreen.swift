@@ -1,0 +1,318 @@
+import SwiftUI
+
+struct SettingsScreen: View {
+    @EnvironmentObject private var app: AppModel
+    @AppStorage("capture.preferProRAW") private var preferProRAW = true
+    @AppStorage("capture.outputFormat") private var outputFormatRaw = ExportFormat.jpeg.rawValue
+    @AppStorage("capture.keepOriginal") private var keepOriginal = true
+    @AppStorage("camera.showGrid") private var showGrid = true
+
+    @State private var showLicenses = false
+    @State private var toastText: String?
+
+    private var manifest: LUTManifest? { app.library.manifest }
+
+    var body: some View {
+        ZStack {
+            Palette.ink.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ScreenTitle(
+                        title: L("设置", "Settings"),
+                        subtitle: L("全部功能在本机离线运行", "Everything runs on-device, offline")
+                    )
+
+                    shootingSection
+                    cameraSection
+                    aboutSection
+                    privacySection
+                    footer
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let toastText {
+                ToastView(text: toastText)
+                    .padding(.top, 16)
+                    .transition(.opacity)
+            }
+        }
+        .sheet(isPresented: $showLicenses) {
+            LicensesScreen()
+        }
+    }
+
+    // MARK: - Sections
+
+    private var selectedOutputFormat: ExportFormat {
+        ExportFormat(rawValue: outputFormatRaw) ?? .jpeg
+    }
+
+    private var shootingSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("拍摄与保存", "Capture & saving"))
+            VStack(spacing: 0) {
+                toggleRow(
+                    title: L("优先拍摄 ProRAW（默认）", "Prefer Apple ProRAW (default)"),
+                    subtitle: L("支持的机型与镜头（iPhone 12 Pro 及后续 Pro 机型的主摄）会直接拍无损的 Apple ProRAW DNG；超广角、长焦、前置或非 Pro 机型自动回退到标准拍摄。",
+                                "Supported lenses (main camera on iPhone 12 Pro and later Pro models) shoot a lossless Apple ProRAW DNG. Ultra-wide, telephoto, front camera and non-Pro models fall back to standard capture."),
+                    isOn: $preferProRAW
+                )
+                rowDivider
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("成片格式（默认 JPEG 无损画质）", "Film-render format (JPEG max quality by default)"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Palette.textPrimary)
+                    Text(L("ProRAW 经胶片管线冲洗后写入相册的格式。JPEG 以 quality 1.0 编码；需要严格无损请选择 PNG；原始文件是否另存由下方开关决定。",
+                           "Format of the film-rendered photo saved to Photos. JPEG is encoded at quality 1.0; pick PNG for strictly lossless output. Whether the untouched original is saved too is controlled below."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        ForEach(ExportFormat.allCases) { item in
+                            PillButton(title: item.label, isSelected: selectedOutputFormat == item, compact: true) {
+                                outputFormatRaw = item.rawValue
+                                Haptics.selection()
+                            }
+                        }
+                    }
+                    Text(selectedOutputFormat.qualityNote)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.amber.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                rowDivider
+                toggleRow(
+                    title: L("同时保存原始文件（默认）", "Also save the untouched original (default)"),
+                    subtitle: L("ProRAW 拍摄时把未经处理的原始 DNG（无损）连同胶片成片一起存入相册；标准拍摄时保留相机直出的 HEIC / JPEG。方便日后重新调色或换胶片重冲洗。",
+                                "With ProRAW the untouched lossless DNG is saved alongside the film render; with standard capture the camera's own HEIC / JPEG is kept. Lets you re-edit or re-develop with another film later."),
+                    isOn: $keepOriginal
+                )
+                rowDivider
+                toggleRow(
+                    title: L("取景构图网格", "Viewfinder grid"),
+                    subtitle: L("在取景框中显示三分线。", "Shows rule-of-thirds lines in the viewfinder."),
+                    isOn: $showGrid
+                )
+            }
+            .cardBackground(cornerRadius: 18)
+        }
+    }
+
+    private var cameraSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("取景器", "Viewfinder"))
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("当前胶片", "Active look"))
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Palette.textPrimary)
+                        Text("\(app.library.title(for: app.cameraSettings.primaryLookID)) · \(L("强度", "strength")) \(Fmt.percent(app.cameraSettings.primaryIntensity))")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Palette.textSecondary)
+                    }
+                    Spacer()
+                    Button {
+                        app.cameraSettings = .cameraDefault
+                        flashToast(L("已恢复默认取景配方", "Viewfinder look reset"))
+                    } label: {
+                        Text(L("恢复默认", "Reset"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Palette.amber)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Palette.raised))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+
+                rowDivider
+
+                infoRow(L("我的 LUT", "My LUTs"), L("\(app.library.imported.count) 枚", "\(app.library.imported.count)"))
+                rowDivider
+                infoRow(L("已存配方", "Formulas"), L("\(app.presets.presets.count) 个", "\(app.presets.presets.count)"))
+                rowDivider
+                infoRow(L("内置胶片", "Built-in looks"), L("\(app.library.looks.count) 枚", "\(app.library.looks.count)"))
+            }
+            .cardBackground(cornerRadius: 18)
+        }
+    }
+
+    private var aboutSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("关于", "About"))
+            VStack(spacing: 0) {
+                infoRow(L("版本", "Version"), versionText)
+                rowDivider
+                infoRow(L("胶片模型", "Film model"), "spektrafilm \(shortCommit(manifest?.spektrafilmCommit))", link: URL(string: manifest?.spektrafilmProject ?? "https://github.com/andreavolpato/spektrafilm"))
+                rowDivider
+                infoRow(L("工作流参考", "Workflow reference"), "runzeni/SpektraCam", link: URL(string: "https://github.com/runzeni/SpektraCam"))
+                rowDivider
+                infoRow(L("LUT 烘焙", "LUT bake"), manifest.map { "\($0.looks.count) × \($0.resolution)³ sRGB · \(shortDate($0.bakedAt))" } ?? "—")
+                rowDivider
+                Button {
+                    showLicenses = true
+                } label: {
+                    HStack {
+                        Text(L("开源许可与致谢", "Licences & credits"))
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Palette.textPrimary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Palette.textTertiary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .cardBackground(cornerRadius: 18)
+        }
+    }
+
+    private var privacySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("隐私", "Privacy"))
+            VStack(alignment: .leading, spacing: 8) {
+                privacyLine("iphone.and.arrow.forward", L("不联网、不统计、不追踪，应用内没有任何网络请求代码。", "No networking, analytics or tracking code is included."))
+                privacyLine("internaldrive", L("导入的 LUT、保存的配方与取景设置都只保存在本机。", "Imported LUTs, saved formulas and viewfinder settings stay on this device."))
+                privacyLine("photo", L("只有你按下快门或点击导出时，成片才会写入系统相册，且不附带位置信息。", "Photos are written to the library only when you shoot or export, without location metadata."))
+                privacyLine("camera", L("相机权限仅用于实时取景与拍摄，画面不会离开设备。", "Camera access is used only for the live viewfinder and capture; frames never leave the device."))
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardBackground(cornerRadius: 18)
+        }
+    }
+
+    private var footer: some View {
+        Text(L("LumaFilm 以 GPLv3 许可开源；内置胶片 LUT 由 spektrafilm 生成，以 CC BY-SA 4.0 许可发布，作者 Andrea Volpato。界面与相机工作流参考了 runzeni/SpektraCam 的开源实践。",
+               "LumaFilm is free software under GPLv3. Built-in film LUTs are generated by spektrafilm and licensed CC BY-SA 4.0 by Andrea Volpato. Camera and workflow design reference the open-source SpektraCam project."))
+            .font(.system(size: 11.5))
+            .foregroundStyle(Palette.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 2)
+    }
+
+    // MARK: - Rows
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .bold))
+            .tracking(0.6)
+            .foregroundStyle(Palette.textTertiary)
+            .padding(.leading, 4)
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Palette.hairline)
+            .frame(height: 1)
+            .padding(.leading, 14)
+    }
+
+    private func toggleRow(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.textPrimary)
+                Text(subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(Palette.amber)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    private func infoRow(_ label: String, _ value: String, link: URL? = nil) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(label)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Palette.textPrimary)
+            Spacer(minLength: 8)
+            if let link {
+                Link(destination: link) {
+                    HStack(spacing: 4) {
+                        Text(value)
+                            .font(.system(size: 12.5, weight: .medium))
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(Palette.amber)
+                }
+            } else {
+                Text(value)
+                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Palette.textSecondary)
+                    .multilineTextAlignment(.trailing)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
+    }
+
+    private func privacyLine(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Palette.amber)
+                .frame(width: 18, alignment: .center)
+                .padding(.top, 1)
+            Text(text)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = info?["CFBundleVersion"] as? String ?? "1"
+        return "\(short) (\(build))"
+    }
+
+    private func shortCommit(_ commit: String?) -> String {
+        guard let commit, !commit.isEmpty, commit != "unknown" else { return "" }
+        return "@\(commit.prefix(7))"
+    }
+
+    private func shortDate(_ iso: String) -> String {
+        String(iso.prefix(10))
+    }
+
+    private func flashToast(_ text: String) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            toastText = text
+        }
+        let shown = text
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if toastText == shown {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    toastText = nil
+                }
+            }
+        }
+    }
+}

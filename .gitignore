@@ -1,0 +1,23 @@
+# Xcode / build products
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcresult
+
+# Local research environment (cloned reference repositories + venv)
+research/
+
+# Prebuilt sideload tools (Impactor/plumesign, ~27 MB) and packaged source zips
+dist/
+*.zip
+.venv*/
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local agent workspace metadata
+.workbuddy/

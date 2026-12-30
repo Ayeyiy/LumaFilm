@@ -1,0 +1,328 @@
+# LumaFilm · 流光胶片
+
+一款面向 iPhone / iPad（iOS 17+）的**原生相机 + LUT 暗房**应用：取景器里实时叠加胶片 LUT，按下快门就把「负片 → 相纸 → 扫描」的光谱胶片渲染进成片；也可以把相册或文件里的照片带进暗房，继续调整光效、色彩、颗粒、光晕与裁剪。
+
+内置的 13 枚胶片 LUT 由 [Andrea Volpato 的 spektrafilm](https://github.com/andreavolpato/spektrafilm/tree/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc)（commit `3bb2c2d`）按公开的胶片 / 相纸光谱数据烘焙；相机取景、配方（Formula）与 LUT 工作流参考了开源项目 [runzeni/SpektraCam](https://github.com/runzeni/SpektraCam)。应用本身完全离线、零第三方依赖，以 GPLv3 开源。
+
+> 想先看效果？直接用浏览器打开 [`docs/preview.html`](docs/preview.html)：它用烘焙好的 `.cube` 对三张样张生成了全部 13 枚胶片的对照图（可切换样张）。
+
+![app icon](LumaFilm/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png)
+
+---
+
+## 功能
+
+### 相机（实时 LUT 取景）
+
+- **所见即所得**：AVFoundation 采集的每一帧经 Metal `MTKView` 实时渲染（`CIContext` + 与导出相同的 Core Image 管线），取景框里就是最终成片的样子。
+- **物理镜头切换**：自动发现后置超广角 / 广角 / 长焦与前置镜头，按视场角换算并吸附为 `0.5× / 1× / 2× / 3× …` 徽标；支持双指捏合数码变焦（最高 6×）。
+- **对焦与测光**：点击取景框任意位置对焦 / 测光（带对焦框动画），`EV −2…+2` 曝光补偿滑块，可随时恢复连续自动对焦。
+- **默认拍 ProRAW**：iPhone 12 Pro 及后续 Pro 机型的受支持镜头默认以 **Apple ProRAW（无损 DNG）** 拍摄（`AVCapturePhotoOutput.isAppleProRAWEnabled`，快门只请求 RAW 一种资产，`fileDataRepresentation()` 直接得到 DNG，Apple 默认输出完整无损质量）。超广角、长焦、前置或非 Pro 机型自动回退到标准 HEIC / JPEG 拍摄。取景器顶部有 `ProRAW` / `标准` 徽标，点一下即可临时切换；ProRAW 模式下闪光灯控制会置灰显示「关闭」（RAW-only 拍摄设置对闪光模式校验严格，需要闪光灯时切到「标准」）。
+- **每张都留下底片与成片**：ProRAW 经 `CIRAWFilter` 解码（保留 DNG 内嵌的默认观感与方向），全分辨率套用当前取景配方后以 **JPEG（quality 1.0）** 写入相册；**默认开启**「同时保存原始文件」，把未经处理的 **原始 ProRAW DNG（无损）** 或相机直出的 HEIC / JPEG 一并存入相册（可在设置里关闭）。成片格式可改为 HEIC 或 PNG（PNG 为严格无损）。左下角缩略图可回看与分享成片，并提示本次是否冲洗了 ProRAW DNG。
+- **取景配方**：暗房里保存的「配方」可以在取景器顶部一键套用；底部胶片条按「收藏优先」列出全部内置胶片与导入的 `.cube`；可选出「原片」直接拍摄。
+- **构图辅助**：三分线网格；画幅比例（如 4:5、1:1）会同步反映到取景框与实际拍摄。
+
+### 暗房（非破坏式照片编辑）
+
+- 从**相册**（PhotosPicker）或**文件**导入照片（JPEG / HEIC / PNG / TIFF，以及 ProRAW / 相机 RAW DNG——经 `CIRAWFilter` 解码）；原图只读，全部调整为非破坏参数。
+- **配方 / 胶片 / 光效 / 色彩 / 质感 / 裁剪** 六个工具页：
+  - 胶片：主 LUT（带实时缩略图，直接看到当前照片套用每枚胶片的效果）、强度，可再叠加第二枚 LUT 并独立控制强度；
+  - 光效：曝光（EV，线性光）、对比度、高光回收、阴影提升、褪色、色温、色调；
+  - 色彩：饱和度、自然饱和度、锐化、黑白；
+  - 质感：颗粒强度 / 大小、光晕强度 / 阈值 / 半径、暗角；
+  - 裁剪：原始 / 1:1 / 4:5 / 3:4 / 3:2 / 16:9 居中裁剪、顺时针旋转 90°、水平翻转。
+- **撤销 / 重做**（30 步）、分工具重置与「重置全部」；右下角**按住看原片**。
+- **导出（成片与原始文件可分别选择）**：导出面板分两组开关，可单独或同时保存到相册：
+  - **暗房成片**（默认开启）：JPEG（默认 quality 1.0 无损画质）/ HEIC / PNG，画质、原始尺寸或 4096 / 2048 px 长边，全分辨率渲染当前胶片与全部调整；
+  - **原始文件 · ProRAW / RAW DNG**（导入的是 RAW 时出现，默认开启）：把原文件**逐字节**写入相册——不重新编码、不套用 LUT / 光效 / 裁剪 / 旋转，留作日后用任意软件重新冲洗；
+  - 两项同时勾选时依次写入两张资产（同一拍摄时间）；其中一项失败会明确提示哪项已保存、哪项失败。全部不写入位置信息。
+- **配方**：把当前胶片 + 光效 + 色彩 + 质感存为命名配方（不含裁剪旋转），一键复用到其他照片；支持 `.lumafilm` JSON 文件导入 / 分享，并自动剔除已失效的 LUT 引用。
+
+### 胶片库
+
+- 13 枚内置胶片按 人像 / 日常 / 风光 / 电影 分类，每张卡片用 6 段色带呈现该 LUT 对六个参考色的映射；详情页列出胶片、相纸、LUT 规格与烘焙信息，可「用于相机取景」或「用于暗房当前照片」。
+- **导入 `.cube`**：支持 2–65 点的 3D LUT（纯 3D；不支持 1D / 1D 预整形），`TITLE`、`DOMAIN_MIN / DOMAIN_MAX`、`LUT_3D_INPUT_RANGE` 均可读，自定义域会自动重采样到 `[0,1]³`；文件上限 16 MB；导入后可重命名、删除、收藏。
+- 收藏的胶片会排在取景器胶片条最前面。
+
+### 设置与隐私
+
+- 拍摄与保存：**优先拍摄 ProRAW（默认开启）**、成片格式（**JPEG 无损画质 / quality 1.0 为默认**，可选 HEIC、PNG）、**同时保存原始文件（默认开启）**、构图网格；以及恢复默认取景配方。
+- 隐私：应用内没有任何网络请求代码；LUT、配方与设置仅存本机 Application Support；照片只在用户按下快门或导出时写入相册，且不附带位置信息。附带 `PrivacyInfo.xcprivacy`。
+
+---
+
+## 内置胶片（13 枚，33³ sRGB → sRGB）
+
+全部由 `spektrafilm-lut` 以 `1lut` 拓扑、`stops_above_midgray = 2.47`（原生曝光锚点，增益约 1.0）烘焙，是**中性光谱渲染**：不含额外的风格化调色。颗粒、光晕、褪色、暗角等由 LumaFilm 在 LUT 之后叠加，因此同一枚胶片可以通过配方衍生出不同气质。
+
+| id | 胶片 | 类型 | spektrafilm 负片 → 相纸 / 正片 | 默认曝光微调 |
+|----|------|------|-------------------------------|--------------|
+| `portra400` | Kodak Portra 400 | 人像 | `kodak_portra_400` → `kodak_portra_endura` | +0.10 EV |
+| `portra160` | Kodak Portra 160 | 人像 | `kodak_portra_160` → `kodak_portra_endura` | +0.10 EV |
+| `portra800` | Kodak Portra 800 | 人像 | `kodak_portra_800` → `kodak_supra_endura` | +0.10 EV |
+| `portra800push1` | Kodak Portra 800 Push +1 | 人像 | `kodak_portra_800_push1` → `kodak_supra_endura` | +0.10 EV |
+| `gold200` | Kodak Gold 200 | 日常 | `kodak_gold_200` → `kodak_portra_endura` | +0.10 EV |
+| `ultramax400` | Kodak Ultramax 400 | 日常 | `kodak_ultramax_400` → `kodak_portra_endura` | +0.10 EV |
+| `c200` | Fujifilm C200 | 日常 | `fujifilm_c200` → `fujifilm_crystal_archive_typeii` | +0.10 EV |
+| `pro400h` | Fujifilm Pro 400H | 人像 | `fujifilm_pro_400h` → `fujifilm_crystal_archive_typeii` | +0.10 EV |
+| `xtra400` | Fujifilm Superia X-TRA 400 | 日常 | `fujifilm_xtra_400` → `fujifilm_crystal_archive_typeii` | +0.10 EV |
+| `ektar100` | Kodak Ektar 100 | 风光 | `kodak_ektar_100` → `kodak_supra_endura` | +0.10 EV |
+| `vision500t` | Kodak Vision3 500T | 电影 | `kodak_vision3_500t` → `kodak_2383` | +0.25 EV |
+| `vision250d` | Kodak Vision3 250D | 电影 | `kodak_vision3_250d` → `kodak_2383` | +0.25 EV |
+| `vision50d` | Kodak Vision3 50D | 电影 | `kodak_vision3_50d` → `kodak_2383` | +0.25 EV |
+
+> **为什么没有反转片（Velvia / Provia / Ektachrome / Kodachrome）？**
+> spektrafilm 的 LUT 生成器只走「负片 → 相纸 → 扫描」链路，并不会对正片（反转片）启用 `scan_film`，直接用相纸配置烘焙会得到反相的错误结果（烘焙验证时已确认）。为保证每枚 LUT 都是正确的物理渲染，本版本只内置负片与电影负片；你可以把第三方反转片 LUT 以 `.cube` 导入使用。
+
+---
+
+## 快速开始
+
+### 方式 A：S2Arm 式出包 + Apple ID 签名安装（无需 Mac，推荐先走这条）
+
+照搬 [S2Arm](https://github.com/jhaizhou-ops/S2Arm) 的分发链路：**GitHub Actions 的 macOS 运行器云端出 `LumaFilm.ipa`，Windows 上用 S2Arm 同款的 Impactor / plumesign 登录自己的 Apple ID 签名并 USB 安装**（7 天有效，重跑续签）。本工作区已包含：
+
+- `.github/workflows/ios-ipa.yml`：push 即云端 `xcodebuild` 出包并上传 `LumaFilm-ipa` artifact；推 `v*` tag 时自动挂到 GitHub Release；
+- `dist/sideload-impactor/`：取自 S2Arm 发布页 `impactor-v2.7.3-s2a11` 的 Windows 签名工具（SHA-256 已核对，见 `SOURCE.txt`）。
+
+完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：建 GitHub 仓库 → `git push` → 下载 `LumaFilm.ipa` → 连手机 → Impactor 或 `plumesign sign --apple-id --register-and-install`。
+
+### 方式 B：Mac + Xcode 直接构建
+
+**环境要求**：macOS + Xcode 15（或更新，推荐 Xcode 16 / 26）、iOS / iPadOS 17.0+ 真机或模拟器。
+
+1. 用 Xcode 打开 `LumaFilm.xcodeproj`，Scheme 选择 `LumaFilm`。
+2. 真机运行：在 target → Signing & Capabilities 里选择你的开发团队，并把 `PRODUCT_BUNDLE_IDENTIFIER`（默认 `com.lumafilm.app`）改成自己的唯一标识。
+3. 运行。首次进入相机页会请求相机权限；首次保存时请求「仅添加」相册权限。
+4. 模拟器可以浏览界面与导入照片，但**没有摄像头**（相机页会显示不可用提示）。
+
+命令行构建（模拟器，无需签名）：
+
+```bash
+xcodebuild -project LumaFilm.xcodeproj -scheme LumaFilm \
+  -destination 'generic/platform=iOS Simulator' \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+如果新增 / 重命名了 Swift 文件或资源，重新生成工程（纯 Python，不依赖 XcodeGen）：
+
+```bash
+python3 Tools/gen_xcodeproj.py           # 重写 project.pbxproj 与共享 scheme
+python3 Tools/gen_xcodeproj.py --check   # 只检查工程是否与磁盘一致
+```
+
+也附带了一份等价的 `project.yml`（XcodeGen 格式）供习惯声明式配置的开发者使用；仓库里已提交的 `.xcodeproj` 是主工程。
+
+---
+
+## 项目结构
+
+```
+LumaFilm/
+├─ App/                        入口与全局协调
+│  ├─ LumaFilmApp.swift        @main
+│  ├─ AppModel.swift           跨标签共享模型；转发子模型变更；持久化取景配置
+│  └─ RootView.swift           四个标签：相机 / 暗房 / 胶片 / 设置；前后台启停相机会话
+├─ Core/
+│  ├─ LUT/
+│  │  ├─ CubeLUT.swift         .cube 解析、域重采样、CIColorCube 数据、三线性采样
+│  │  ├─ LUTModels.swift       FilmLook / LUTManifest / UserLUT / ResolvedCubes
+│  │  └─ LUTLibrary.swift      内置清单 + 导入 LUT 目录、缓存、收藏、色带采样
+│  ├─ Render/
+│  │  ├─ LookSettings.swift    全部可调参数（Codable / 容错解码 / 范围钳制）
+│  │  ├─ RenderPipeline.swift  纯函数 Core Image 管线（几何→色彩→LUT→影调→质感）
+│  │  ├─ RenderService.swift   共享 Metal 加速 CIContext、预览 / 成片渲染
+│  │  ├─ PhotoExporter.swift   JPEG / HEIC / PNG 编码与相册写入
+│  │  └─ ThumbnailProvider.swift  LUT 实时缩略图渲染与缓存
+│  ├─ Presets/Presets.swift    LookPreset（.lumafilm）与 PresetStore
+│  └─ Support/                 L10n（中 / 英）、Theme（配色）、AppDirectories
+├─ Features/
+│  ├─ Camera/                  CameraModel（AVFoundation）、Metal 取景预览、
+│  │                           PreviewFrameStore、CaptureProcessor、CameraScreen
+│  ├─ Editor/                  EditorModel（历史 / 预览调度）、EditorScreen、
+│  │                           EditorPanels（6 个工具面板）、ExportSheet
+│  ├─ Looks/                   LooksScreen（胶片库）、卡片与详情页
+│  ├─ Settings/                SettingsScreen、LicensesScreen
+│  └─ Shared/Components.swift  色带、图标按钮、参数滑块、Toast、分享面板等
+├─ Resources/
+│  ├─ LUTs/*.cube              13 枚烘焙好的 33³ sRGB LUT
+│  ├─ LUTManifest.json         胶片元数据、SHA-256、色带、烘焙参数
+│  ├─ Assets.xcassets          AppIcon、AccentColor、LaunchBackground
+│  ├─ Licenses/                GPLv3、SPEKTRAFILM_LICENSE（CC BY-SA 4.0）、第三方声明
+│  └─ PrivacyInfo.xcprivacy
+└─ Info.plist
+
+Tools/                         构建与校验脚本（见下）
+docs/preview.html              离线胶片效果对照页（含 docs/looks/*.jpg 渲染样张）
+```
+
+---
+
+## 渲染管线
+
+`RenderPipeline` 是纯函数集合：同一份代码驱动取景预览、暗房预览、LUT 缩略图与全分辨率导出。`CIContext` 的工作色彩空间为**线性扩展 sRGB**（曝光与混合在线性光下正确），输出编码为 sRGB（与 LUT 的输入输出空间一致）；像素相关的半径（颗粒、光晕）按 `长边 / 1600` 归一化，所以 1440 px 预览与 4032 px 成片观感一致。
+
+```
+输入 CIImage
+  │  几何：顺时针旋转 90°×n → 水平翻转 → 按画幅比例居中裁剪（原点归零）
+  │  取景时先经 CILanczosScaleTransform 缩到长边 ≤1440 px
+  ├─ 曝光            CIExposureAdjust(inputEV)
+  ├─ 色温 / 色调     CIColorMatrix 通道增益（R×1+0.16w，G×1+0.10t−0.02|w|，B×1−0.16w）
+  ├─ 主胶片 LUT      CIColorCubeWithColorSpace(sRGB) → CIDissolveTransition 按强度与原图混合
+  ├─ 叠加 LUT        （可选）同上
+  ├─ 对比度 / 饱和度 CIColorControls（黑白时饱和度 0 并 +0.06 对比度）
+  ├─ 高光 / 阴影     CIHighlightShadowAdjust(highlightAmount 1−0.6h, shadowAmount 0.55s)
+  ├─ 自然饱和度      CIVibrance
+  ├─ 褪色            CIToneCurve 五点曲线（提黑 + 高光渐缓）
+  ├─ 锐化            CISharpenLuminance
+  ├─ 光晕            CIColorMatrix 提取亮度 → 阈值偏移 → 截断 → 高斯模糊 → 暖色加权 → CIAdditionCompositing
+  ├─ 颗粒            CIRandomGenerator → 单通道 → 高斯柔化 → 灰色居中重映射 → CISoftLightBlendMode
+  ├─ 暗角            CIRadialGradient(白→灰) → CIMultiplyBlendMode
+  └─ 输出            sRGB 编码 → CGImage → JPEG / HEIC / PNG
+```
+
+几个实现要点：
+
+- **LUT 应用**：`CIColorCubeWithColorSpace` 的 cube 色彩空间显式指定为 sRGB，Core Image 负责在线性工作空间与 sRGB 之间转换，因此 .cube 的输入输出语义与 Adobe 规范一致。`CubeLUT` 在解析时就把整张表整理为「红变化最快」的 RGBA float32 数据（与 `CIColorCube` 的期望顺序一致），自定义 `DOMAIN_MIN/MAX` 也在此阶段重采样掉。
+- **实时取景**：`AVCaptureVideoDataOutput`（BGRA）在独立队列把最新 `CVPixelBuffer` 写入线程安全的 `PreviewFrameStore`；`MTKView` 每帧取快照 → 构建管线 → `CIContext.render(_:to:commandBuffer:bounds:colorSpace:)` 等比适配绘制。UI 侧的配置（LookSettings + 已解析的 `ResolvedCubes` 值类型）也在同一把锁下更新，渲染线程不触碰任何 UI 对象。
+- **拍照冲洗**：快门时把「当时的 LookSettings + 已解析 LUT + 输出偏好」封装成 `CaptureRequest` 交给 `CameraModel`。开启 `preferRAW` 且当前镜头支持 ProRAW 时，用 `AVCapturePhotoSettings(rawPixelFormatType:)` 只请求 RAW（无损 DNG）；否则沿用 HEIC / JPEG 拍摄。`PhotoCaptureProcessor` 实现 `didFinishProcessingPhoto`（按 `isRawPhoto` 分流 RAW / 已处理数据）与 `didFinishCaptureFor`（请求全部完成后再交付），`CaptureProcessor` 再用 `CIRAWFilter(imageData:identifierHint:)`（DNG）或 `CIImage(data:options: [.applyOrientationProperty: true])`（HEIC / JPEG）解码 → 全分辨率渲染 → 编码 → `PHPhotoLibrary` 写入（可选追加原始 DNG / 直出文件）。取景预览与成片各用各自的 LUT 实例，切换胶片不影响已按下快门的照片。
+- **暗房导出**：`EditorModel.load(data:)` 用 `PhotoExporter.imageUTI(of:)` 识别导入文件的 UTI；若为 DNG / RAW，就把原始字节写到 `Application Support/LumaFilm/Exports/original-<uuid>.dng`（只存磁盘、不常驻内存，启动与切换照片时清理旧文件）。`ExportSheet` 两个开关相互独立：成片走 `PhotoExporter.renderEncodeAndSave`（渲染 → 编码 → `PHAssetCreationRequest.addResource(.photo, data:)`）；原始文件走 `saveFileToPhotoLibrary`（`addResource(.photo, fileURL:uniformTypeIdentifier:)`，系统直接读文件写入相册，不经过 Core Image 也不重新编码）。两者使用同一 `creationDate`，相册里按时间相邻排列。
+- **暗房预览调度**：`EditorModel` 为每次修改安排一个可取消的 `Task`（约 12 ms 去抖）；取消的旧任务不会覆盖新预览；滑块拖动用 `beginInteraction / endInteraction` 合并为一步撤销。
+- **对比手势**：`SpatialTap`/`MagnifyGesture`（iOS 17）用于缩放，对焦框由 `MTKView` 的 `touchesEnded` 提供坐标；竖屏预览（u, v）到传感器坐标的映射为 `(v, 1−u)`。
+
+---
+
+## 配方文件（`.lumafilm`）
+
+配方是 UTF-8 JSON，例如：
+
+```json
+{
+  "schema" : 1,
+  "app" : "LumaFilm",
+  "id" : "0F5C5E0E-6D0B-4C3A-9D1E-6B2E5B8A7C11",
+  "name" : "夏夜街头",
+  "createdAt" : "2026-12-30T08:00:00Z",
+  "settings" : {
+    "primaryLookID" : "vision500t",
+    "primaryIntensity" : 1.0,
+    "secondaryLookID" : "user:6E0B1B0E-2A55-4C2F-9E58-1E0D5E1A9B77",
+    "secondaryIntensity" : 0.35,
+    "exposure" : 0.25,
+    "contrast" : 0.1,
+    "highlights" : 0.2,
+    "shadows" : 0.15,
+    "fade" : 0.12,
+    "warmth" : 0.05,
+    "tint" : 0.0,
+    "saturation" : 0.0,
+    "vibrance" : 0.1,
+    "monochrome" : false,
+    "sharpen" : 0.1,
+    "grain" : 0.28,
+    "grainSize" : 0.35,
+    "halation" : 0.38,
+    "halationThreshold" : 0.7,
+    "halationRadius" : 0.5,
+    "vignette" : 0.2,
+    "rotationQuarterTurns" : 0,
+    "flipHorizontal" : false,
+    "aspectRatio" : "original"
+  }
+}
+```
+
+- `primaryLookID` / `secondaryLookID`：内置胶片用 id（如 `portra400`），导入的 LUT 用 `user:<UUID>`，`null` 表示原片。
+- 解码是容错的：缺失或未知字段回落到中性值，导入后所有数值会被钳制到合法范围；找不到的 LUT 引用会被忽略而不会让配方失效。
+
+---
+
+## 工具脚本（`Tools/`）
+
+> 工作区里的 `research/`（克隆的 spektrafilm / SpektraCam 参考仓库与样张）和 `build/`（烘焙缓存、对照拼图）都已在 `.gitignore` 中排除，属于本地开发草稿，可随时删除；交付所需的一切都在 `LumaFilm/`、`LumaFilm.xcodeproj/`、`Tools/` 与 `docs/` 中。
+
+| 脚本 | 作用 |
+|------|------|
+| `look_catalog.py` | 内置 13 枚胶片的唯一数据源（id、文案、film / print 组合、默认曝光微调） |
+| `bake_looks.py` | 调用 spektrafilm 的 LUT 生成器烘焙全部 `.cube`，写入 `LumaFilm/Resources/LUTs/` 与 `LUTManifest.json`（含 SHA-256、色带、烘焙参数） |
+| `lut_io.py` / `eval_looks.py` | `.cube` 读取与三线性应用；样张对照拼图与亮度统计 |
+| `make_docs.py` | 生成 `docs/preview.html` 与 `docs/looks/*.jpg` 效果样张 |
+| `make_icon.py` | 生成 1024×1024 的 `AppIcon.png` |
+| `gen_xcodeproj.py` | 从磁盘文件生成 `LumaFilm.xcodeproj`（`--check` 校验是否最新） |
+| `verify_project.py` | 静态体检：Swift 括号 / 导入 / 重复类型、Info.plist、资源、LUT 清单与 SHA、pbxproj 引用完整性 |
+| `syntax_check_swift.py` | 用 tree-sitter 解析全部 Swift 文件，报告语法错误（需 `pip install tree_sitter tree_sitter_swift`） |
+
+### 重新烘焙 LUT
+
+内置 LUT 已随仓库提交，**运行应用不需要重新烘焙**。只有想调整胶片阵容、分辨率（如 65³）或曝光锚点时才需要：
+
+```bash
+# 1) 准备 spektrafilm（需要 Python 3.13 环境，按其 README 安装依赖）
+git clone https://github.com/andreavolpato/spektrafilm.git
+cd spektrafilm && git checkout 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc
+pip install -e .
+
+# 2) 回到本仓库，用装了 spektrafilm 依赖的解释器运行
+python Tools/bake_looks.py --spektrafilm-dir ../spektrafilm --stops 2.47
+python Tools/bake_looks.py --spektrafilm-dir ../spektrafilm --only portra400 --force   # 只重烤一枚
+python Tools/bake_looks.py --help                                                       # 分辨率 / 自定义目录等
+python Tools/make_docs.py                                                               # 刷新对照页
+```
+
+- 脚本通过 TOML `--from spec.toml`（而不是 `--stops-above-gray`）传参：参考实现里该命令行参数的 `argparse dest` 与 TOML 字段名不一致，会被静默丢弃，脚本已绕开这个坑并留有注释。
+- 选择 `stops = 2.47` 的原因：默认的 `auto = 4.0` 会把 sRGB 白点放到胶片 +4 档处（增益 2.88），人像样张的中间调被抬高约 1.5 档、黑位明显发灰（实测平均亮度 0.43 → 0.60）。改用原生锚点后输出只比输入暗约 0.1–0.2 档，因此每枚胶片再用 `defaultExposure`（+0.10 / +0.25 EV）在 App 内做轻微补偿，并由 `--force` 重新烘焙时自动记录进清单。
+- 重烤后记得更新 `look_catalog.py` 里对应的文案，并运行 `python Tools/verify_project.py` 校验清单与文件是否一致。
+
+---
+
+## 校验
+
+在 Windows / Linux / macOS 上都可以运行（不需要 Xcode）：
+
+```bash
+pip install pillow numpy tree_sitter tree_sitter_swift   # verify 需要 pillow；syntax_check 需要 tree-sitter
+python Tools/verify_project.py        # 静态体检
+python Tools/syntax_check_swift.py    # Swift 语法解析
+python Tools/gen_xcodeproj.py --check # 工程文件是否最新
+```
+
+当前仓库的状态：28 个 Swift 文件（约 7 300 行）、13 枚 LUT、工程文件与磁盘完全同步，以上检查全部通过。
+
+> **诚实的说明**：本项目是在 Windows 环境里编写与生成的，本机没有 Xcode / Swift 编译器，因此**尚未经过真实的 `xcodebuild` 编译与真机运行**。已经完成的是：tree-sitter Swift 语法解析（0 错误）、静态体检（导入完整性、类型重名、括号平衡、资源 / 清单 / SHA / pbxproj 引用一致），以及对 AVFoundation / Core Image / SwiftUI API 签名的人工核对。首次在 Xcode 打开时如果遇到个别类型推断或 SDK 可用性差异，通常只需按提示小改；也欢迎把编译输出贴回来，我可以据此继续修正。
+
+---
+
+## 已知限制
+
+- **没有编译验证**：见上。请在 Mac 上用 Xcode 15+ 打开并构建。
+- **反转片未内置**：原因见上；可通过导入 `.cube` 使用。
+- **仅竖屏**：为保证取景、旋转与对焦映射的一致性，iPhone 与 iPad 都锁定竖屏（`UIRequiresFullScreen`）。
+- **LUT 模式面向 sRGB 编码信号**：相机 HEIC / JPEG 与导入照片会由 Core Image 自动转换到 sRGB 后套用 LUT；不支持把 Log / HDR 素材按 log 解码后套用（需要的话请先用转换 LUT 或导入已转 sRGB 的素材）。
+- **ProRAW 的机型限制**：只有 iPhone 12 Pro 及后续 Pro 机型的受支持镜头（主摄，部分机型长焦）能拍 ProRAW；超广角、长焦（视机型）、前置镜头与 iPad / 非 Pro 机型会自动回退到标准 HEIC / JPEG 拍摄，顶部的 `ProRAW` 徽标会变成灰色「标准」。Bayer RAW（非 Pro 机型）未做单独适配。
+- **ProRAW 模式下闪光灯关闭**：RAW-only 的 `AVCapturePhotoSettings` 对闪光等设置校验严格，为避免真机异常，ProRAW 拍摄保持 `flashMode = .off` 且不提高画质优先级，取景器闪光控制置灰；需要补光时点顶部 `ProRAW` 徽标切到「标准」——成片仍套用同一胶片 LUT，只是原始文件变成 HEIC / JPEG。
+- **暗房导出原始文件的前提**：只有导入的照片本身是 RAW / ProRAW DNG 时才有「原始文件」选项；从相册选图若被系统转码成 JPEG / HEIC，就无法再取回 DNG，建议从「文件」导入原始 DNG。
+- **ProRAW 开发方式**：DNG 通过 `CIRAWFilter` 以默认（as-shot）观感解码后再进入 LUT 管线，等同于「相机直出的观感 + 胶片 LUT + 质感」；未暴露 RAW 的白平衡 / 曝光 / 降噪等参数。ProRAW 文件较大（约 10–40 MB/张），连拍与保存比标准拍摄慢。
+- **裁剪为居中裁剪**：不支持拖动裁剪框与自由角度校正（提供 90° 旋转、水平翻转与 6 种画幅比例）。
+- **导出为 8 位 SDR**：JPEG / HEIC / PNG，不含 16 位 TIFF；不写回 EXIF / GPS（位置信息一律不写入）。关于「JPEG 无损」：JPEG 是有损编码标准，这里的「无损画质」指 ImageIO 的最高质量 quality 1.0、不做额外降质；严格无损请选择 PNG，原始 ProRAW DNG 本身则是无损压缩。
+- **颗粒为像素级随机噪声**：按长边归一化半径，但不模拟染料云团的多层结构（这属于 spektrafilm 全流程的范畴，LUT 无法承载）。
+- **运行内存**：全分辨率导出 4800 万像素级照片时会占用较多内存，导出面板提供 4096 / 2048 px 长边选项。
+- **本地化**：简体中文与英文内联双语（`L("中文", "English")`），随系统首选语言切换。
+
+---
+
+## 许可与致谢
+
+- **应用代码**：GNU General Public License v3.0（见 [`LICENSE`](LICENSE)）。任何衍生作品需同样以 GPLv3 开源。
+- **内置胶片 LUT 与 spektrafilm 配置**：Creative Commons Attribution-ShareAlike 4.0（CC BY-SA 4.0），作者 **Andrea Volpato**。完整许可与署名要求见 [`LumaFilm/Resources/Licenses/SPEKTRAFILM_LICENSE.txt`](LumaFilm/Resources/Licenses/SPEKTRAFILM_LICENSE.txt)；应用内「设置 → 开源许可与致谢」同样可读。LUT 由 [spektrafilm](https://github.com/andreavolpato/spektrafilm)（commit `3bb2c2d`）的 LUT 生成器烘焙，请勿移除每个 `.cube` 文件头部的版权与许可注释。
+- **工作流与产品设计参考**：[runzeni/SpektraCam](https://github.com/runzeni/SpektraCam)（GPLv3）。LumaFilm 未包含 SpektraCam 的源码或资源，Swift 代码为本项目从零编写；其「取景器实时胶片 + 配方可在相机中复用 + `.cube` 管理」的思路与相机兼容性策略值得致谢。
+- **文档样张**：`docs/looks/` 与 `README` 中的对照图由 [Lorem Picsum](https://picsum.photos) 提供的 Unsplash 照片渲染而来，仅用于展示，不随应用分发。
+- 第三方声明全文见 [`LumaFilm/Resources/Licenses/ThirdPartyNotices.txt`](LumaFilm/Resources/Licenses/ThirdPartyNotices.txt)。
+
+---
+
+## 后续可以做的事
+
+- 用 Xcode 真机跑通后补充真实截图；根据 iOS 真机表现微调颗粒 / 光晕强度与默认配方。
+- Bayer RAW（非 Pro 机型）拍摄；ProRAW 的手动显影控制（白平衡 / 曝光 / 降噪滑杆）与 48 MP ProRAW 尺寸选项。
+- 自由裁剪框、透视校正；自定义配方二维码分享（SpektraCam 的 Formula Card 思路）。
+- 用 spektrafilm 运行时在设备上直接做「胶片 + 相纸」双 LUT 分离烘焙，提供更强的风格化预设。
