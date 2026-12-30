@@ -1,5 +1,6 @@
 import Combine
 import CoreImage
+import ImageIO
 import CoreVideo
 import SwiftUI
 import UIKit
@@ -55,7 +56,7 @@ final class LiveLookStripStore: ObservableObject {
 
     private func refreshOnce() async {
         guard let app, app.camera.status == .running,
-              let buffer = app.camera.previewStore.latestFrame() else { return }
+              let frame = app.camera.previewStore.latestFrame() else { return }
 
         let base = app.cameraSettings
         let ids: [String?] = [nil] + app.library.allLookIDs
@@ -68,7 +69,7 @@ final class LiveLookStripStore: ObservableObject {
         }
         let library = app.library
         let rendered = await LiveStripRenderer.render(
-            buffer: buffer,
+            frame: frame,
             requests: requests,
             library: library,
             queue: queue
@@ -90,7 +91,7 @@ private enum LiveStripRenderer {
 
     /// Downsamples the camera frame once, then runs the pipeline for every look.
     static func render(
-        buffer: CVPixelBuffer,
+        frame: PreviewFrameStore.Frame,
         requests: [LiveStripRequest],
         library: LUTLibrary,
         queue: DispatchQueue
@@ -98,7 +99,7 @@ private enum LiveStripRenderer {
         await withCheckedContinuation { continuation in
             queue.async {
                 let result = autoreleasepool { () -> [String: UIImage]? in
-                    guard let base = downsample(buffer, longEdge: longEdge) else { return nil }
+                    guard let base = downsample(frame, longEdge: longEdge) else { return nil }
                     var output: [String: UIImage] = [:]
                     output.reserveCapacity(requests.count)
                     for request in requests {
@@ -115,11 +116,14 @@ private enum LiveStripRenderer {
         }
     }
 
-    /// Converts the BGRA preview buffer to an sRGB-tagged `CIImage` and scales
-    /// it down so every LUT pass works on a small raster.
-    private static func downsample(_ buffer: CVPixelBuffer, longEdge: CGFloat) -> CIImage? {
+    /// Converts the BGRA preview buffer to an sRGB-tagged `CIImage`, applies the
+    /// preview orientation and scales it down so every LUT pass works on a small
+    /// raster. The orientation must match the viewfinder (raw buffers are
+    /// unrotated on the connection; the renderer rotates them).
+    private static func downsample(_ frame: PreviewFrameStore.Frame, longEdge: CGFloat) -> CIImage? {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let source = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: colorSpace])
+        let source = CIImage(cvPixelBuffer: frame.buffer, options: [.colorSpace: colorSpace])
+            .oriented(frame.orientation)
         let extent = source.extent
         let longest = max(extent.width, extent.height)
         guard longest > 1 else { return nil }

@@ -414,6 +414,8 @@ final class CameraModel: NSObject, ObservableObject {
         if current.width == desired.width, current.height == desired.height { return }
         session.beginConfiguration()
         photoOutput.maxPhotoDimensions = desired
+        configureVideoConnection()
+        configurePhotoConnection()
         session.commitConfiguration()
     }
 
@@ -451,6 +453,8 @@ final class CameraModel: NSObject, ObservableObject {
             if !self.photoOutput.isAppleProRAWEnabled, self.photoOutput.isAppleProRAWSupported {
                 self.session.beginConfiguration()
                 self.photoOutput.isAppleProRAWEnabled = true
+                self.configureVideoConnection()
+                self.configurePhotoConnection()
                 self.session.commitConfiguration()
             }
             // Enabling ProRAW / a late-settling active format can change the
@@ -517,6 +521,12 @@ final class CameraModel: NSObject, ObservableObject {
             if let largest = captureSpec().raw {
                 photoOutput.maxPhotoDimensions = largest
             }
+            // Connections exist as soon as inputs and outputs are attached, so
+            // lock their orientation inside the configuration block as well:
+            // settings applied only after a commit were lost when the session
+            // rebuilt its connections for a swapped input.
+            configureVideoConnection()
+            configurePhotoConnection()
         } catch {
             session.commitConfiguration()
             throw error
@@ -552,27 +562,51 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    /// Locks video + photo connections to portrait (the UI is portrait-only) and
-    /// mirrors the preview for the front camera while keeping captures unmirrored.
+    /// Locks every connection to the portrait-only UI and tells the preview
+    /// store how to orient raw sensor frames.
+    ///
+    /// The video data output connection is deliberately kept at rotation 0 and
+    /// unmirrored: rotation set on that connection was lost whenever the
+    /// session reconfigured for a lens / camera swap, leaving the preview
+    /// rotated (front camera) or flipping between portrait and landscape frames
+    /// (lens switch). Preview orientation (rotation + front mirroring) is
+    /// applied per frame in `PreviewRenderer` / the live strip instead. Stills
+    /// keep their portrait lock on the photo connection, which is re-asserted
+    /// on every configuration cycle.
     private func configureConnections(position: AVCaptureDevice.Position) {
-        let angle: CGFloat = 90
-        if let connection = videoOutput.connection(with: .video) {
-            if connection.isVideoRotationAngleSupported(angle) {
-                connection.videoRotationAngle = angle
-            }
-            if connection.isVideoMirroringSupported {
-                connection.automaticallyAdjustsVideoMirroring = false
-                connection.isVideoMirrored = (position == .front)
-            }
+        configureVideoConnection()
+        configurePhotoConnection()
+        previewStore.updateOrientation(front: position == .front)
+        // Freshly rebuilt connections can report their supported rotation
+        // angles a beat after the commit; re-assert once the dust settles.
+        sessionQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.configureVideoConnection()
+            self?.configurePhotoConnection()
         }
-        if let connection = photoOutput.connection(with: .video) {
-            if connection.isVideoRotationAngleSupported(angle) {
-                connection.videoRotationAngle = angle
-            }
-            if connection.isVideoMirroringSupported {
-                connection.automaticallyAdjustsVideoMirroring = false
-                connection.isVideoMirrored = false
-            }
+    }
+
+    /// Must be called on `sessionQueue` (inside or after a configuration block).
+    private func configureVideoConnection() {
+        guard let connection = videoOutput.connection(with: .video) else { return }
+        if connection.isVideoRotationAngleSupported(0) {
+            connection.videoRotationAngle = 0
+        }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = false
+        }
+    }
+
+    /// Must be called on `sessionQueue` (inside or after a configuration block).
+    private func configurePhotoConnection() {
+        let angle: CGFloat = 90
+        guard let connection = photoOutput.connection(with: .video) else { return }
+        if connection.isVideoRotationAngleSupported(angle) {
+            connection.videoRotationAngle = angle
+        }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = false
         }
     }
 
@@ -752,6 +786,10 @@ final class CameraModel: NSObject, ObservableObject {
         session.beginConfiguration()
         do {
             try swapInput(to: lens.device)
+            // A swapped input gets fresh connections at commit; assert the
+            // orientation inside the block and again after it.
+            configureVideoConnection()
+            configurePhotoConnection()
         } catch {
             session.commitConfiguration()
             publish {
@@ -841,7 +879,20 @@ final class CameraModel: NSObject, ObservableObject {
         defer { device.unlockForConfiguration() }
         let upper = Double(device.maxAvailableVideoZoomFactor)
         let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
-        device.videoZoomFactor = CGFloat(min(max(deviceZoom, lower), upper))
+        let clamped = CGFloat(min(max(deviceZoom, lower), upper))
+        let current = device.videoZoomFactor
+        if request.snapLens {
+            // Fixed-stop taps ease into the new framing in ~0.15 s. A hard
+            // `videoZoomFactor` jump makes the sensor re-settle exposure and
+            // readout in one frame, which is what read as a hitch when
+            // hopping between 1× and 2× on the same main lens.
+            guard abs(clamped - current) > 0.005 else { return }
+            let duration: CGFloat = 0.15
+            let rate = max(abs(clamped - current) / duration, 0.1)
+            device.ramp(toVideoZoomFactor: clamped, withRate: rate)
+        } else {
+            device.videoZoomFactor = clamped
+        }
     }
 
     // MARK: - Exposure & focus

@@ -1,4 +1,5 @@
 import CoreImage
+import ImageIO
 import Metal
 import MetalKit
 import SwiftUI
@@ -71,8 +72,11 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         guard drawableSize.width > 1, drawableSize.height > 1, let drawable = view.currentDrawable else { return }
 
         // Tag the BGRA camera buffer as sRGB so the pipeline linearises it the
-        // same way it does for imported photos / captured stills.
+        // same way it does for imported photos / captured stills. The video
+        // connection stays unrotated, so apply the portrait rotation (and the
+        // front-camera mirror) here — deterministic for every lens and side.
         let source = CIImage(cvPixelBuffer: snapshot.buffer, options: [.colorSpace: colorSpace])
+            .oriented(snapshot.orientation)
         let output = RenderPipeline.processPreview(
             source,
             settings: snapshot.settings,
