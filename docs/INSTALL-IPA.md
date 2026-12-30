@@ -8,6 +8,12 @@
 2. **签名装机**：玩家不装 Xcode。Windows 启动器自带一份 **Impactor / plumesign（v2.7.3 修改版）**：用玩家自己的 Apple ID 登录（含双重认证），向苹果申请免费的开发证书 + App ID + 开发描述文件（自动登记这台 iPhone 的 UDID），把 IPA 重签后通过 USB 装进手机。免费账号签名 **7 天有效**，到期重签即可。
 3. 备选：把 `.ipa` 交给 AltStore / SideStore 自签，或者在有 Mac 时用 Xcode 个人团队跑一次。
 
+> **当前状态（2026-12-30）**：首次云端构建已通过（GitHub Actions run #10，Xcode 16.4，`completed successfully`），未签名 IPA 已发布：
+> - Release：<https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.2>（`LumaFilm.ipa`，12.4 MB，对应提交 `6b4bf74`）
+> - 本机副本：`dist/LumaFilm.ipa`
+>
+> 想直接安装：跳过第 1 步，从 **第 2 步** 开始。下面第 1 步保留给以后出新版本时重新出包用（推送到 `main` 或推 `v*` tag 即自动构建）。
+
 LumaFilm 的对应做法：
 
 | 环节 | S2Arm | LumaFilm |

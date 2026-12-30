@@ -87,6 +87,8 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：建 GitHub 仓库 → `git push` → 下载 `LumaFilm.ipa` → 连手机 → Impactor 或 `plumesign sign --apple-id --register-and-install`。
 
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；已构建好的未签名 IPA 见 [Releases v1.0.2](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.2)（Actions 中 macOS 运行器 Xcode 16.4 构建通过，静态检查与编译均无错误）。
+
 ### 方式 B：Mac + Xcode 直接构建
 
 **环境要求**：macOS + Xcode 15（或更新，推荐 Xcode 16 / 26）、iOS / iPadOS 17.0+ 真机或模拟器。
