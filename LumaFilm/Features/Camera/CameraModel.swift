@@ -90,6 +90,10 @@ final class CameraModel: NSObject, ObservableObject {
     /// 48 MP lenses of an iPhone 16/17/18 Pro, 12 on the front camera or a 12 MP
     /// telephoto. Zero until the session has resolved its active format.
     @Published private(set) var rawCaptureMegapixels = 0
+    /// Resolution a flash-lit ProRAW shot will use (12 MP on a 48 MP lens):
+    /// the pipeline fuses flash frames in the 12 MP path, matching the system
+    /// Camera's "flash photos are always saved at 12 MP" rule.
+    @Published private(set) var rawFlashCaptureMegapixels = 0
     /// Resolution the next standard (HEIC / JPEG) shot will use: 24 on a Pro
     /// iPhone's 24 MP fused output, 12 on 12 MP lenses.
     @Published private(set) var standardCaptureMegapixels = 0
@@ -221,6 +225,7 @@ final class CameraModel: NSObject, ObservableObject {
         let zoomStops: [Double]
         let supportsProRAW: Bool
         let rawMegapixels: Int
+        let rawFlashMegapixels: Int
         let standardMegapixels: Int
     }
 
@@ -237,6 +242,7 @@ final class CameraModel: NSObject, ObservableObject {
             zoomStops: stops,
             supportsProRAW: proRAWFormat() != nil,
             rawMegapixels: spec.rawMegapixels,
+            rawFlashMegapixels: spec.rawFlashMegapixels,
             standardMegapixels: spec.standardMegapixels
         )
     }
@@ -250,6 +256,7 @@ final class CameraModel: NSObject, ObservableObject {
         zoomStops = state.zoomStops
         supportsProRAW = state.supportsProRAW
         rawCaptureMegapixels = state.rawMegapixels
+        rawFlashCaptureMegapixels = state.rawFlashMegapixels
         standardCaptureMegapixels = state.standardMegapixels
     }
 
@@ -271,8 +278,12 @@ final class CameraModel: NSObject, ObservableObject {
     /// HEIC / JPEG stays at the 24 MP fused output.
     private struct CaptureSpec {
         let raw: CMVideoDimensions?
+        /// Largest bucket at or below 12 MP: the size a flash-lit ProRAW is
+        /// delivered at (flash fusion runs in the 12 MP path).
+        let rawFlash: CMVideoDimensions?
         let standard: CMVideoDimensions?
         let rawMegapixels: Int
+        let rawFlashMegapixels: Int
         let standardMegapixels: Int
     }
 
@@ -288,20 +299,26 @@ final class CameraModel: NSObject, ObservableObject {
 
     private func captureSpec() -> CaptureSpec {
         guard let device = activeDevice else {
-            return CaptureSpec(raw: nil, standard: nil, rawMegapixels: 0, standardMegapixels: 0)
+            return CaptureSpec(raw: nil, rawFlash: nil, standard: nil,
+                               rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0)
         }
         let supported = device.activeFormat.supportedMaxPhotoDimensions
         guard !supported.isEmpty else {
-            return CaptureSpec(raw: nil, standard: nil, rawMegapixels: 0, standardMegapixels: 0)
+            return CaptureSpec(raw: nil, rawFlash: nil, standard: nil,
+                               rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0)
         }
         let sorted = supported.sorted { Self.pixelCount($0) < Self.pixelCount($1) }
         let raw = sorted.last
+        // 4032×3024 = 12.2 MP; the flash-fused ProRAW bucket sits at or below 13 MP.
+        let rawFlash = sorted.last(where: { Self.pixelCount($0) <= 13_000_000 }) ?? sorted.first
         // 24 MP (5712×4284) sits well below 30 MP; the 48 MP bucket (48.8 MP) is above it.
         let standard = sorted.last(where: { Self.pixelCount($0) <= 30_000_000 }) ?? sorted.first
         return CaptureSpec(
             raw: raw,
+            rawFlash: rawFlash,
             standard: standard,
             rawMegapixels: Self.megapixels(raw),
+            rawFlashMegapixels: Self.megapixels(rawFlash),
             standardMegapixels: Self.megapixels(standard)
         )
     }
@@ -338,6 +355,9 @@ final class CameraModel: NSObject, ObservableObject {
         publish {
             if self.rawCaptureMegapixels != spec.rawMegapixels {
                 self.rawCaptureMegapixels = spec.rawMegapixels
+            }
+            if self.rawFlashCaptureMegapixels != spec.rawFlashMegapixels {
+                self.rawFlashCaptureMegapixels = spec.rawFlashMegapixels
             }
             if self.standardCaptureMegapixels != spec.standardMegapixels {
                 self.standardCaptureMegapixels = spec.standardMegapixels
@@ -826,6 +846,27 @@ final class CameraModel: NSObject, ObservableObject {
         Haptics.selection()
     }
 
+    /// Maps the viewfinder flash choice onto a capture request. ProRAW honours
+    /// the flash as well (the pipeline fuses the flash-lit frame into the DNG),
+    /// so RAW and standard requests share the same mapping. `flashMode` is only
+    /// set to modes the active device actually offers, because the photo output
+    /// validates it and raises an exception on unsupported values.
+    private func applyFlash(_ flash: FlashSetting, to settings: AVCapturePhotoSettings) {
+        guard let device = activeDevice, device.hasFlash else { return }
+        switch flash {
+        case .off:
+            settings.flashMode = .off
+        case .auto:
+            settings.flashMode = device.isFlashModeSupported(.auto) ? .auto : .off
+        case .on:
+            if device.isFlashModeSupported(.on) {
+                settings.flashMode = .on
+            } else if device.isFlashModeSupported(.auto) {
+                settings.flashMode = .auto
+            }
+        }
+    }
+
     // MARK: - Preview sync
 
     /// Pushes the active look into the frame store so the next preview draw uses it.
@@ -857,7 +898,6 @@ final class CameraModel: NSObject, ObservableObject {
             }
 
             let photoSettings: AVCapturePhotoSettings
-            let isRAWCapture: Bool
             let spec = self.captureSpec()
             if request.preferRAW, let rawFormat = self.proRAWFormat() {
                 // ProRAW-only capture: one lossless DNG asset per shot.
@@ -865,11 +905,17 @@ final class CameraModel: NSObject, ObservableObject {
                 // active format's largest bucket. 48 MP ProRAW is only
                 // delivered when the settings use `.quality` prioritization.
                 photoSettings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat)
-                if let dims = self.usableDimension(spec.raw) {
+                // A ProRAW frame lit by the flash is fused in the 12 MP path
+                // (the system Camera also stores flash ProRAW at 12 MP), so a
+                // forced flash asks for the 12 MP bucket up front. Auto keeps
+                // the full-size request: the pipeline drops to 12 MP only if
+                // it decides to fire.
+                let bucket = (flash == .on && spec.rawFlash != nil) ? spec.rawFlash : spec.raw
+                if let dims = self.usableDimension(bucket) {
                     photoSettings.maxPhotoDimensions = dims
                 }
                 photoSettings.photoQualityPrioritization = .quality
-                isRAWCapture = true
+                self.applyFlash(flash, to: photoSettings)
             } else {
                 let wantsHEVC = request.outputFormat == .heic && self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
                 let codec: AVVideoCodecType = wantsHEVC ? .hevc : .jpeg
@@ -880,21 +926,8 @@ final class CameraModel: NSObject, ObservableObject {
                 if let dims = self.usableDimension(spec.standard) {
                     photoSettings.maxPhotoDimensions = dims
                 }
-                isRAWCapture = false
-            }
-            if isRAWCapture {
-                // RAW captures validate their settings strictly, so the RAW-only
-                // request keeps the defaults (flash off); the viewfinder disables
-                // the flash control while ProRAW is active.
-            } else {
                 photoSettings.photoQualityPrioritization = .quality
-                if self.activeDevice?.hasFlash == true {
-                    switch flash {
-                    case .auto: photoSettings.flashMode = .auto
-                    case .on: photoSettings.flashMode = .on
-                    case .off: photoSettings.flashMode = .off
-                    }
-                }
+                self.applyFlash(flash, to: photoSettings)
             }
 
             let settingsID = photoSettings.uniqueID

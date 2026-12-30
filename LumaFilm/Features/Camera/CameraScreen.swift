@@ -56,16 +56,15 @@ struct CameraScreen: View {
                 HStack(spacing: 5) {
                     Image(systemName: flashSymbol)
                         .font(.system(size: 12, weight: .semibold))
-                    Text(L("闪光 ", "Flash ") + effectiveFlashSetting.label)
+                    Text(L("闪光 ", "Flash ") + camera.flashSetting.label)
                         .font(.system(size: 12, weight: .semibold))
                 }
-                .foregroundStyle(rawBadgeActive ? Palette.textTertiary : Palette.textPrimary)
+                .foregroundStyle(Palette.textPrimary)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .glassPill(interactive: !rawBadgeActive)
+                .glassPill()
             }
             .buttonStyle(.plain)
-            .disabled(rawBadgeActive)
             .accessibilityLabel(Text(L("闪光灯", "Flash")))
 
             Button {
@@ -140,22 +139,20 @@ struct CameraScreen: View {
 
     private var rawBadgeTitle: String {
         if rawBadgeActive {
-            return camera.rawCaptureMegapixels > 0
-                ? "ProRAW \(camera.rawCaptureMegapixels)"
-                : "ProRAW"
+            // A flash-lit ProRAW frame is fused in the 12 MP path, so a forced
+            // flash lowers the badge to the flash bucket (matching the system
+            // Camera's "flash photos are always saved at 12 MP").
+            let megapixels = camera.flashSetting == .on && camera.rawFlashCaptureMegapixels > 0
+                ? camera.rawFlashCaptureMegapixels
+                : camera.rawCaptureMegapixels
+            return megapixels > 0 ? "ProRAW \(megapixels)" : "ProRAW"
         }
         guard camera.standardCaptureMegapixels > 0 else { return L("标准", "Standard") }
         return L("标准 \(camera.standardCaptureMegapixels)", "\(camera.standardCaptureMegapixels) MP")
     }
 
-    /// RAW-only photo settings keep the flash off (see `CameraModel.capturePhoto`),
-    /// so the viewfinder shows "off" and disables the control while ProRAW is active.
-    private var effectiveFlashSetting: CameraModel.FlashSetting {
-        rawBadgeActive ? .off : camera.flashSetting
-    }
-
     private var flashSymbol: String {
-        switch effectiveFlashSetting {
+        switch camera.flashSetting {
         case .auto: return "bolt.badge.automatic.fill"
         case .on: return "bolt.fill"
         case .off: return "bolt.slash.fill"
