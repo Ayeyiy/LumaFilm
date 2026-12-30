@@ -303,28 +303,39 @@ struct ZoomControl: View {
     let onScrub: (Double) -> Void
 
     @State private var tickedStop: Double?
+    /// Zoom captured when the current scrub began; dragging adjusts relative to
+    /// this anchor so the gesture never jumps to the finger's absolute position.
+    @State private var scrubStartZoom: Double?
 
     private var activeStop: Double? {
         stops.first { abs($0 - zoom) < 0.02 }
     }
 
+    private var isScrubbing: Bool { scrubStartZoom != nil }
+
+    private var showsReadout: Bool {
+        isScrubbing || activeStop == nil
+    }
+
     var body: some View {
         VStack(spacing: 6) {
-            if activeStop == nil {
-                Text(Fmt.zoom(zoom))
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Palette.amber)
-                    .padding(.horizontal, 9)
-                    .frame(height: 22)
-                    .glassPill(interactive: false, fallbackFill: Color.black.opacity(0.55), fallbackStroke: false)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
+            // Fixed-height slot: showing the live value while scrubbing must
+            // never push the stop row around under the user's finger.
+            Text(Fmt.zoom(zoom))
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(Palette.amber)
+                .padding(.horizontal, 9)
+                .frame(height: 22)
+                .glassPill(interactive: false, fallbackFill: Color.black.opacity(0.55), fallbackStroke: false)
+                .opacity(showsReadout ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             stopRow
                 .frame(height: 30)
         }
         .frame(maxWidth: 310)
         .animation(.easeOut(duration: 0.16), value: activeStop)
+        .animation(.easeOut(duration: 0.12), value: showsReadout)
     }
 
     @ViewBuilder
@@ -371,32 +382,42 @@ struct ZoomControl: View {
         .accessibilityLabel(Text(L("变焦 \(Fmt.zoom(stop))", "Zoom \(Fmt.zoom(stop))")))
     }
 
-    /// Horizontal scrub mapped logarithmically across the stops (0.5 → 8× is
-    /// four equal doublings, matching the equal-width stop slots).
+    /// Relative stepless zoom: the horizontal travel of the finger — not where
+    /// it touches the row — drives the zoom. The full row width spans the whole
+    /// range (four octaves on a triple-camera iPhone: 0.5 → 1 → 2 → 4 → 8), so
+    /// sliding past the 1× pill by ~one slot lands on 2×, and releasing between
+    /// stops leaves the zoom there. Taps on a pill still snap to it.
     private func scrubGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10, coordinateSpace: .local)
+        DragGesture(minimumDistance: 8, coordinateSpace: .local)
             .onChanged { value in
                 guard let first = stops.first, let last = stops.last, last > first, width > 1 else { return }
-                let t = min(max(Double(value.location.x / width), 0), 1)
-                let lo = log2(first)
-                let hi = log2(last)
-                let target = pow(2.0, lo + (hi - lo) * t)
+                let base = scrubStartZoom ?? zoom
+                if scrubStartZoom == nil { scrubStartZoom = base }
+                let octaves = max(log2(last / first), 0.01)
+                let pointsPerOctave = max(Double(width) / octaves, 24)
+                let delta = Double(value.translation.width) / pointsPerOctave
+                let target = min(max(base * pow(2.0, delta), first), last)
                 onScrub(target)
-
-                // Haptic tick when the scrub passes near a fixed stop, re-armed
-                // once the zoom has moved away from it again.
-                if let nearest = stops.min(by: { abs($0 - target) < abs($1 - target) }) {
-                    if abs(nearest - target) / nearest < 0.05 {
-                        if tickedStop != nearest {
-                            tickedStop = nearest
-                            Haptics.selection()
-                        }
-                    } else if let tickedStop, abs(tickedStop - target) / tickedStop > 0.07 {
-                        self.tickedStop = nil
-                    }
-                }
+                tickIfNeeded(target)
             }
-            .onEnded { _ in tickedStop = nil }
+            .onEnded { _ in
+                scrubStartZoom = nil
+                tickedStop = nil
+            }
+    }
+
+    /// Haptic tick as the scrub enters a fixed stop; re-armed after leaving it.
+    private func tickIfNeeded(_ target: Double) {
+        guard let nearest = stops.min(by: { abs($0 - target) < abs($1 - target) }) else { return }
+        let distance = abs(nearest - target) / nearest
+        if distance < 0.03 {
+            if tickedStop != nearest {
+                tickedStop = nearest
+                Haptics.selection()
+            }
+        } else if let tickedStop, abs(tickedStop - target) / tickedStop > 0.05 {
+            self.tickedStop = nil
+        }
     }
 }
 
