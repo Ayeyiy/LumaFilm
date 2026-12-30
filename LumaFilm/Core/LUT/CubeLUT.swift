@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// A parsed Adobe `.cube` 3D LUT, resampled onto the unit cube `[0, 1]^3` so it
-/// can be handed to Core Image's `CIColorCubeWithColorSpace` without any extra
+/// can be handed to Core Image's `CIColorCube` without any extra
 /// domain remapping in the render pipeline.
 ///
 /// Supported headers: `TITLE`, `LUT_3D_SIZE` (2...65), `DOMAIN_MIN`,

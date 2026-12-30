@@ -191,18 +191,41 @@ enum RenderPipeline {
 
     /// Applies a 3D LUT in sRGB-encoded space, then mixes it with the input by
     /// `intensity` (0 = untouched, 1 = full LUT).
+    ///
+    /// The cube files are baked as sRGB → sRGB (display-referred), while the
+    /// render context works in extended linear sRGB. The lookup therefore has
+    /// to be wrapped in explicit transfer-function conversions:
+    /// linear → sRGB OETF → `CIColorCube` → sRGB EOTF → linear.
+    ///
+    /// Relying on `CIColorCubeWithColorSpace` for that conversion produced
+    /// crushed orange-red midtones on device: the lookup was evaluated on the
+    /// linear working values while the result was still decoded as sRGB (the
+    /// double-conversion darkened shadows by ~2 stops and pushed warm light
+    /// toward red). A plain `CIColorCube` is color-management-free, so it maps
+    /// the sRGB-encoded values exactly like the bake / reference renderer.
     static func applyLUT(_ image: CIImage, cube: CubeLUT, intensity: Double) -> CIImage {
-        let level = Float(min(max(intensity, 0), 1))
-        guard level > 0.001, let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return image }
-        let graded = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
-            "inputCubeDimension": cube.size,
-            "inputCubeData": cube.rgbaData,
-            "inputColorSpace": sRGB,
-        ])
+        let level = CGFloat(min(max(intensity, 0), 1))
+        guard level > 0.001 else { return image }
+        var graded = image
+            .applyingFilter("CILinearToSRGBToneCurve", parameters: [:])
+            .applyingFilter("CIColorCube", parameters: [
+                "inputCubeDimension": cube.size,
+                "inputCubeData": cube.rgbaData,
+            ])
+            .applyingFilter("CISRGBToneCurveToLinear", parameters: [:])
         guard level < 0.999 else { return graded }
-        return image.applyingFilter("CIDissolveTransition", parameters: [
-            "inputTargetImage": graded,
-            "inputTime": level,
+        // Explicit linear-light blend: scale the graded image (premultiplied
+        // RGBA) by the strength and composite it over the untouched base.
+        // This replaces CIDissolveTransition so the strength is guaranteed to
+        // take effect in both the viewfinder and the export path.
+        graded = graded.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: level, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: level, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: level, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: level),
+        ])
+        return graded.applyingFilter("CISourceOverCompositing", parameters: [
+            kCIInputBackgroundImageKey: image,
         ])
     }
 
