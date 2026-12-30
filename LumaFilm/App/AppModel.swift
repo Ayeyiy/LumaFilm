@@ -36,6 +36,20 @@ final class AppModel: ObservableObject {
         self.camera = CameraModel()
         self.editor = EditorModel(library: library)
 
+        // Restore the persisted viewfinder look first: every stored property
+        // must be initialised before the Combine subscriptions below capture
+        // `self` (the compiler rejects `self?.objectWillChange` before that).
+        var loaded: LookSettings = .cameraDefault
+        if let data = UserDefaults.standard.data(forKey: Self.cameraSettingsKey),
+           let decoded = try? JSONDecoder().decode(LookSettings.self, from: data) {
+            loaded = decoded.sanitized()
+        }
+        // Drop references to LUTs that are no longer installed.
+        let available = Set(library.allLookIDs)
+        if let id = loaded.primaryLookID, !available.contains(id) { loaded.primaryLookID = nil }
+        if let id = loaded.secondaryLookID, !available.contains(id) { loaded.secondaryLookID = nil }
+        cameraSettings = loaded
+
         // Re-publish child model changes through the environment object so that
         // every screen observing `AppModel` stays in sync with the camera,
         // the LUT catalogue and the formula library.
@@ -48,17 +62,6 @@ final class AppModel: ObservableObject {
         presets.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
-
-        var loaded: LookSettings = .cameraDefault
-        if let data = UserDefaults.standard.data(forKey: Self.cameraSettingsKey),
-           let decoded = try? JSONDecoder().decode(LookSettings.self, from: data) {
-            loaded = decoded.sanitized()
-        }
-        // Drop references to LUTs that are no longer installed.
-        let available = Set(library.allLookIDs)
-        if let id = loaded.primaryLookID, !available.contains(id) { loaded.primaryLookID = nil }
-        if let id = loaded.secondaryLookID, !available.contains(id) { loaded.secondaryLookID = nil }
-        cameraSettings = loaded
     }
 
     private func persistCameraSettings() {
