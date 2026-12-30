@@ -38,6 +38,15 @@ final class PreviewFrameStore: @unchecked Sendable {
         return Snapshot(buffer: buffer, settings: settings, cubes: cubes)
     }
 
+    /// Strong reference to the newest camera frame, used by the live film-strip
+    /// thumbnails. Retaining the buffer keeps the capture pool from recycling
+    /// it while the strip renders from it.
+    func latestFrame() -> CVPixelBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return latestBuffer
+    }
+
     func clear() {
         lock.lock()
         latestBuffer = nil

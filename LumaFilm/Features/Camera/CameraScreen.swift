@@ -389,53 +389,8 @@ struct CameraScreen: View {
         .padding(.horizontal, 18)
     }
 
-    private var cameraStripIDs: [String] {
-        let all = library.allLookIDs
-        let favorites = all.filter { library.isFavorite($0) }
-        let rest = all.filter { !library.isFavorite($0) }
-        return favorites + rest
-    }
-
     private var lookStrip: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    LookStripChip(
-                        title: L("原片", "Original"),
-                        colors: LookSwatch.originalColors,
-                        isSelected: settings.primaryLookID == nil
-                    ) {
-                        app.chooseLookForCamera(nil)
-                        Haptics.selection()
-                    }
-                    .id("strip-none")
-
-                    ForEach(cameraStripIDs, id: \.self) { id in
-                        LookStripChip(
-                            title: chipTitle(for: id),
-                            colors: library.swatchColors(for: id),
-                            isSelected: settings.primaryLookID == id
-                        ) {
-                            app.chooseLookForCamera(id)
-                            Haptics.selection()
-                        }
-                        .id("strip-\(id)")
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .onAppear {
-                if let id = settings.primaryLookID {
-                    proxy.scrollTo("strip-\(id)", anchor: .center)
-                }
-            }
-        }
-    }
-
-    private func chipTitle(for id: String) -> String {
-        if let look = library.look(for: id) { return look.name }
-        if let lut = library.userLUT(for: id) { return lut.name }
-        return id
+        LookStripView()
     }
 
     private var shutterRow: some View {
@@ -585,23 +540,107 @@ struct CameraScreen: View {
     }
 }
 
-// MARK: - Film strip chip
+// MARK: - Film strip
+
+/// Horizontal film strip under the viewfinder. Each chip previews the live
+/// viewfinder frame graded with that look (rendered by `LiveLookStripStore`);
+/// until the first frame arrives it falls back to the static colour swatch.
+struct LookStripView: View {
+    @EnvironmentObject private var app: AppModel
+    /// Owned here (not by `CameraScreen`) so the ~3 Hz thumbnail refresh only
+    /// re-evaluates the strip, never the viewfinder around it.
+    @StateObject private var thumbnails = LiveLookStripStore()
+
+    private var settings: LookSettings { app.cameraSettings }
+    private var library: LUTLibrary { app.library }
+
+    /// Favourites first, then the rest, so pinned looks stay at the front.
+    private var orderedIDs: [String] {
+        let all = library.allLookIDs
+        let favorites = all.filter { library.isFavorite($0) }
+        let rest = all.filter { !library.isFavorite($0) }
+        return favorites + rest
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    LookStripChip(
+                        title: L("原片", "Original"),
+                        colors: LookSwatch.originalColors,
+                        image: thumbnails.image(for: nil),
+                        isSelected: settings.primaryLookID == nil
+                    ) {
+                        app.chooseLookForCamera(nil)
+                        Haptics.selection()
+                    }
+                    .id("strip-none")
+
+                    ForEach(orderedIDs, id: \.self) { id in
+                        LookStripChip(
+                            title: chipTitle(for: id),
+                            colors: library.swatchColors(for: id),
+                            image: thumbnails.image(for: id),
+                            isSelected: settings.primaryLookID == id
+                        ) {
+                            app.chooseLookForCamera(id)
+                            Haptics.selection()
+                        }
+                        .id("strip-\(id)")
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .onAppear {
+                thumbnails.start(app: app)
+                if let id = settings.primaryLookID {
+                    proxy.scrollTo("strip-\(id)", anchor: .center)
+                }
+            }
+            .onDisappear {
+                thumbnails.stop()
+            }
+        }
+    }
+
+    private func chipTitle(for id: String) -> String {
+        if let look = library.look(for: id) { return look.name }
+        if let lut = library.userLUT(for: id) { return lut.name }
+        return id
+    }
+}
 
 struct LookStripChip: View {
     let title: String
     let colors: [Color]
+    var image: UIImage? = nil
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                LookSwatch(colors: colors, cornerRadius: 10)
-                    .frame(width: 50, height: 58)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(isSelected ? Palette.amber : Color.clear, lineWidth: 2)
-                    )
+                ZStack {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .transition(.opacity)
+                    } else {
+                        LookSwatch(colors: colors, cornerRadius: 10)
+                    }
+                }
+                .frame(width: 50, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? Palette.amber : Color.white.opacity(0.10),
+                            lineWidth: isSelected ? 2 : 0.8
+                        )
+                )
+                .animation(.easeOut(duration: 0.25), value: image == nil)
                 Text(title)
                     .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
                     .foregroundStyle(isSelected ? Palette.amber : Palette.textSecondary)

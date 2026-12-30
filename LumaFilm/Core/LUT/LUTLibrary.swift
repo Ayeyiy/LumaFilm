@@ -7,7 +7,7 @@ import SwiftUI
 ///
 /// All members are expected to be used from the main thread (views, camera
 /// model, editor model); parsing happens lazily on first request.
-final class LUTLibrary: ObservableObject {
+final class LUTLibrary: ObservableObject, @unchecked Sendable {
     static let shared = LUTLibrary()
 
     /// Identifier prefix for user-imported LUTs in `LookSettings`.

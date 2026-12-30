@@ -87,11 +87,15 @@ final class AppModel: ObservableObject {
     /// Picking a film again restores the default film texture when none is set,
     /// so switching 原片 → 胶片 keeps the film look's grain / halation / vignette.
     func chooseLookForCamera(_ id: String?) {
-        guard let id else {
-            cameraSettings = .neutral
-            return
-        }
-        var next = cameraSettings
+        cameraSettings = cameraLook(bySelecting: id, from: cameraSettings)
+    }
+
+    /// The viewfinder look produced by picking `id` (`nil` = "原片") from `base`.
+    /// Shared by `chooseLookForCamera` and the live film strip so every chip
+    /// previews exactly what tapping it will show.
+    func cameraLook(bySelecting id: String?, from base: LookSettings) -> LookSettings {
+        guard let id else { return .neutral }
+        var next = base
         let defaults = LookSettings.cameraDefault
         if next.grain <= 0.001 && next.halation <= 0.001 && next.vignette <= 0.001 {
             next.grain = defaults.grain
@@ -108,7 +112,7 @@ final class AppModel: ObservableObject {
         } else if library.isUserLUT(id), library.cube(for: id) != nil {
             next.primaryIntensity = 1.0
         }
-        cameraSettings = next
+        return next
     }
 
     /// Applies a saved formula in the viewfinder. Geometry (rotation, flip,
