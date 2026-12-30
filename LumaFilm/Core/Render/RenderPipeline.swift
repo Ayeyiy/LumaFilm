@@ -297,12 +297,17 @@ enum RenderPipeline {
     ) -> CIImage {
         guard let noise = CIFilter(name: "CIRandomGenerator")?.outputImage?.cropped(to: extent) else { return image }
 
+        // CIRandomGenerator emits four independent random channels, including
+        // alpha. Core Image works with premultiplied alpha, so passing that
+        // random alpha through (inputAVector.w = 1) makes downstream blend
+        // filters divide the grain colour by a near-zero alpha and explode into
+        // heavy coloured speckle. Force alpha to a solid 1 in both matrices.
         var grain = noise.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
             "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
             "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
         ])
         let blurRadius = max(0.2, (0.3 + CGFloat(min(max(size, 0), 1)) * 1.5) * max(referenceScale, 0.04))
         grain = grain
@@ -315,8 +320,8 @@ enum RenderPipeline {
             "inputRVector": CIVector(x: strength, y: 0, z: 0, w: 0),
             "inputGVector": CIVector(x: 0, y: strength, z: 0, w: 0),
             "inputBVector": CIVector(x: 0, y: 0, z: strength, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 1),
         ])
         return layer
             .applyingFilter("CISoftLightBlendMode", parameters: [kCIInputBackgroundImageKey: image])
