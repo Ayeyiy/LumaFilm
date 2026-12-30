@@ -89,7 +89,7 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：建 GitHub 仓库 → `git push` → 下载 `LumaFilm.ipa` → 连手机 → Impactor 或 `plumesign sign --apple-id --register-and-install`。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布为 [`v1.0.6`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.6)（build 14，含实时风格缩略图、格式/分辨率选择栏、ProRAW 闪光灯、机内 HDR、预览方向修复、照片完全访问与变焦对数标尺）。已构建好的未签名 IPA 见 [Releases](https://github.com/Ayeyiy/LumaFilm/releases) 页面（`v*` tag 触发的 Actions 构建会自动把 `LumaFilm.ipa` 挂到对应 Release；Actions 中 macOS 26 运行器 / Xcode 26 构建通过，静态检查与编译均无错误）。
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布为 [`v1.0.7`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.7)（build 16，含 v1.0.6 全部内容 + 液态玻璃格式选择栏、胶片条实时缩略图性能与取景刷新优化、变焦隔离开关与镜头输入缓存、iPhone 17 系列竖向 Center Stage 前置方向与前摄 RAW 旋转修复）。已构建好的未签名 IPA 见 [Releases](https://github.com/Ayeyiy/LumaFilm/releases) 页面（`v*` tag 触发的 Actions 构建会自动把 `LumaFilm.ipa` 挂到对应 Release；Actions 中 macOS 26 运行器 / Xcode 26 构建通过，静态检查与编译均无错误）。
 
 ### 方式 B：Mac + Xcode 直接构建
 
