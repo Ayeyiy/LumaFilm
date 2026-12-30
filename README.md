@@ -15,7 +15,8 @@
 ### 相机（实时 LUT 取景）
 
 - **所见即所得**：AVFoundation 采集的每一帧经 Metal `MTKView` 实时渲染（`CIContext` + 与导出相同的 Core Image 管线），取景框里就是最终成片的样子。
-- **物理镜头切换**：自动发现后置超广角 / 广角 / 长焦与前置镜头，按视场角换算并吸附为 `0.5× / 1× / 2× / 3× …` 徽标；支持双指捏合数码变焦（最高 6×）。
+- **无极变焦 + 固定挡位**：统一按等效焦距（相对 1× 主摄）变焦，自动在后置超广角 / 主摄 / 长焦之间切换镜头。固定挡位按机型自动生成（iPhone 17 Pro 为 `0.5× / 1× / 2× / 4× / 8×`：2× 为主摄裁切、4× 为长焦原生、8× 为长焦 2× 裁切）；点挡位直接跳到该焦距，双指捏合或在挡位条上横向拖动可无级连续变焦（0.5×–8×），经停边界时带迟滞避免来回切换镜头。
+- **液态玻璃（Liquid Glass）**：在 iOS 26 上取景器的顶部胶囊按钮、变焦挡位条、EV 加减、网格按钮、快门行控件与系统标签栏均使用系统 Liquid Glass 材质（`glassEffect`，激活态带琥珀色着色并响应触控）；iOS 17–18 自动回退到原来的实心胶囊样式。
 - **对焦与测光**：点击取景框任意位置对焦 / 测光（带对焦框动画），`EV −2…+2` 曝光补偿滑块，可随时恢复连续自动对焦。
 - **默认拍 ProRAW**：iPhone 12 Pro 及后续 Pro 机型的受支持镜头默认以 **Apple ProRAW（无损 DNG）** 拍摄（`AVCapturePhotoOutput.isAppleProRAWEnabled`，快门只请求 RAW 一种资产，`fileDataRepresentation()` 直接得到 DNG，Apple 默认输出完整无损质量）。超广角、长焦、前置或非 Pro 机型自动回退到标准 HEIC / JPEG 拍摄。取景器顶部有 `ProRAW` / `标准` 徽标，点一下即可临时切换；ProRAW 模式下闪光灯控制会置灰显示「关闭」（RAW-only 拍摄设置对闪光模式校验严格，需要闪光灯时切到「标准」）。
 - **每张都留下底片与成片**：ProRAW 经 `CIRAWFilter` 解码（保留 DNG 内嵌的默认观感与方向），全分辨率套用当前取景配方后以 **JPEG（quality 1.0）** 写入相册；**默认开启**「同时保存原始文件」，把未经处理的 **原始 ProRAW DNG（无损）** 或相机直出的 HEIC / JPEG 一并存入相册（可在设置里关闭）。成片格式可改为 HEIC 或 PNG（PNG 为严格无损）。左下角缩略图可回看与分享成片，并提示本次是否冲洗了 ProRAW DNG。
@@ -87,7 +88,7 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：建 GitHub 仓库 → `git push` → 下载 `LumaFilm.ipa` → 连手机 → Impactor 或 `plumesign sign --apple-id --register-and-install`。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；已构建好的未签名 IPA 见 [Releases](https://github.com/Ayeyiy/LumaFilm/releases) 页面（`v*` tag 触发的 Actions 构建会自动把 `LumaFilm.ipa` 挂到对应 Release；Actions 中 macOS 运行器 Xcode 16.4 构建通过，静态检查与编译均无错误）。
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；已构建好的未签名 IPA 见 [Releases](https://github.com/Ayeyiy/LumaFilm/releases) 页面（`v*` tag 触发的 Actions 构建会自动把 `LumaFilm.ipa` 挂到对应 Release；Actions 中 macOS 26 运行器 / Xcode 26 构建通过，静态检查与编译均无错误）。
 
 ### 方式 B：Mac + Xcode 直接构建
 
