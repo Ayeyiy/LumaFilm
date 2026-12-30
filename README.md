@@ -19,7 +19,7 @@
 - **对焦与测光**：点击取景框任意位置对焦 / 测光（带对焦框动画），`EV −2…+2` 曝光补偿滑块，可随时恢复连续自动对焦。
 - **默认拍 ProRAW**：iPhone 12 Pro 及后续 Pro 机型的受支持镜头默认以 **Apple ProRAW（无损 DNG）** 拍摄（`AVCapturePhotoOutput.isAppleProRAWEnabled`，快门只请求 RAW 一种资产，`fileDataRepresentation()` 直接得到 DNG，Apple 默认输出完整无损质量）。超广角、长焦、前置或非 Pro 机型自动回退到标准 HEIC / JPEG 拍摄。取景器顶部有 `ProRAW` / `标准` 徽标，点一下即可临时切换；ProRAW 模式下闪光灯控制会置灰显示「关闭」（RAW-only 拍摄设置对闪光模式校验严格，需要闪光灯时切到「标准」）。
 - **每张都留下底片与成片**：ProRAW 经 `CIRAWFilter` 解码（保留 DNG 内嵌的默认观感与方向），全分辨率套用当前取景配方后以 **JPEG（quality 1.0）** 写入相册；**默认开启**「同时保存原始文件」，把未经处理的 **原始 ProRAW DNG（无损）** 或相机直出的 HEIC / JPEG 一并存入相册（可在设置里关闭）。成片格式可改为 HEIC 或 PNG（PNG 为严格无损）。左下角缩略图可回看与分享成片，并提示本次是否冲洗了 ProRAW DNG。
-- **取景配方**：暗房里保存的「配方」可以在取景器顶部一键套用；底部胶片条按「收藏优先」列出全部内置胶片与导入的 `.cube`；可选出「原片」直接拍摄。
+- **取景配方**：暗房里保存的「配方」可以在取景器顶部一键套用；底部胶片条按「收藏优先」列出全部内置胶片与导入的 `.cube`；可选出「原片」直接拍摄——「原片」会同时关闭 LUT 与全部影调 / 质感处理（曝光微调、颗粒、光晕、暗角），取景与成片都是相机直出，切回胶片时自动恢复默认的轻微胶片质感。
 - **构图辅助**：三分线网格；画幅比例（如 4:5、1:1）会同步反映到取景框与实际拍摄。
 
 ### 暗房（非破坏式照片编辑）
@@ -87,7 +87,7 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：建 GitHub 仓库 → `git push` → 下载 `LumaFilm.ipa` → 连手机 → Impactor 或 `plumesign sign --apple-id --register-and-install`。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；已构建好的未签名 IPA 见 [Releases v1.0.2](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.2)（Actions 中 macOS 运行器 Xcode 16.4 构建通过，静态检查与编译均无错误）。
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；已构建好的未签名 IPA 见 [Releases](https://github.com/Ayeyiy/LumaFilm/releases) 页面（`v*` tag 触发的 Actions 构建会自动把 `LumaFilm.ipa` 挂到对应 Release；Actions 中 macOS 运行器 Xcode 16.4 构建通过，静态检查与编译均无错误）。
 
 ### 方式 B：Mac + Xcode 直接构建
 
@@ -288,7 +288,7 @@ python Tools/syntax_check_swift.py    # Swift 语法解析
 python Tools/gen_xcodeproj.py --check # 工程文件是否最新
 ```
 
-当前仓库的状态：28 个 Swift 文件（约 7 300 行）、13 枚 LUT、工程文件与磁盘完全同步，以上检查全部通过。
+当前仓库的状态：28 个 Swift 文件（约 7 400 行）、13 枚 LUT、工程文件与磁盘完全同步，以上检查全部通过。
 
 > **诚实的说明**：本项目是在 Windows 环境里编写与生成的，本机没有 Xcode / Swift 编译器，因此**尚未经过真实的 `xcodebuild` 编译与真机运行**。已经完成的是：tree-sitter Swift 语法解析（0 错误）、静态体检（导入完整性、类型重名、括号平衡、资源 / 清单 / SHA / pbxproj 引用一致），以及对 AVFoundation / Core Image / SwiftUI API 签名的人工核对。首次在 Xcode 打开时如果遇到个别类型推断或 SDK 可用性差异，通常只需按提示小改；也欢迎把编译输出贴回来，我可以据此继续修正。
 
