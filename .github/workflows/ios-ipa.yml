@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv build/venv
-          build/venv/bin/python -m pip install --quiet --disable-pip-version-check numpy
+          build/venv/bin/python -m pip install --quiet --disable-pip-version-check numpy pillow
           build/venv/bin/python Tools/verify_project.py
           build/venv/bin/python Tools/gen_xcodeproj.py --check
 
