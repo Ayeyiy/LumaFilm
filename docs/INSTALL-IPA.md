@@ -60,6 +60,10 @@ git push origin v1.0.2
 
 ---
 
+> **2026-12-25 起的重要变化**：苹果改了 Apple ID 登录接口（GrandSlam）——登录请求不声明客户端应用名就先返回 `-20970 Your account information was entered incorrectly`（密码根本没被检查）。S2Arm 随包的 Impactor/plumesign `s2a11`（12-26 发布）尚未包含该修复，所以现在用它登录会一直报 `-20970`，换密码也没用。
+>
+> **替代方案**：用 [nab138/iloader](https://github.com/nab138/iloader) **v2.4.8**（2026-12-26，更新说明写明 "Fixed auth error -20970"）。已下载到 `dist/sideload-iloader/iloader-windows-x64.exe`（6.6 MB，SHA-256 `86ecaf74…3346ecb6`，来自官方 Release）。界面为中文，操作比 Impactor 更简单：连手机并信任 → 打开 iloader → 登录 Apple ID（密码 + 双重认证验证码）→ 选「导入 IPA / Import any IPA」→ 选 `dist/LumaFilm.ipa` → 安装。首次登录如果遇到 `-29004`（anisette 身份被拒）重新点一次登录即可。
+
 ## 第 3 步：签名并安装（Windows，二选一）
 
 工具都在 `dist/sideload-impactor/`：`Impactor-windows-x86_64-portable.exe`（图形界面）和 `plumesign-windows-x86_64.exe`（命令行）。
