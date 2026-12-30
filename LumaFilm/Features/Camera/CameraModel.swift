@@ -895,8 +895,9 @@ final class CameraModel: NSObject, ObservableObject {
             // readout in one frame, which is what read as a hitch when
             // hopping between 1× and 2× on the same main lens.
             guard abs(clamped - current) > 0.005 else { return }
-            let duration: CGFloat = 0.15
-            let rate = max(abs(clamped - current) / duration, 0.1)
+            let duration: Float = 0.15
+            let delta = Float(abs(clamped - current))
+            let rate = max(delta / duration, 0.1)
             device.ramp(toVideoZoomFactor: clamped, withRate: rate)
         } else {
             device.videoZoomFactor = clamped
