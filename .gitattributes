@@ -5,4 +5,5 @@
 *.png binary
 *.jpg binary
 *.heic binary
-*.cube text eol=lf
+# .cube files are hashed byte-for-byte in LUTManifest.json; never normalise their line endings.
+*.cube binary
