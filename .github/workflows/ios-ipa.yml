@@ -43,9 +43,10 @@ jobs:
       - name: Static checks
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet --disable-pip-version-check numpy
-          python3 Tools/verify_project.py
-          python3 Tools/gen_xcodeproj.py --check
+          python3 -m venv build/venv
+          build/venv/bin/python -m pip install --quiet --disable-pip-version-check numpy
+          build/venv/bin/python Tools/verify_project.py
+          build/venv/bin/python Tools/gen_xcodeproj.py --check
 
       - name: Build LumaFilm.app (unsigned)
         run: |
