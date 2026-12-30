@@ -43,7 +43,7 @@ final class PreviewFrameStore: @unchecked Sendable {
     /// Old iPhones mount every sensor in landscape (buffers are wide), while
     /// the iPhone 17 / Air / 17 Pro Center Stage front camera has a portrait
     /// square sensor (buffers are tall or square) and needs no 90° rotation.
-    private var rawSensorIsPortrait = false
+    private var rawSensorPortrait = false
     private var hasSensorFrame = false
     private var settings: LookSettings = .cameraDefault
     private var cubes = ResolvedCubes()
@@ -56,7 +56,7 @@ final class PreviewFrameStore: @unchecked Sendable {
         let height = CVPixelBufferGetHeight(buffer)
         let portraitRaw = height >= width
         lock.lock()
-        rawSensorIsPortrait = portraitRaw
+        rawSensorPortrait = portraitRaw
         hasSensorFrame = true
         let nextOrientation = Self.displayOrientation(front: isFrontCamera, rawPortrait: portraitRaw)
         if orientation != nextOrientation {
@@ -99,7 +99,7 @@ final class PreviewFrameStore: @unchecked Sendable {
     func rawSensorIsPortrait() -> Bool? {
         lock.lock()
         defer { lock.unlock() }
-        return hasSensorFrame ? rawSensorIsPortrait : nil
+        return hasSensorFrame ? rawSensorPortrait : nil
     }
 
     /// Orientation to display a raw frame upright for the viewfinder and the
