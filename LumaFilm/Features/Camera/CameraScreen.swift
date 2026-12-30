@@ -324,17 +324,7 @@ struct CameraScreen: View {
 
     private var bottomOverlay: some View {
         VStack(spacing: 8) {
-            ZoomControl(
-                stops: camera.zoomStops,
-                zoom: camera.zoomFactor,
-                onSelect: { stop in
-                    camera.setZoom(stop, snapLens: true)
-                    Haptics.selection()
-                },
-                onScrub: { value in
-                    camera.setZoom(value)
-                }
-            )
+            CameraZoomBar(camera: camera, readout: camera.zoomReadout)
         }
         .padding(.bottom, 12)
     }
@@ -623,6 +613,29 @@ struct CameraScreen: View {
     }
 }
 
+/// Isolates the zoom ruler from the rest of the camera screen: only this view
+/// observes the high-frequency `zoomReadout`, so pinching or scrubbing
+/// re-renders a few pills and the readout instead of the viewfinder wrapper,
+/// film strip and top bar on every gesture event.
+private struct CameraZoomBar: View {
+    let camera: CameraModel
+    @ObservedObject var readout: CameraModel.ZoomReadout
+
+    var body: some View {
+        ZoomControl(
+            stops: readout.stops,
+            zoom: readout.factor,
+            onSelect: { stop in
+                camera.setZoom(stop, snapLens: true)
+                Haptics.selection()
+            },
+            onScrub: { value in
+                camera.setZoom(value)
+            }
+        )
+    }
+}
+
 // MARK: - Capture format & resolution picker
 
 /// Popup card shown under the top bar when tapping the format badge: choose
@@ -688,15 +701,13 @@ private struct CaptureFormatPanel: View {
             resolutionSection
         }
         .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Palette.surface)
+        // Liquid Glass card on iOS 26+, the original opaque rounded card before.
+        .glassRoundedRect(
+            cornerRadius: 24,
+            fallbackFill: Palette.surface,
+            fallbackStrokeColor: Palette.hairlineStrong
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(Palette.hairlineStrong, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.55), radius: 26, x: 0, y: 12)
+        .shadow(color: .black.opacity(0.5), radius: 26, x: 0, y: 12)
     }
 
     // MARK: Header
@@ -829,14 +840,14 @@ private struct CaptureFormatPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
             .frame(height: 48)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(chipFill(selected: selected, enabled: enabled))
+            .glassRoundedRect(
+                cornerRadius: 14,
+                tint: selected ? Palette.amber : nil,
+                interactive: enabled,
+                fallbackFill: chipFill(selected: selected, enabled: enabled),
+                fallbackStrokeColor: chipStroke(selected: selected, enabled: enabled)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(chipStroke(selected: selected, enabled: enabled), lineWidth: 1)
-            )
+            .opacity(enabled ? 1 : 0.5)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -893,14 +904,14 @@ private struct CaptureFormatPanel: View {
             .foregroundStyle(chipForeground(selected: selected, enabled: enabled))
             .frame(maxWidth: .infinity)
             .frame(height: 52)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(chipFill(selected: selected, enabled: enabled))
+            .glassRoundedRect(
+                cornerRadius: 14,
+                tint: selected ? Palette.amber : nil,
+                interactive: enabled,
+                fallbackFill: chipFill(selected: selected, enabled: enabled),
+                fallbackStrokeColor: chipStroke(selected: selected, enabled: enabled)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(chipStroke(selected: selected, enabled: enabled), lineWidth: 1)
-            )
+            .opacity(enabled ? 1 : 0.5)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -997,7 +1008,7 @@ struct LookStripView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                LazyHStack(spacing: 8) {
                     LookStripChip(
                         title: L("原片", "Original"),
                         colors: LookSwatch.originalColors,
@@ -1008,6 +1019,8 @@ struct LookStripView: View {
                         Haptics.selection()
                     }
                     .id("strip-none")
+                    .onAppear { thumbnails.setVisible(LiveLookStripStore.originalKey, true) }
+                    .onDisappear { thumbnails.setVisible(LiveLookStripStore.originalKey, false) }
 
                     ForEach(orderedIDs, id: \.self) { id in
                         LookStripChip(
@@ -1020,6 +1033,8 @@ struct LookStripView: View {
                             Haptics.selection()
                         }
                         .id("strip-\(id)")
+                        .onAppear { thumbnails.setVisible(id, true) }
+                        .onDisappear { thumbnails.setVisible(id, false) }
                     }
                 }
                 .padding(.horizontal, 16)

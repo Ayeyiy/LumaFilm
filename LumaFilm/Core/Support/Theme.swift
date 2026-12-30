@@ -94,6 +94,35 @@ extension View {
                 .overlay(Circle().strokeBorder(fallbackStroke ? Palette.hairline : Color.clear, lineWidth: 1))
         }
     }
+
+    /// Rounded-rectangle surface (picker panels, selectable chips): Liquid
+    /// Glass on iOS 26+, the original filled rounded rectangle on earlier
+    /// systems.
+    @ViewBuilder
+    func glassRoundedRect(
+        cornerRadius: CGFloat,
+        tint: Color? = nil,
+        interactive: Bool = false,
+        fallbackFill: Color = Palette.raised,
+        fallbackStrokeColor: Color? = nil
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(
+                makeGlass(tint: tint, interactive: interactive),
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+        } else {
+            self
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(fallbackFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(fallbackStrokeColor ?? Color.clear, lineWidth: 1)
+                )
+        }
+    }
 }
 
 /// Builds the Liquid Glass style used by `glassPill` / `glassCircle`.

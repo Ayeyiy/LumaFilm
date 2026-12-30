@@ -95,11 +95,33 @@ final class CameraModel: NSObject, ObservableObject {
     @Published private(set) var selectedLensID: String?
     @Published private(set) var cameraPosition: AVCaptureDevice.Position = .back
     @Published private(set) var isUsingFrontCamera = false
+    /// Live zoom state observed only by the zoom bar (`ZoomControl`). Keeping
+    /// it off `CameraModel`'s `objectWillChange` means a 60 Hz pinch / scrub
+    /// stream re-renders a few pills instead of the whole camera screen, the
+    /// film strip and the viewfinder wrapper on every gesture event.
+    final class ZoomReadout: ObservableObject {
+        @Published fileprivate(set) var factor: Double = 1.0
+        @Published fileprivate(set) var stops: [Double] = [1.0]
+    }
+
+    let zoomReadout = ZoomReadout()
+
     /// Equivalent zoom relative to the 1× main camera (0.5× ... 8× on a
     /// triple-camera iPhone). Stepless: every value in between is valid.
-    @Published private(set) var zoomFactor: Double = 1.0
+    /// Deliberately not `@Published` — observers use `zoomReadout`.
+    private(set) var zoomFactor: Double = 1.0
+
     /// Fixed stops for the active camera side (0.5×, 1×, 2×, 4×, 8× on iPhone 17 Pro).
-    @Published private(set) var zoomStops: [Double] = [1.0]
+    var zoomStops: [Double] {
+        get { zoomReadout.stops }
+        set {
+            if zoomReadout.stops != newValue {
+                zoomReadout.stops = newValue
+            }
+        }
+    }
+
+    /// Upper bound of the equivalent zoom (last fixed stop).
     @Published private(set) var maxZoomFactor: Double = 8.0
     @Published private(set) var exposureBias: Double = 0.0
     @Published private(set) var flashSetting: FlashSetting = .auto
@@ -144,6 +166,13 @@ final class CameraModel: NSObject, ObservableObject {
     // of lockForConfiguration / lens-switch work behind the camera pipeline.
     private var activeLens: CameraLens?
     private var availableLenses: [CameraLens] = []
+    /// Fixed stops for `availableLenses`, cached so a 60 Hz zoom stream never
+    /// re-sorts the lens list per gesture event.
+    private var availableStops: [Double] = [1.0]
+    /// One reusable `AVCaptureDeviceInput` per physical lens: swapping lenses
+    /// then only removes / adds an existing input instead of reopening the
+    /// device on every switch.
+    private var inputCache: [String: AVCaptureDeviceInput] = [:]
     private struct ZoomRequest {
         var target: Double
         var snapLens: Bool
@@ -257,8 +286,8 @@ final class CameraModel: NSObject, ObservableObject {
 
     private func currentStateSnapshot() -> LensState {
         let position = activeDevice?.position ?? .back
-        let list = Self.discoverLenses(position: position)
-        let stops = Self.zoomStops(for: list, position: position)
+        let list = availableLenses.isEmpty ? Self.discoverLenses(position: position) : availableLenses
+        let stops = availableStops.isEmpty ? Self.zoomStops(for: list, position: position) : availableStops
         let spec = captureSpec()
         return LensState(
             lenses: list,
@@ -495,6 +524,7 @@ final class CameraModel: NSObject, ObservableObject {
             chosen = lens
             activeLens = lens
             availableLenses = candidates
+            availableStops = Self.zoomStops(for: candidates, position: chosen.position)
 
             videoOutput.alwaysDiscardsLateVideoFrames = true
             videoOutput.videoSettings = [
@@ -545,21 +575,30 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// Must be called between `beginConfiguration()` and `commitConfiguration()`.
     private func swapInput(to device: AVCaptureDevice) throws {
-        let input = try AVCaptureDeviceInput(device: device)
         let previous = activeInput
         if let previous {
             session.removeInput(previous)
         }
-        if session.canAddInput(input) {
-            session.addInput(input)
-            activeInput = input
-            activeDevice = device
+        var selected: AVCaptureDeviceInput?
+        if let cached = inputCache[device.uniqueID], session.canAddInput(cached) {
+            session.addInput(cached)
+            selected = cached
         } else {
+            let fresh = try AVCaptureDeviceInput(device: device)
+            if session.canAddInput(fresh) {
+                session.addInput(fresh)
+                inputCache[device.uniqueID] = fresh
+                selected = fresh
+            }
+        }
+        guard let selected else {
             if let previous {
                 session.addInput(previous)
             }
             throw CameraError.cannotUseLens
         }
+        activeInput = selected
+        activeDevice = device
     }
 
     /// Locks every connection to the portrait-only UI and tells the preview
@@ -764,17 +803,19 @@ final class CameraModel: NSObject, ObservableObject {
         Haptics.selection()
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            self.availableLenses = list ?? Self.discoverLenses(position: lens.position)
+            let lenses = list ?? Self.discoverLenses(position: lens.position)
+            let stops = Self.zoomStops(for: lenses, position: lens.position)
+            self.availableLenses = lenses
+            self.availableStops = stops
             self.clearPendingZoom()
             guard self.reconfigureInput(to: lens, zoom: 1.0) else { return }
-            let lenses = self.availableLenses
-            let stops = Self.zoomStops(for: lenses, position: lens.position)
             self.publish {
                 self.lenses = lenses
                 self.selectedLensID = lens.id
                 self.cameraPosition = lens.position
                 self.isUsingFrontCamera = lens.position == .front
                 self.zoomFactor = 1.0
+                self.zoomReadout.factor = 1.0
                 self.zoomStops = stops
                 self.exposureBias = 0.0
                 self.maxZoomFactor = stops.last ?? 1.0
@@ -830,6 +871,7 @@ final class CameraModel: NSObject, ObservableObject {
         let rounded = (clamped * 100).rounded() / 100
         if abs(zoomFactor - rounded) > 0.0005 {
             zoomFactor = rounded
+            zoomReadout.factor = rounded
         }
         enqueueZoom(ZoomRequest(target: rounded, snapLens: snapLens))
     }
@@ -865,7 +907,9 @@ final class CameraModel: NSObject, ObservableObject {
     /// Runs on the session queue.
     private func applyZoom(_ request: ZoomRequest) {
         guard !availableLenses.isEmpty else { return }
-        let stops = Self.zoomStops(for: availableLenses, position: availableLenses[0].position)
+        let stops = availableStops.isEmpty
+            ? Self.zoomStops(for: availableLenses, position: availableLenses[0].position)
+            : availableStops
         guard let low = stops.first, let high = stops.last else { return }
         let target = min(max(request.target, low), high)
         guard let lens = Self.lens(forZoom: target, in: availableLenses, current: activeLens, snap: request.snapLens) else { return }

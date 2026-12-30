@@ -23,12 +23,15 @@ final class PreviewFrameStore: @unchecked Sendable {
         let settings: LookSettings
         let cubes: ResolvedCubes
         let orientation: CGImagePropertyOrientation
+        let generation: UInt64
     }
 
-    /// One raw frame plus the orientation it has to be displayed with.
+    /// One raw frame plus the orientation it has to be displayed with and a
+    /// monotonic generation so consumers can skip work when nothing new arrived.
     struct Frame {
         let buffer: CVPixelBuffer
         let orientation: CGImagePropertyOrientation
+        let generation: UInt64
     }
 
     private let lock = NSLock()
@@ -36,10 +39,14 @@ final class PreviewFrameStore: @unchecked Sendable {
     private var orientation: CGImagePropertyOrientation = .right
     private var settings: LookSettings = .cameraDefault
     private var cubes = ResolvedCubes()
+    /// Bumped whenever the displayed frame or its look can have changed, so
+    /// the viewfinder and the film strip only redraw on genuinely new input.
+    private var generation: UInt64 = 0
 
     func submit(_ buffer: CVPixelBuffer) {
         lock.lock()
         latestBuffer = buffer
+        generation &+= 1
         lock.unlock()
     }
 
@@ -47,6 +54,7 @@ final class PreviewFrameStore: @unchecked Sendable {
         lock.lock()
         self.settings = settings
         self.cubes = cubes
+        generation &+= 1
         lock.unlock()
     }
 
@@ -61,6 +69,7 @@ final class PreviewFrameStore: @unchecked Sendable {
         if orientation != next {
             orientation = next
             latestBuffer = nil
+            generation &+= 1
         }
         lock.unlock()
     }
@@ -69,7 +78,8 @@ final class PreviewFrameStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let buffer = latestBuffer else { return nil }
-        return Snapshot(buffer: buffer, settings: settings, cubes: cubes, orientation: orientation)
+        return Snapshot(buffer: buffer, settings: settings, cubes: cubes,
+                        orientation: orientation, generation: generation)
     }
 
     /// Strong reference to the newest camera frame (and its orientation), used
@@ -79,7 +89,7 @@ final class PreviewFrameStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let buffer = latestBuffer else { return nil }
-        return Frame(buffer: buffer, orientation: orientation)
+        return Frame(buffer: buffer, orientation: orientation, generation: generation)
     }
 
     func clear() {

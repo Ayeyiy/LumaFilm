@@ -28,7 +28,10 @@ final class MetalPreviewView: MTKView {
         delegate = renderer
         isPaused = false
         enableSetNeedsDisplay = false
-        preferredFramesPerSecond = 30
+        // Display link ticks at 60 Hz; the renderer skips ticks that carry no
+        // new camera frame, so each sensor frame is shown once at the next
+        // vsync instead of being sampled on a fixed 30 Hz grid.
+        preferredFramesPerSecond = 60
         framebufferOnly = false
         autoResizeDrawable = true
         colorPixelFormat = .bgra8Unorm
@@ -52,6 +55,9 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue?
     /// Frames are downscaled to this long edge before the effect pipeline runs.
     private let previewMaxDimension: CGFloat = 1440
+    /// Generation of the last frame rendered; redrawing the same buffer with
+    /// the same look only burns GPU time the film strip and zoom need.
+    private var lastGeneration: UInt64 = 0
 
     init(store: PreviewFrameStore) {
         self.store = store
@@ -67,9 +73,11 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         guard let commandQueue,
               let snapshot = store.snapshot(),
+              snapshot.generation != lastGeneration,
               let commandBuffer = commandQueue.makeCommandBuffer() else { return }
         let drawableSize = view.drawableSize
         guard drawableSize.width > 1, drawableSize.height > 1, let drawable = view.currentDrawable else { return }
+        lastGeneration = snapshot.generation
 
         // Tag the BGRA camera buffer as sRGB so the pipeline linearises it the
         // same way it does for imported photos / captured stills. The video
