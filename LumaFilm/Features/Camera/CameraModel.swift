@@ -527,6 +527,14 @@ final class CameraModel: NSObject, ObservableObject {
             availableStops = Self.zoomStops(for: candidates, position: chosen.position)
 
             videoOutput.alwaysDiscardsLateVideoFrames = true
+            // Ask AVFoundation for preview-sized buffers (about screen size)
+            // instead of the full 4K sensor frames. The live viewfinder can
+            // never show more than the display, and shrinking 12 MP BGRA
+            // frames on the GPU every frame was the main source of preview
+            // stutter; the photo output is unaffected and still captures at
+            // full resolution.
+            videoOutput.automaticallyConfiguresOutputBufferDimensions = false
+            videoOutput.deliversPreviewSizedOutputBuffers = true
             videoOutput.videoSettings = [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
             ]

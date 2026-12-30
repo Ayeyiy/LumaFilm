@@ -227,21 +227,25 @@ private enum LiveStripRenderer {
     }
 
     /// Converts the BGRA preview buffer to an sRGB-tagged `CIImage`, applies the
-    /// preview orientation and scales it down so every LUT pass works on a small
-    /// raster. The orientation must match the viewfinder (raw buffers are
-    /// unrotated on the connection; the renderer rotates them). The scaled image
-    /// stays a lazy `CIImage` fed from the same pixel buffer the viewfinder
-    /// renders, so a look chip can never disagree with what tapping it shows.
+    /// preview orientation and scales it down once to a small raster that every
+    /// look in the cycle reuses. The raster is materialised with a single tiny
+    /// readback: keeping the scale lazy made Core Image re-run the full 4K
+    /// source downsample for every visible look on every refresh, which was the
+    /// main source of GPU contention with the viewfinder.
     private static func downsample(_ frame: PreviewFrameStore.Frame, longEdge: CGFloat) -> CIImage? {
         let source = CIImage(cvPixelBuffer: frame.buffer, options: [.colorSpace: colorSpace])
             .oriented(frame.orientation)
         let extent = source.extent
         let longest = max(extent.width, extent.height)
         guard longest > 1 else { return nil }
-        let scaled = source.applyingFilter("CILanczosScaleTransform", parameters: [
-            "inputScale": longEdge / longest,
-            "inputAspectRatio": 1.0,
-        ])
-        return RenderPipeline.normalize(scaled)
+        let normalised = RenderPipeline.normalize(source)
+        let scale = longEdge / longest
+        let scaled = normalised.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let bounds = scaled.extent.integral
+        guard bounds.width >= 1, bounds.height >= 1,
+              let cgImage = context.createCGImage(scaled, from: bounds, format: .RGBA8, colorSpace: colorSpace) else {
+            return nil
+        }
+        return RenderPipeline.normalize(CIImage(cgImage: cgImage))
     }
 }

@@ -90,6 +90,21 @@ final class AppModel: ObservableObject {
         cameraSettings = cameraLook(bySelecting: id, from: cameraSettings)
     }
 
+    /// Sets the strength of the active viewfinder look (0 = untouched frame,
+    /// 1 = full film look). Persists with the camera settings and refreshes the
+    /// viewfinder through `cameraSettings.didSet`.
+    func setPrimaryIntensity(_ value: Double) {
+        guard cameraSettings.primaryLookID != nil else { return }
+        let clamped = min(max(value, 0), 1)
+        guard abs(cameraSettings.primaryIntensity - clamped) > 0.0005 else { return }
+        cameraSettings.primaryIntensity = clamped
+    }
+
+    /// Steps the active look's strength by `delta` (clamped to 0...1).
+    func adjustPrimaryIntensity(by delta: Double) {
+        setPrimaryIntensity(cameraSettings.primaryIntensity + delta)
+    }
+
     /// The viewfinder look produced by picking `id` (`nil` = "原片") from `base`.
     /// Shared by `chooseLookForCamera` and the live film strip so every chip
     /// previews exactly what tapping it will show.

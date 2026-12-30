@@ -53,8 +53,10 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     private let context: CIContext
     private let colorSpace: CGColorSpace
     private let commandQueue: MTLCommandQueue?
-    /// Frames are downscaled to this long edge before the effect pipeline runs.
-    private let previewMaxDimension: CGFloat = 1440
+    /// Frames are downscaled to this long edge before the effect pipeline runs
+    /// (matches the viewfinder's physical pixels on a 3x display, so the
+    /// pipeline never processes more pixels than are actually visible).
+    private let previewMaxDimension: CGFloat = 1280
     /// Generation of the last frame rendered; redrawing the same buffer with
     /// the same look only burns GPU time the film strip and zoom need.
     private var lastGeneration: UInt64 = 0

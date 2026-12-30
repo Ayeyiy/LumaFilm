@@ -27,6 +27,7 @@ struct CameraScreen: View {
     @State private var reviewItem: CameraModel.CapturedReview?
     @State private var showPresets = false
     @State private var showFormatMenu = false
+    @State private var showIntensity = false
 
     private var camera: CameraModel { app.camera }
     private var settings: LookSettings { app.cameraSettings }
@@ -44,6 +45,10 @@ struct CameraScreen: View {
             if showFormatMenu {
                 formatMenuOverlay
                     .zIndex(2)
+            }
+            if showIntensity {
+                intensityOverlay
+                    .zIndex(3)
             }
         }
         .sheet(item: $reviewItem) { item in
@@ -301,25 +306,162 @@ struct CameraScreen: View {
         VStack {
             HStack {
                 if let id = settings.primaryLookID {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Palette.amber)
-                            .frame(width: 6, height: 6)
-                        Text("\(library.title(for: id)) · \(Fmt.percent(settings.primaryIntensity))")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Palette.textPrimary)
-                            .lineLimit(1)
+                    // Tapping the badge opens the strength sheet so the
+                    // percentage is adjustable without leaving the camera.
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            showIntensity = true
+                        }
+                        Haptics.selection()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(Palette.amber)
+                                .frame(width: 6, height: 6)
+                            Text("\(library.title(for: id)) · \(Fmt.percent(settings.primaryIntensity))")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Palette.textPrimary)
+                                .lineLimit(1)
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Palette.textSecondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .glassPill(interactive: true, fallbackFill: Color.black.opacity(0.5), fallbackStroke: false)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .glassPill(interactive: false, fallbackFill: Color.black.opacity(0.5), fallbackStroke: false)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(L("调整风格强度", "Adjust look strength")))
                 }
                 Spacer()
             }
             Spacer()
         }
         .padding(12)
-        .allowsHitTesting(false)
+    }
+
+    // MARK: - Look strength
+
+    /// Strength sheet for the active look: slider, -/+ steps and quick
+    /// percentages. Changes apply to the viewfinder live and persist with the
+    /// camera settings.
+    private var intensityOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.42)
+                .ignoresSafeArea()
+                .onTapGesture { dismissIntensity() }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Palette.amber)
+                        .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("风格强度", "Look strength"))
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
+                        Text(app.library.title(for: settings.primaryLookID))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text(Fmt.percent(settings.primaryIntensity))
+                        .font(.system(size: 18, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.amber)
+                }
+
+                HStack(spacing: 12) {
+                    intensityStepButton(systemName: "minus") {
+                        app.adjustPrimaryIntensity(by: -0.1)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { app.cameraSettings.primaryIntensity },
+                            set: { app.setPrimaryIntensity($0) }
+                        ),
+                        in: 0...1
+                    )
+                    .tint(Palette.amber)
+                    intensityStepButton(systemName: "plus") {
+                        app.adjustPrimaryIntensity(by: 0.1)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(intensityPresets, id: \.self) { value in
+                        intensityChip(value)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    Text(L("0% 为原始画面，100% 为完整胶片风格", "0% is the untouched frame, 100% the full film look"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Palette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        dismissIntensity()
+                    } label: {
+                        Text(L("完成", "Done"))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Palette.ink)
+                            .padding(.horizontal, 16)
+                            .frame(height: 32)
+                            .background(Capsule().fill(Palette.amber))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(16)
+            .glassRoundedRect(
+                cornerRadius: 24,
+                fallbackFill: Palette.surface,
+                fallbackStrokeColor: Palette.hairlineStrong
+            )
+            .shadow(color: .black.opacity(0.5), radius: 26, x: 0, y: 12)
+            .padding(.horizontal, 20)
+        }
+        .transition(.opacity)
+    }
+
+    private var intensityPresets: [Double] { [0, 0.25, 0.5, 0.75, 1.0] }
+
+    private func intensityChip(_ value: Double) -> some View {
+        let active = abs(value - settings.primaryIntensity) < 0.005
+        return Button {
+            app.setPrimaryIntensity(value)
+            Haptics.selection()
+        } label: {
+            Text(Fmt.percent(value))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(active ? Palette.ink : Palette.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                .glassRoundedRect(
+                    cornerRadius: 10,
+                    tint: active ? Palette.amber : nil,
+                    interactive: true,
+                    fallbackFill: active ? Palette.amber : Palette.raised
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func intensityStepButton(systemName: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Palette.textPrimary)
+                .frame(width: 30, height: 30)
+                .glassCircle()
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func dismissIntensity() {
+        withAnimation(.easeOut(duration: 0.16)) { showIntensity = false }
     }
 
     private var bottomOverlay: some View {
@@ -404,12 +546,12 @@ struct CameraScreen: View {
     // MARK: - Controls
 
     private var controls: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             exposureRow
             lookStrip
             shutterRow
         }
-        .padding(.top, 10)
+        .padding(.top, 8)
         .padding(.bottom, 4)
     }
 
@@ -1038,7 +1180,12 @@ struct LookStripView: View {
                     }
                 }
                 .padding(.horizontal, 16)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            // Pin the strip height: an unconstrained horizontal ScrollView is
+            // greedy in a VStack and steals the space the viewfinder needs.
+            .frame(height: 80)
+            .clipped()
             .onAppear {
                 thumbnails.start(app: app)
                 if let id = settings.primaryLookID {

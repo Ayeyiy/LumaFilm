@@ -45,11 +45,13 @@ enum RenderPipeline {
         var image = normalize(source)
         let longest = max(image.extent.width, image.extent.height)
         if longest > maxDimension, longest > 0 {
+            // Bilinear downscale instead of Lanczos: a 4K sensor frame shrinks
+            // to <= maxDimension every frame, and the Lanczos filter was the
+            // single most expensive stage of the live preview. The live view is
+            // already near 1:1 with the drawable after this, so the softer
+            // resampling is not visible.
             let scale = maxDimension / longest
-            image = image.applyingFilter("CILanczosScaleTransform", parameters: [
-                "inputScale": scale,
-                "inputAspectRatio": 1.0,
-            ])
+            image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
         return normalize(process(image, settings: settings, cubes: cubes))
     }
