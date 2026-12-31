@@ -582,3 +582,32 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 用 iloader 覆盖安装 v1.0.32（内嵌扩展需一并签名；若 iloader 报扩展 profile / 签名错误，把报错发来）。
 - 打开一次 LumaFilm 并授予相机权限 → 设置 → 相机 → 相机控制 → 启动相机 应出现 LumaFilm（若未出现，退出设置重开或重启手机再试）。
 - 选 LumaFilm 后按 Camera Control：扩展短暂显示实时取景并自动跳入 LumaFilm 主界面；锁屏时先面容 ID / 解锁。未自动跳转时可点「打开 LumaFilm」。
+
+---
+
+## 25. v1.0.33（build 44，`359c126`，run `53005186958` success）：补 `CameraCaptureIntent` —— 修「启动相机」列表不显示 LumaFilm
+
+真机反馈（v1.0.32）：安装后 设置 → 相机 → 相机控制 → 启动相机 里没有 LumaFilm。
+
+根因：v1.0.32 只内嵌了 Locked Camera Capture 扩展（`Extensions/LumaFilmCapture.appex`，负责设备锁定/按键时被系统拉起并承接，再 `openApplication(for:)` 跳进主 App），但**没有任何 App Intents**。iOS 18.2+ 的「启动相机」列表由系统从主 App 二进制里的 `CameraCaptureIntent` 元数据生成（`Metadata.appintents/extract.actionsdata` 中 `systemProtocols = ["com.apple.link.systemProtocol.CameraCapture"]`），并不是从 `com.apple.securecapture` 扩展是否存在推导的。解包 v1.0.32 IPA 确认其中没有 `Metadata.appintents`，App 源码里也没有任何 `CameraCaptureIntent`，所以系统没有可列出的条目——与 iloader 签名、扩展 Info.plist（与 Apple AVCam 样例一致，只有 `EXAppExtensionAttributes`）、设置缓存都无关。
+
+改动：
+- 新增 `Shared/LumaFilmCaptureIntent.swift`（同一份文件同时编进主 App 与 `LumaFilmCapture` 扩展两个目标，零 App 内部依赖）：
+  - `struct LumaFilmCaptureIntent: CameraCaptureIntent`（`@available(iOS 18.0, *)`，主 App 部署目标仍为 iOS 17.0；扩展目标本身 18.0）：`typealias AppContext = LumaFilmCaptureContext`（`lookID: String?`）、`title = "LumaFilm"`、`description`、`@MainActor perform()` 返回 `.result()`。
+  - 解锁状态按 Camera Control：系统在 App 内执行该意图并打开 LumaFilm 取景（元数据 `openAppWhenRun = true`，由框架自动设置）；锁屏状态仍由拍摄扩展承接再 `openApplication(for:)` 进 App。
+  - Apple 要求 `CameraCaptureIntent` 同时包含在 App 目标、拍摄扩展目标（以及 Control Widget 扩展目标，若以后添加 Control Center / 锁屏控件）。
+- `Tools/gen_xcodeproj.py`：新增共享源码目录 `Shared/`（`SHARED_DIR_NAME`）；同一 `PBXFileReference` 生成 App / 扩展两份 `PBXBuildFile`，分别加入两个目标的 Sources 阶段；顶层 `Shared` 群组 id 用独立 key（`uid("group-top", ...)`，避免与 `LumaFilm/.../Shared` 嵌套群组撞 id）。
+- `Tools/verify_project.py` / `Tools/syntax_check_swift.py`：扫描范围加入 `Shared/`；校验共享源码进入两个目标、`Shared/LumaFilmCaptureIntent.swift` 存在且声明 `CameraCaptureIntent`。
+- `.github/workflows/ios-ipa.yml`：打包前新增步骤校验 `LumaFilm.app/Metadata.appintents` 存在且包含 `LumaFilmCaptureIntent`（缺失直接失败，防止再发出没有意图元数据的包）。
+- `project.yml` 同步版本号与 `Shared` 源；README / INSTALL-IPA 版本号与常见问题更新。
+
+产物：v1.0.33 IPA 9,864,490 B，SHA-256 `5181d33818e47c97cd684a0b5235e5c7525225a48444b444291bc2125e06f3b1`，版本 1.0.33 (44)，`dist/LumaFilm.ipa` 已替换（首次 tag 运行 `53002830301` 在 macOS runner 排队 15 分钟被取消，重推 tag 后 run `53005186958` 2m49s success）。解包核对：
+- `Payload/LumaFilm.app/Metadata.appintents/extract.actionsdata`：`actions.LumaFilmCaptureIntent`，`systemProtocols = ["com.apple.link.systemProtocol.CameraCapture"]`，`identifier = "LumaFilmCaptureIntent"`，`fullyQualifiedTypeName = "LumaFilm.LumaFilmCaptureIntent"`，`isDiscoverable = true`，`openAppWhenRun = true`，`availabilityAnnotations` iOS 18.0；主二进制含 `LumaFilmCaptureIntent` 符号。
+- `Payload/LumaFilm.app/Extensions/LumaFilmCapture.appex`（`com.lumafilm.app.capture`，`EXExtensionPointIdentifier = com.apple.securecapture`）同样带 `Metadata.appintents`（含 `CameraCapture` 系统协议）与意图符号；主 App `Info.plist` 1.0.33 (44)、`MinimumOSVersion 17.0`。
+- 13 枚 LUT、`default.metallib`、`_CodeSignature` 齐全。
+
+真机验证：
+- iloader 覆盖安装 v1.0.33（需已授予 LumaFilm 相机权限）。
+- 打开一次 LumaFilm → 退出 → 设置 → 相机 → 相机控制 → 启动相机（单按 / 双按）→ 列表应出现 LumaFilm；若没有，退出设置重开或重启手机再看。
+- 选 LumaFilm 后按 Camera Control：解锁时直接进入 LumaFilm 取景；锁屏时先面容 ID / 解锁，由拍摄扩展承接后跳入 LumaFilm。
+- 若仍不出现：提供 设置 → 关于 显示的版本号（应为 1.0.33 (44)）与实际现象。
