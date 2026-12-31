@@ -190,16 +190,6 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(L("胶片查表探测（成片/暗房）：\(LUTDomainProbe.detail(for: .still))",
-                           "Film LUT probe (stills/darkroom): \(LUTDomainProbe.detail(for: .still))"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(L("胶片查表探测（取景）：\(LUTDomainProbe.detail(for: .preview))",
-                           "Film LUT probe (viewfinder): \(LUTDomainProbe.detail(for: .preview))"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)

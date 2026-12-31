@@ -34,11 +34,6 @@ final class AppModel: ObservableObject {
         // Resolve display gamut support once on the main thread; render queues
         // only read the cached flag afterwards.
         ColorSpaceResolver.prepareOnMain()
-        // Measure once which gamma domain Core Image's CIColorCube really uses
-        // on each render path (tiny probe render with the real Portra cube)
-        // before any frame is drawn, so LUT lookups are adapted from the start.
-        _ = LUTDomainProbe.stillModel
-        _ = LUTDomainProbe.previewModel
         self.library = library
         self.presets = presets
         self.camera = CameraModel()

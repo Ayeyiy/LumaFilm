@@ -93,17 +93,13 @@ struct UserLUT: Codable, Hashable, Identifiable {
 // MARK: - Resolved LUT cubes for rendering
 
 /// Cube instances needed by one render, resolved on the main thread so that
-/// render code can run on any queue without touching the library.
-///
-/// Cubes are stored exactly as baked (sRGB → sRGB). `cube(for:model:)` returns
-/// the variant re-baked for the colour domain Core Image actually uses on the
-/// calling render path (see `LUTDomainProbe`); the raw table is returned
-/// untouched when the domain is already sRGB.
+/// render code can run on any queue without touching the library. Cubes are
+/// used exactly as baked (sRGB → sRGB) by `LUTRenderer`.
 struct ResolvedCubes: Sendable {
     var cubes: [String: CubeLUT] = [:]
 
-    func cube(for id: String?, model: LUTDomainModel = LUTDomainProbe.stillModel) -> CubeLUT? {
-        guard let id, let raw = cubes[id] else { return nil }
-        return AdaptedCubeCache.shared.adapted(raw, model: model)
+    func cube(for id: String?) -> CubeLUT? {
+        guard let id else { return nil }
+        return cubes[id]
     }
 }

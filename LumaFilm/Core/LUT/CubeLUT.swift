@@ -202,8 +202,7 @@ struct CubeLUT: Sendable, Equatable {
     }
 
     /// Builds a cube directly from a normalised RGB table on the unit domain
-    /// (red varying fastest). Used when a loaded LUT is re-baked for a
-    /// different colour domain (`CubeLUT.adapted(for:)`).
+    /// (red varying fastest). Used for synthesised / test tables.
     init(size: Int, title: String?, table: [Float]) {
         let count = size * size * size
         let rgb: [Float]
