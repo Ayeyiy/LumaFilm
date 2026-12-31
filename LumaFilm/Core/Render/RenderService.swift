@@ -140,6 +140,10 @@ final class RenderService {
     /// Context for the active colour space (cached per sRGB / Display P3).
     var context: CIContext { context(for: spaces) }
 
+    /// sRGB-encoded output context (extended-linear working space). Used by
+    /// the CPU LUT step to materialise the pre-LUT graph as sRGB bytes.
+    var srgbContext: CIContext { context(for: ColorSpaceResolver.resolve(.sRGB)) }
+
     func context(for spaces: ResolvedColorSpaces) -> CIContext {
         let key = spaces.isWideGamut ? "p3" : "srgb"
         contextLock.lock()
@@ -150,17 +154,11 @@ final class RenderService {
         return created
     }
 
-    /// Builds a Core Image context whose working space is **gamma-encoded sRGB**
-    /// (`ColorSpaceResolver.workingSpace`) and whose output is encoded to
-    /// `output` (sRGB or Display P3, or the active colour-space setting when
-    /// `nil`).
-    ///
-    /// Keeping the working space gamma-encoded sRGB is deliberate: the film
-    /// `.cube` LUTs are baked sRGB → sRGB, so a plain `CIColorCube` evaluates
-    /// them directly on the values they were baked for. With a linear working
-    /// space the cube would be applied to linear light (crushed shadows, red
-    /// push on warm light) unless wrapped in fragile transfer-function
-    /// conversions.
+    /// Builds a Core Image context whose working space is Core Image's standard
+    /// **extended linear sRGB** (`ColorSpaceResolver.workingSpace`) and whose
+    /// output is encoded to `output` (sRGB or Display P3, or the active
+    /// colour-space setting when `nil`). Film LUTs never go through Core
+    /// Image's colour management — `CPUColorLUT` evaluates them on sRGB bytes.
     static func makeContext(
         device: MTLDevice?,
         output: CGColorSpace? = nil

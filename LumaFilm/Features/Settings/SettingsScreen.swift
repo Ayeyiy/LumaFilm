@@ -190,8 +190,13 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(L("胶片 LUT 通道：Core Image 线性 LUT（当前）",
-                           "Film LUT path: Core Image linear LUT (active)"))
+                    Text(L("胶片 LUT 通道：CPU sRGB 三线性查表（Metal 备用：\(LUTRenderer.shared.statusText)）",
+                           "Film LUT path: CPU sRGB trilinear lookup (Metal backup: \(LUTRenderer.shared.statusText))"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(L("LUT 加载：\(LUTLibrary.shared.lastCubeLoadDiagnostic.isEmpty ? "—" : LUTLibrary.shared.lastCubeLoadDiagnostic)",
+                           "LUT load: \(LUTLibrary.shared.lastCubeLoadDiagnostic.isEmpty ? "—" : LUTLibrary.shared.lastCubeLoadDiagnostic)"))
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)

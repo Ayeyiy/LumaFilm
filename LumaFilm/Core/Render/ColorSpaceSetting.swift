@@ -82,15 +82,11 @@ enum ColorSpaceMode: String, CaseIterable, Identifiable {
 
 /// Concrete colour spaces for one render pass.
 ///
-/// The working space is **always** gamma-encoded sRGB (extended range). The
-/// film `.cube` LUTs are baked sRGB → sRGB, so keeping the working space
-/// gamma-encoded sRGB means `CIColorCube` evaluates the cube directly on the
-/// exact values it was baked for — no linear ↔ sRGB encode/decode wrappers,
-/// no colour-management folding, nothing Core Image can reinterpret.
-///
-/// The colour-space setting therefore only selects the **output** encoding:
-/// sRGB or Display P3 (which Core Image converts from the sRGB working space
-/// when the CGImage / file is written).
+/// The working space is **always** extended linear sRGB. The colour-space
+/// setting only selects the **output** encoding: sRGB or Display P3 (Core
+/// Image converts from the linear working space when writing the CGImage /
+/// file). Film LUTs are applied in the sRGB-encoded domain by `CPUColorLUT`,
+/// outside Core Image's colour management.
 struct ResolvedColorSpaces: Sendable {
     let mode: ColorSpaceMode
     let isWideGamut: Bool

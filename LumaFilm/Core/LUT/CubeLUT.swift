@@ -133,10 +133,23 @@ struct CubeLUT: Sendable, Equatable {
                 guard rows.count < count * count * count * 3 else {
                     throw ParseError.incomplete(expected: count * count * count, found: rows.count / 3 + 1)
                 }
-                let v = try Self.vector(tokens, line: rows.count / 3 + 1)
-                rows.append(v.x)
-                rows.append(v.y)
-                rows.append(v.z)
+                // Data rows are exactly three columns (R G B), red varying
+                // fastest — NOT the keyword-prefixed four-token form used by
+                // DOMAIN_MIN / DOMAIN_MAX. Calling `vector(_:line:)` here
+                // demanded `tokens.count >= 4` and read tokens[1...3], so
+                // every single `.cube` threw `invalidRow` on its first data
+                // row and `LUTLibrary.cube(for:)` always returned nil — the
+                // film LUTs were never applied on device (all releases up to
+                // v1.0.17, surfaced as "cube=未解析" in the self-test).
+                let lineNumber = rows.count / 3 + 1
+                guard tokens.count >= 3,
+                      let red = Float(tokens[0]), let green = Float(tokens[1]), let blue = Float(tokens[2]),
+                      red.isFinite, green.isFinite, blue.isFinite else {
+                    throw ParseError.invalidRow(lineNumber)
+                }
+                rows.append(red)
+                rows.append(green)
+                rows.append(blue)
             }
         }
 

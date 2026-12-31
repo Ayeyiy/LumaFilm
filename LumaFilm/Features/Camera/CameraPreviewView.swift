@@ -101,11 +101,12 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         guard drawableSize.width > 1, drawableSize.height > 1, let drawable = view.currentDrawable else { return }
         lastGeneration = snapshot.generation
 
-        // Tag the BGRA camera buffer as sRGB: the pipeline's working space is
-        // gamma-encoded sRGB, so the buffer's values reach the film LUT lookup
-        // unchanged for imported photos / captured stills. The video
-        // connection stays unrotated, so apply the portrait rotation (and the
-        // front-camera mirror) here — deterministic for every lens and side.
+        // Tag the BGRA camera buffer as sRGB: the feed is display-referred
+        // sRGB and Core Image decodes it into its linear working space. The
+        // film LUT step re-encodes to sRGB itself (see `CPUColorLUT`). The
+        // video connection stays unrotated, so apply the portrait rotation
+        // (and the front-camera mirror) here — deterministic for every lens
+        // and side.
         let spaces = previewSpaces
         let source = CIImage(cvPixelBuffer: snapshot.buffer, options: [.colorSpace: inputColorSpace])
             .oriented(snapshot.orientation)

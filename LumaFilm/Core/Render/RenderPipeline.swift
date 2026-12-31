@@ -4,10 +4,10 @@ import Metal
 
 /// Builds the Core Image filter graph for one look.
 ///
-/// All filters run in a **gamma-encoded sRGB working space**
-/// (`ColorSpaceResolver.workingSpace`): the inputs are display-referred sRGB
-/// (camera feed, decoded photos) and the film `.cube` LUTs are baked sRGB → sRGB
-/// so a plain `CIColorCube` reads exactly the values it was baked for.
+/// Filters run in Core Image's standard **extended linear sRGB working space**
+/// (`ColorSpaceResolver.workingSpace`); the inputs are display-referred sRGB
+/// (camera feed, decoded photos). The film `.cube` LUTs are baked sRGB → sRGB
+/// and are applied in that encoded domain by `CPUColorLUT`.
 ///
 /// Pipeline order:
 ///
@@ -148,8 +148,8 @@ enum RenderPipeline {
         }
 
         // 3. LUT stack: primary look, then optional secondary LUT. The lookup
-        //    runs in our own Metal pass (see `LUTRenderer`) on sRGB-encoded
-        //    values, independent of Core Image's colour management.
+        //    runs on the CPU in the sRGB-encoded domain (see `CPUColorLUT`),
+        //    independent of Core Image's colour management and of Metal.
         if let primary = cubes.cube(for: settings.primaryLookID) {
             image = applyLUT(image, cube: primary, intensity: settings.primaryIntensity, commandBuffer: commandBuffer)
         }
@@ -220,16 +220,20 @@ enum RenderPipeline {
     /// Applies a 3D LUT, then mixes it with the input by `intensity`
     /// (0 = untouched, 1 = full LUT).
     ///
-    /// The lookup is executed by `LUTRenderer`: the pre-LUT graph is rendered
-    /// to an sRGB-encoded texture and a fragment shader samples the `.cube`
-    /// table (33³ 3D texture, hardware trilinear filtering) at exactly those
-    /// values, mixing with the base by `level`. The tables are used **as
-    /// baked** (sRGB → sRGB) — no domain probe, no re-baking, no reliance on
-    /// `CIColorCube`'s colour management, which on device never produced the
-    /// intended result across v1.0.8–v1.0.14.
+    /// The lookup runs on the CPU in the **sRGB-encoded display domain**
+    /// (`CPUColorLUT`): the pre-LUT graph is materialised as sRGB 8-bit bytes
+    /// (Core Image performs the linear -> sRGB encode once) and the `.cube`
+    /// table is evaluated with trilinear interpolation directly on those
+    /// bytes, exactly as it was baked and as the offline reference does. No
+    /// `CIColorCube`, no Metal 3D texture, no texture coordinates, no command
+    /// buffer: nothing is left to reinterpret the values.
     ///
-    /// `CIColorCube` remains only as a fallback for the unlikely case that the
-    /// Metal pass cannot be created.
+    /// History: handing the cube to the GPU never matched the reference on
+    /// device. Core Image's `CIColorCube` got linear values (v1.0.8-v1.0.14)
+    /// and the Metal 3D-texture pass of v1.0.15-v1.0.17 still produced a
+    /// crushed, red-shifted frame whenever a film was selected, while the
+    /// plain "原片" (no LUT) path was correct. If the lookup cannot run the
+    /// untouched image is returned - never a cube evaluated in a wrong domain.
     static func applyLUT(
         _ image: CIImage,
         cube: CubeLUT,
@@ -238,34 +242,15 @@ enum RenderPipeline {
     ) -> CIImage {
         let level = CGFloat(min(max(intensity, 0), 1))
         guard level > 0.001 else { return image }
-        let linearCube: Data
-        linearCubeLock.lock()
-        if let cached = linearCubeCache[cube.id] {
-            linearCube = cached
-            linearCubeLock.unlock()
-        } else {
-            linearCubeLock.unlock()
-            let generated = cube.linearWorkingRGBAData
-            linearCubeLock.lock()
-            linearCubeCache[cube.id] = generated
-            linearCubeLock.unlock()
-            linearCube = generated
+        if let rendered = CPUColorLUT.apply(
+            image,
+            cube: cube,
+            intensity: Double(level),
+            context: RenderService.shared.srgbContext
+        ) {
+            return rendered
         }
-        let graded = image.applyingFilter("CIColorCube", parameters: [
-            "inputCubeDimension": cube.size,
-            "inputCubeData": linearCube,
-        ])
-        guard level < 0.999 else { return graded }
-        let layer = graded.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: level, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: level, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: level, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
-            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: level),
-        ])
-        return layer.applyingFilter("CISourceOverCompositing", parameters: [
-            kCIInputBackgroundImageKey: image,
-        ])
+        return image
     }
 
     // MARK: - Film texture

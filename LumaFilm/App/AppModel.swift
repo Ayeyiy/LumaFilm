@@ -58,13 +58,17 @@ final class AppModel: ObservableObject {
         if loaded.primaryLookID == nil, loaded.secondaryLookID == nil {
             loaded = .neutral
         }
-        // A persisted 0 % strength is almost always left over from testing the
-        // strength slider. Launching with the film look silently disabled
-        // looks like "the film effect does nothing / went black", so restore
-        // the look's default strength on launch (0 % still applies for the
-        // current session when set from the strength panel).
-        if let id = loaded.primaryLookID, loaded.primaryIntensity < 0.02 {
-            loaded.primaryIntensity = library.look(for: id)?.defaultIntensity ?? 1.0
+        // One-time migration (v1.0.12): a persisted 0 % strength was almost
+        // always left over from testing the strength slider, so the very first
+        // launch restores the look's default strength. It must run only once:
+        // a 0 % the user sets afterwards is a deliberate choice and has to
+        // survive relaunches (the strength panel already shows "（原片）").
+        let intensityMigrationKey = "develop.intensityMigrationDone"
+        if !UserDefaults.standard.bool(forKey: intensityMigrationKey) {
+            if let id = loaded.primaryLookID, loaded.primaryIntensity < 0.02 {
+                loaded.primaryIntensity = library.look(for: id)?.defaultIntensity ?? 1.0
+            }
+            UserDefaults.standard.set(true, forKey: intensityMigrationKey)
         }
         cameraSettings = loaded
 
