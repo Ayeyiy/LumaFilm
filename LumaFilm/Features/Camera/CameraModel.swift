@@ -76,7 +76,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// The finished photo kept for the thumbnail button and quick look.
     struct CapturedReview: Identifiable {
-        let id = UUID()
+        let id: UUID
         let image: UIImage
         let thumbnail: UIImage
         let savedOriginal: Bool
@@ -84,6 +84,50 @@ final class CameraModel: NSObject, ObservableObject {
         let usedRAW: Bool
         /// True when the capture was fused from an exposure bracket (in-app HDR).
         let usedHDR: Bool
+        let createdAt: Date
+
+        init(
+            id: UUID = UUID(),
+            image: UIImage,
+            thumbnail: UIImage,
+            savedOriginal: Bool,
+            usedRAW: Bool,
+            usedHDR: Bool,
+            createdAt: Date = Date()
+        ) {
+            self.id = id
+            self.image = image
+            self.thumbnail = thumbnail
+            self.savedOriginal = savedOriginal
+            self.usedRAW = usedRAW
+            self.usedHDR = usedHDR
+            self.createdAt = createdAt
+        }
+    }
+
+    /// One entry of the in-app capture roll: every shot taken with the app as
+    /// a film render. Untouched originals are saved to the system Photos
+    /// library and never kept here.
+    struct RollItem: Identifiable {
+        enum Phase: Equatable { case developing, ready, failed }
+
+        let id: UUID
+        let createdAt: Date
+        var phase: Phase = .developing
+        var thumbnail: UIImage?
+        /// Review-sized render (long edge ~1600). Only populated when the disk
+        /// archive could not be written; normally the render is loaded from
+        /// `reviewURL` when the detail sheet opens.
+        var reviewImage: UIImage?
+        var reviewURL: URL?
+        var savedOriginal = false
+        var usedRAW = false
+        var usedHDR = false
+
+        init(id: UUID, createdAt: Date = Date()) {
+            self.id = id
+            self.createdAt = createdAt
+        }
     }
 
     // MARK: Published state
@@ -143,8 +187,17 @@ final class CameraModel: NSObject, ObservableObject {
     /// Resolution the next standard (HEIC / JPEG) shot will use: 24 on a Pro
     /// iPhone's 24 MP fused output, 12 on 12 MP lenses.
     @Published private(set) var standardCaptureMegapixels = 0
+    /// True from the shutter press until the sensor has delivered the frame.
+    /// The shutter button is locked only for this window.
     @Published private(set) var isCapturing = false
-    @Published private(set) var lastCapture: CapturedReview?
+    /// True while a frame that has already been shot is being developed in
+    /// the background (RAW decode -> film render -> encode -> Photos save).
+    /// The shutter is free again at this point: the next photo can be taken
+    /// while the previous one is still developing.
+    @Published private(set) var isDeveloping = false
+    /// In-app roll, newest first: shots of this session plus the archived
+    /// film renders from earlier launches. Originals are never listed here.
+    @Published private(set) var roll: [RollItem] = []
     @Published var errorMessage: String?
 
     // MARK: Capture stack
@@ -156,8 +209,14 @@ final class CameraModel: NSObject, ObservableObject {
     private let videoOutput = AVCaptureVideoDataOutput()
     private var activeInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
+    /// Physical back lenses cached for resolution lookups on a virtual camera.
+    private var backPhysicalDevices: [AVCaptureDevice] = []
     private var frameRelay: FrameRelay?
     private var processors: [Int64: AnyObject] = [:]
+    /// Serial development chain (main-thread confined): frames are developed
+    /// in capture order, one at a time, while the shutter stays available.
+    private var developTail: Task<Void, Never>?
+    private var developPending = 0
     private var isConfigured = false
     private var observers: [NSObjectProtocol] = []
 
@@ -186,6 +245,7 @@ final class CameraModel: NSObject, ObservableObject {
     override init() {
         super.init()
         observeSession()
+        loadRollFromArchive()
     }
 
     deinit {
@@ -367,7 +427,18 @@ final class CameraModel: NSObject, ObservableObject {
                                rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0,
                                rawOptions: [], standardOptions: [])
         }
-        let supported = device.activeFormat.supportedMaxPhotoDimensions
+        // A virtual multi-camera's `activeFormat` advertises only a subset of
+        // the physical still buckets (on a 17 Pro it stops at 24 MP instead of
+        // the 48 MP a physical lens exposes), so the option list is read from
+        // the physical wide (main) lens — the one that always carries the
+        // largest ProRAW bucket.
+        let formatDevice: AVCaptureDevice
+        if Self.isVirtualCamera(device) {
+            formatDevice = physicalBackDevices().first(where: { $0.deviceType == .builtInWideAngleCamera }) ?? device
+        } else {
+            formatDevice = device
+        }
+        let supported = formatDevice.activeFormat.supportedMaxPhotoDimensions
         guard !supported.isEmpty else {
             return CaptureSpec(raw: nil, rawFlash: nil, standard: nil,
                                rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0,
@@ -429,7 +500,57 @@ final class CameraModel: NSObject, ObservableObject {
         let output = photoOutput.maxPhotoDimensions
         guard dims.width > 0, dims.height > 0,
               dims.width <= output.width, dims.height <= output.height else { return nil }
+        // On a virtual camera the requested resolution is validated against
+        // the physical lens that is delivering frames right now: that lens's
+        // own `supportedMaxPhotoDimensions` decides which buckets exist (48 MP
+        // on the 17 Pro's three 48 MP lenses, 12 MP on an older telephoto or
+        // ultra-wide). A size the active lens cannot deliver falls back to its
+        // largest bucket instead of being sent to AVCapturePhotoSettings.
+        if let active = activeDevice, Self.isVirtualCamera(active) {
+            let supported = currentPhysicalDevice()?.activeFormat.supportedMaxPhotoDimensions ?? []
+            if !supported.isEmpty {
+                let largest = supported.max { Self.pixelCount($0) < Self.pixelCount($1) }
+                if let exact = supported.first(where: { Self.pixelCount($0) == Self.pixelCount(dims) }) {
+                    return exact
+                }
+                if let largest, Self.pixelCount(dims) > Self.pixelCount(largest) {
+                    return largest
+                }
+                return largest ?? dims
+            }
+        }
         return dims
+    }
+
+    /// Physical back lenses (ultra-wide / wide / tele) used for resolution
+    /// lookups on a virtual multi-camera. Cached after the first call.
+    private func physicalBackDevices() -> [AVCaptureDevice] {
+        if !backPhysicalDevices.isEmpty { return backPhysicalDevices }
+        backPhysicalDevices = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera],
+            mediaType: .video, position: .back
+        ).devices
+        return backPhysicalDevices
+    }
+
+    /// The physical back lens delivering frames at the current zoom: the
+    /// ultra-wide below 1×, the telephoto at or above its stop, the wide
+    /// (main) camera in between.
+    private func currentPhysicalDevice() -> AVCaptureDevice? {
+        guard let device = activeDevice else { return nil }
+        guard Self.isVirtualCamera(device) else { return device }
+        let physical = physicalBackDevices()
+        guard !physical.isEmpty else { return device }
+        let display = zoomFactor
+        if display < 0.95, let ultra = physical.first(where: { $0.deviceType == .builtInUltraWideCamera }) {
+            return ultra
+        }
+        if let teleLens = availableLenses.last(where: { $0.displayFactor >= 1.9 }),
+           display >= teleLens.displayFactor - 0.01,
+           let tele = physical.first(where: { $0.deviceType == .builtInTelephotoCamera }) {
+            return tele
+        }
+        return physical.first(where: { $0.deviceType == .builtInWideAngleCamera }) ?? device
     }
 
     /// Raises the photo output's maximum photo dimensions to the largest size
@@ -1227,8 +1348,8 @@ final class CameraModel: NSObject, ObservableObject {
     /// Captures a photo with the look that is active right now. When `request.preferRAW`
     /// is set and the current lens supports Apple ProRAW, the shutter writes a lossless
     /// ProRAW DNG; otherwise it falls back to a standard HEIC / JPEG capture. The
-    /// captured data is then developed at full resolution, saved to Photos and
-    /// surfaced through `lastCapture`.
+    /// captured data is then developed at full resolution in the background,
+    /// saved to Photos and published into the in-app roll (`roll`).
     func capturePhoto(_ request: CaptureRequest) {
         guard status == .running, !isCapturing else { return }
         publish { self.isCapturing = true; self.errorMessage = nil }
@@ -1295,7 +1416,17 @@ final class CameraModel: NSObject, ObservableObject {
                 }
                 switch result {
                 case .success(let data):
-                    self.developCapture(capture: data, request: request)
+                    // The sensor has delivered the frame: free the shutter now,
+                    // add a "正在冲洗" entry to the roll and develop in the
+                    // background. Holding `isCapturing` through RAW decode +
+                    // film render + Photos save kept the shutter locked for
+                    // seconds after every shot.
+                    let rollID = UUID()
+                    self.publish {
+                        self.isCapturing = false
+                        self.roll.insert(RollItem(id: rollID), at: 0)
+                    }
+                    self.developCapture(capture: data, request: request, rollID: rollID)
                 case .failure(let error):
                     self.publish {
                         self.isCapturing = false
@@ -1345,7 +1476,14 @@ final class CameraModel: NSObject, ObservableObject {
             }
             switch result {
             case .success(let frames):
-                self.developBracketCapture(frames: frames, request: request)
+                // Same split as a single capture: shutter free, roll entry
+                // added, fuse in the background.
+                let rollID = UUID()
+                self.publish {
+                    self.isCapturing = false
+                    self.roll.insert(RollItem(id: rollID), at: 0)
+                }
+                self.developBracketCapture(frames: frames, request: request, rollID: rollID)
             case .failure(let error):
                 self.publish {
                     self.isCapturing = false
@@ -1361,70 +1499,169 @@ final class CameraModel: NSObject, ObservableObject {
         photoOutput.capturePhoto(with: bracketSettings, delegate: processor)
     }
 
-    private func developCapture(capture: CapturedPhotoData, request: CaptureRequest) {
-        Task { [weak self] in
-            let outcome = await CaptureProcessor.develop(
+    /// Queues one development job behind the previous one and returns at once.
+    ///
+    /// Development is the slow half of a shot (48 MP ProRAW decode, full-size
+    /// film render, encode, Photos save) and used to hold the shutter locked
+    /// until the very end. Now the chain runs in the background, one frame at
+    /// a time so overlapping full-resolution pipelines can't exhaust memory,
+    /// and publishes the review / thumbnail in capture order as each frame
+    /// finishes.
+    private func enqueueDevelop(
+        id: UUID,
+        _ work: @escaping () async -> Result<CaptureProcessor.Outcome, Error>
+    ) {
+        let enqueue = { [weak self] in
+            guard let self else { return }
+            self.developPending += 1
+            self.isDeveloping = true
+            let previous = self.developTail
+            self.developTail = Task { [weak self] in
+                _ = await previous?.value
+                let outcome = await work()
+                await MainActor.run { [weak self] in
+                    self?.completeDevelop(outcome, id: id)
+                }
+            }
+        }
+        if Thread.isMainThread {
+            enqueue()
+        } else {
+            DispatchQueue.main.async(execute: enqueue)
+        }
+    }
+
+    /// Main thread: publishes a finished frame into its roll entry and clears
+    /// `isDeveloping` once the chain has drained.
+    private func completeDevelop(_ outcome: Result<CaptureProcessor.Outcome, Error>, id: UUID) {
+        developPending = max(0, developPending - 1)
+        if developPending == 0 { isDeveloping = false }
+        let index = roll.firstIndex(where: { $0.id == id })
+        switch outcome {
+        case .success(let developed):
+            if let index {
+                roll[index].phase = .ready
+                roll[index].thumbnail = developed.thumbnail
+                roll[index].reviewURL = developed.reviewURL
+                if developed.reviewURL == nil {
+                    // Disk archive failed: keep the render in memory so the
+                    // entry can still be opened this session.
+                    roll[index].reviewImage = developed.review
+                }
+                roll[index].savedOriginal = developed.savedOriginal
+                roll[index].usedRAW = developed.usedRAW
+                roll[index].usedHDR = developed.usedHDR
+            } else {
+                // Entry was pruned while developing (only possible when the
+                // roll cap was exceeded): re-insert the finished render.
+                var item = RollItem(id: id)
+                item.phase = .ready
+                item.thumbnail = developed.thumbnail
+                item.reviewURL = developed.reviewURL
+                item.reviewImage = developed.reviewURL == nil ? developed.review : nil
+                item.savedOriginal = developed.savedOriginal
+                item.usedRAW = developed.usedRAW
+                item.usedHDR = developed.usedHDR
+                roll.insert(item, at: 0)
+            }
+            persistRoll()
+            Haptics.notify(.success)
+        case .failure(let error):
+            if let index { roll[index].phase = .failed }
+            errorMessage = error.localizedDescription
+            Haptics.notify(.error)
+        }
+    }
+
+    private func developCapture(capture: CapturedPhotoData, request: CaptureRequest, rollID: UUID) {
+        enqueueDevelop(id: rollID) {
+            await CaptureProcessor.develop(
                 capture: capture,
                 settings: request.settings,
                 cubes: request.cubes,
                 exportFormat: request.outputFormat,
                 quality: request.outputQuality,
-                keepOriginal: request.keepOriginal
+                keepOriginal: request.keepOriginal,
+                rollID: rollID
             )
-            guard let self else { return }
-            await MainActor.run {
-                self.isCapturing = false
-                switch outcome {
-                case .success(let developed):
-                    self.lastCapture = CapturedReview(
-                        image: developed.review,
-                        thumbnail: developed.thumbnail,
-                        savedOriginal: developed.savedOriginal,
-                        usedRAW: developed.usedRAW,
-                        usedHDR: developed.usedHDR
-                    )
-                    Haptics.notify(.success)
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
-                    Haptics.notify(.error)
-                }
-            }
         }
     }
 
-    private func developBracketCapture(frames: [Data], request: CaptureRequest) {
-        Task { [weak self] in
-            let outcome = await CaptureProcessor.developBracket(
+    private func developBracketCapture(frames: [Data], request: CaptureRequest, rollID: UUID) {
+        enqueueDevelop(id: rollID) {
+            await CaptureProcessor.developBracket(
                 frames: frames,
                 settings: request.settings,
                 cubes: request.cubes,
                 exportFormat: request.outputFormat,
                 quality: request.outputQuality,
-                keepOriginal: request.keepOriginal
+                keepOriginal: request.keepOriginal,
+                rollID: rollID
             )
-            guard let self else { return }
-            await MainActor.run {
-                self.isCapturing = false
-                switch outcome {
-                case .success(let developed):
-                    self.lastCapture = CapturedReview(
-                        image: developed.review,
-                        thumbnail: developed.thumbnail,
-                        savedOriginal: developed.savedOriginal,
-                        usedRAW: developed.usedRAW,
-                        usedHDR: developed.usedHDR
-                    )
-                    Haptics.notify(.success)
-                case .failure(let error):
-                    self.errorMessage = error.localizedDescription
-                    Haptics.notify(.error)
-                }
-            }
         }
     }
 
-    func dismissLastCapture() {
-        lastCapture = nil
+    // MARK: - Roll
+
+    /// Full review image for a finished roll entry. The review-sized render is
+    /// read from its archive file (or the in-memory fallback) on demand, so
+    /// history entries cost only a thumbnail in memory.
+    func review(for item: RollItem) -> CapturedReview? {
+        guard item.phase == .ready else { return nil }
+        let image = item.reviewImage ?? item.reviewURL.flatMap { UIImage(contentsOfFile: $0.path) }
+        guard let image else { return nil }
+        return CapturedReview(
+            id: item.id,
+            image: image,
+            thumbnail: item.thumbnail ?? image,
+            savedOriginal: item.savedOriginal,
+            usedRAW: item.usedRAW,
+            usedHDR: item.usedHDR,
+            createdAt: item.createdAt
+        )
+    }
+
+    /// Loads archived film renders from disk (newest first). Entries whose
+    /// thumbnail file is missing are skipped.
+    private func loadRollFromArchive() {
+        let loaded = RollArchive.loadIndex().compactMap { entry -> RollItem? in
+            guard let thumbURL = RollArchive.thumbnailURL(for: entry.id),
+                  let thumb = UIImage(contentsOfFile: thumbURL.path) else { return nil }
+            var item = RollItem(id: entry.id, createdAt: entry.createdAt)
+            item.phase = .ready
+            item.thumbnail = thumb
+            item.reviewURL = RollArchive.reviewURL(for: entry.id)
+            item.savedOriginal = entry.savedOriginal
+            item.usedRAW = entry.usedRAW
+            item.usedHDR = entry.usedHDR
+            return item
+        }
+        roll = loaded.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Rewrites the roll index from the finished entries, enforcing the
+    /// history cap (oldest entries drop off and their files are removed).
+    private func persistRoll() {
+        let finished = roll.filter { $0.phase == .ready && $0.reviewURL != nil }
+        let kept = Array(finished.prefix(RollArchive.maxEntries))
+        let dropped = finished.dropFirst(RollArchive.maxEntries)
+        for item in dropped {
+            RollArchive.delete(id: item.id)
+        }
+        if !dropped.isEmpty {
+            let droppedIDs = Set(dropped.map(\.id))
+            roll.removeAll { droppedIDs.contains($0.id) }
+        }
+        let entries = kept.map {
+            RollArchive.Entry(
+                id: $0.id,
+                createdAt: $0.createdAt,
+                savedOriginal: $0.savedOriginal,
+                usedRAW: $0.usedRAW,
+                usedHDR: $0.usedHDR
+            )
+        }
+        RollArchive.saveIndex(entries)
     }
 
     // MARK: - Session notifications

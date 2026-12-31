@@ -294,7 +294,7 @@ struct ExportSheet: View {
         } label: {
             HStack(spacing: 8) {
                 if isExporting {
-                    ProgressView().tint(Palette.ink)
+                    ProgressView().tint(Palette.onAccent)
                     Text(progressTitle)
                         .font(.system(size: 15, weight: .semibold))
                 } else {
@@ -304,7 +304,7 @@ struct ExportSheet: View {
                         .font(.system(size: 15, weight: .semibold))
                 }
             }
-            .foregroundStyle(canExport ? Palette.ink : Palette.textTertiary)
+            .foregroundStyle(canExport ? Palette.onAccent : Palette.textTertiary)
             .frame(maxWidth: .infinity)
             .frame(height: 50)
             .background(Capsule().fill(buttonFill))
@@ -391,7 +391,7 @@ struct ExportSheet: View {
             } label: {
                 Text(L("完成", "Done"))
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
+                    .foregroundStyle(Palette.onAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
                     .background(Capsule().fill(Palette.amber))

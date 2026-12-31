@@ -23,7 +23,6 @@ struct RootView: View {
                 .tag(AppTab.settings)
         }
         .tint(Palette.amber)
-        .preferredColorScheme(.dark)
         .onChange(of: app.tab) { _, newTab in
             // Only the camera tab keeps the capture session running.
             if newTab == .camera {

@@ -156,7 +156,7 @@ struct LooksScreen: View {
                     Text(L("导入", "Import"))
                         .font(.system(size: 12.5, weight: .semibold))
                 }
-                .foregroundStyle(Palette.ink)
+                .foregroundStyle(Palette.onAccent)
                 .padding(.horizontal, 13)
                 .frame(height: 34)
                 .background(Capsule().fill(Palette.amber))
@@ -596,7 +596,7 @@ struct LookDetailSheet: View {
             } label: {
                 Label(L("用于相机取景", "Use in viewfinder"), systemImage: "camera.fill")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
+                    .foregroundStyle(Palette.onAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
                     .background(Capsule().fill(Palette.amber))

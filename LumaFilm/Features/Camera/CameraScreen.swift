@@ -24,7 +24,7 @@ struct CameraScreen: View {
     @State private var focusPoint: CGPoint?
     @State private var focusHideTask: Task<Void, Never>?
     @State private var pinchStartZoom: Double?
-    @State private var reviewItem: CameraModel.CapturedReview?
+    @State private var showRoll = false
     @State private var showPresets = false
     @State private var showFormatMenu = false
     @State private var showIntensity = false
@@ -51,8 +51,8 @@ struct CameraScreen: View {
                     .zIndex(3)
             }
         }
-        .sheet(item: $reviewItem) { item in
-            CaptureReviewSheet(capture: item)
+        .sheet(isPresented: $showRoll) {
+            CaptureRollSheet(camera: camera)
         }
         .sheet(isPresented: $showPresets) {
             CameraPresetSheet()
@@ -124,7 +124,7 @@ struct CameraScreen: View {
                         .font(.system(size: 8, weight: .bold))
                         .opacity(0.75)
                 }
-                .foregroundStyle(badgeHighlighted ? Palette.ink : (camera.supportsProRAW ? Palette.textPrimary : Palette.textTertiary))
+                .foregroundStyle(badgeHighlighted ? Palette.onAccent : (camera.supportsProRAW ? Palette.textPrimary : Palette.textTertiary))
                 .padding(.horizontal, 12)
                 .frame(height: 34)
                 .glassPill(
@@ -327,17 +327,17 @@ struct CameraScreen: View {
                                 .frame(width: 6, height: 6)
                             Text(lookBadgeText(for: id))
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(Palette.textPrimary)
+                                .foregroundStyle(Palette.finderText)
                                 .lineLimit(1)
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(Palette.textSecondary)
+                                .foregroundStyle(Palette.finderSecondary)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         // No Liquid Glass over the viewfinder: glass refracts
                         // the live preview at its edges. Opaque capsule instead.
-                        .solidPill(fill: Color.black.opacity(0.52), stroke: Color.white.opacity(0.10))
+                        .solidPill(fill: Palette.finderFill, stroke: Palette.finderStroke)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(L("调整风格强度", "Adjust look strength")))
@@ -426,7 +426,7 @@ struct CameraScreen: View {
                     } label: {
                         Text(L("完成", "Done"))
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(Palette.ink)
+                            .foregroundStyle(Palette.onAccent)
                             .padding(.horizontal, 16)
                             .frame(height: 32)
                             .background(Capsule().fill(Palette.amber))
@@ -456,7 +456,7 @@ struct CameraScreen: View {
         } label: {
             Text(Fmt.percent(value))
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(active ? Palette.ink : Palette.textPrimary)
+                .foregroundStyle(active ? Palette.onAccent : Palette.textPrimary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 32)
                 .glassRoundedRect(
@@ -556,7 +556,7 @@ struct CameraScreen: View {
                 } label: {
                     Text(L("打开系统设置", "Open Settings"))
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Palette.ink)
+                        .foregroundStyle(Palette.onAccent)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
                         .background(Capsule().fill(Palette.amber))
@@ -633,24 +633,42 @@ struct CameraScreen: View {
         LookStripView()
     }
 
+    /// Thumbnail of the newest finished render, shown in the shutter's
+    /// bottom-left roll button.
+    private var latestRollThumbnail: UIImage? {
+        camera.roll.first { $0.phase == .ready }?.thumbnail
+    }
+
     private var shutterRow: some View {
         HStack {
             Button {
-                if let capture = camera.lastCapture {
-                    reviewItem = capture
-                }
+                showRoll = true
             } label: {
                 ZStack {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
                         .fill(Palette.raised)
-                    if let capture = camera.lastCapture {
-                        Image(uiImage: capture.thumbnail)
+                    if let thumb = latestRollThumbnail {
+                        Image(uiImage: thumb)
                             .resizable()
                             .scaledToFill()
                     } else {
                         Image(systemName: "photo.on.rectangle")
                             .font(.system(size: 17, weight: .medium))
                             .foregroundStyle(Palette.textTertiary)
+                    }
+                    // Development runs after the shutter is free again; show
+                    // that a frame is still being developed here instead of
+                    // locking the shutter.
+                    if camera.isDeveloping {
+                        ZStack {
+                            Circle()
+                                .fill(Palette.finderFill)
+                                .frame(width: 26, height: 26)
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .tint(Palette.finderText)
+                                .scaleEffect(0.6)
+                        }
                     }
                 }
                 .frame(width: 50, height: 50)
@@ -661,8 +679,8 @@ struct CameraScreen: View {
                 )
             }
             .buttonStyle(.plain)
-            .disabled(camera.lastCapture == nil)
-            .accessibilityLabel(Text(L("查看最近拍摄的照片", "Review last capture")))
+            .disabled(camera.roll.isEmpty)
+            .accessibilityLabel(Text(L("查看拍摄记录", "View captures")))
 
             Spacer()
 
@@ -678,7 +696,7 @@ struct CameraScreen: View {
                         .frame(width: 62, height: 62)
                     if camera.isCapturing {
                         ProgressView()
-                            .tint(Palette.ink)
+                            .tint(Palette.onAccent)
                     }
                 }
                 .scaleEffect(camera.isCapturing ? 0.94 : 1.0)
@@ -973,15 +991,15 @@ private struct CaptureFormatPanel: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
-                    .foregroundStyle(hdrEnabled ? Palette.ink : Palette.textPrimary)
+                    .foregroundStyle(hdrEnabled ? Palette.onAccent : Palette.textPrimary)
                     Spacer(minLength: 8)
                     Text(hdrEnabled ? L("已开启", "ON") : L("关闭", "OFF"))
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
-                        .foregroundStyle(hdrEnabled ? Palette.ink : Palette.textSecondary)
+                        .foregroundStyle(hdrEnabled ? Palette.onAccent : Palette.textSecondary)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
                         .background(
-                            Capsule().fill(hdrEnabled ? Palette.ink.opacity(0.16) : Palette.raised)
+                            Capsule().fill(hdrEnabled ? Palette.onAccent.opacity(0.18) : Palette.raised)
                         )
                 }
                 .padding(.horizontal, 12)
@@ -1167,7 +1185,7 @@ private struct CaptureFormatPanel: View {
     }
 
     private func chipForeground(selected: Bool, enabled: Bool) -> Color {
-        if selected { return Palette.ink }
+        if selected { return Palette.onAccent }
         return enabled ? Palette.textPrimary : Palette.textTertiary
     }
 
@@ -1210,7 +1228,6 @@ struct LookStripView: View {
                 LazyHStack(spacing: 8) {
                     LookStripChip(
                         title: L("原片", "Original"),
-                        colors: LookSwatch.originalColors,
                         isSelected: settings.primaryLookID == nil
                     ) {
                         app.chooseLookForCamera(nil)
@@ -1221,7 +1238,6 @@ struct LookStripView: View {
                     ForEach(orderedIDs, id: \.self) { id in
                         LookStripChip(
                             title: chipTitle(for: id),
-                            colors: library.swatchColors(for: id),
                             isSelected: settings.primaryLookID == id
                         ) {
                             app.chooseLookForCamera(id)
@@ -1235,7 +1251,7 @@ struct LookStripView: View {
             }
             // Pin the strip height: an unconstrained horizontal ScrollView is
             // greedy in a VStack and steals the space the viewfinder needs.
-            .frame(height: 80)
+            .frame(height: 40)
             .clipped()
             .onAppear {
                 if let id = settings.primaryLookID {
@@ -1254,31 +1270,165 @@ struct LookStripView: View {
 
 struct LookStripChip: View {
     let title: String
-    let colors: [Color]
     let isSelected: Bool
     let action: () -> Void
 
+    /// Text-only chip (no colour swatch / icon) in the controls column, so it
+    /// gets the Liquid Glass capsule like the other controls: selected = amber
+    /// tinted glass with dark text, the rest = regular glass with light text.
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                LookSwatch(colors: colors, cornerRadius: 10)
-                    .frame(width: 50, height: 58)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? Palette.amber : Color.white.opacity(0.10),
-                                lineWidth: isSelected ? 2 : 0.8
-                            )
-                    )
-                Text(title)
-                    .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
-                    .foregroundStyle(isSelected ? Palette.amber : Palette.textSecondary)
-                    .lineLimit(1)
-                    .frame(width: 62)
-            }
-            .padding(.vertical, 2)
+            Text(title)
+                .font(.system(size: 12.5, weight: isSelected ? .bold : .medium))
+                .foregroundStyle(isSelected ? Palette.onAccent : Palette.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .glassPill(
+                    tint: isSelected ? Palette.amber : nil,
+                    interactive: true,
+                    fallbackFill: isSelected ? Palette.amber : Palette.raised,
+                    fallbackStroke: !isSelected
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Capture roll sheet
+
+/// In-app roll opened from the shutter's bottom-left thumbnail: every shot's
+/// film render in a two-column grid, newest first. Entries still developing
+/// show a "正在冲洗" placeholder and turn into their render when finished.
+/// Untouched originals are never listed here — they live in the system Photos
+/// library only.
+struct CaptureRollSheet: View {
+    @ObservedObject var camera: CameraModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var detail: CameraModel.CapturedReview?
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
+    var body: some View {
+        ZStack {
+            Palette.ink.ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("拍摄记录", "Captures"))
+                            .font(.system(size: 22, weight: .bold, design: .serif))
+                            .foregroundStyle(Palette.textPrimary)
+                        Text(L("冲洗完成的胶片成片；原始照片请到系统相册查看",
+                               "Developed film renders; originals are in the Photos app"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.textSecondary)
+                    }
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
+                            .frame(width: 36, height: 36)
+                            .glassCircle()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(L("关闭", "Close")))
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+
+                if camera.roll.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "photo.stack")
+                            .font(.system(size: 28))
+                            .foregroundStyle(Palette.textTertiary)
+                        Text(L("还没有拍过的照片", "No captures yet"))
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Palette.textPrimary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            ForEach(camera.roll) { item in
+                                Button {
+                                    if let review = camera.review(for: item) {
+                                        detail = review
+                                    }
+                                } label: {
+                                    RollCell(item: item)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(item.phase != .ready)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 24)
+                    }
+                }
+            }
+        }
+        .sheet(item: $detail) { item in
+            CaptureReviewSheet(capture: item)
+        }
+        .presentationDetents([.large])
+        .presentationBackground(Palette.ink)
+    }
+}
+
+/// One cell of the two-column roll grid: the finished render's thumbnail, or
+/// a "正在冲洗" / "冲洗失败" placeholder for an unfinished entry.
+private struct RollCell: View {
+    let item: CameraModel.RollItem
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Palette.raised)
+            switch item.phase {
+            case .ready:
+                if let thumb = item.thumbnail {
+                    Image(uiImage: thumb)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.system(size: 22))
+                        .foregroundStyle(Palette.textTertiary)
+                }
+            case .developing:
+                VStack(spacing: 8) {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(Palette.amber)
+                    Text(L("正在冲洗", "Developing"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.textSecondary)
+                }
+            case .failed:
+                VStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(Palette.textTertiary)
+                    Text(L("冲洗失败", "Failed"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.textSecondary)
+                }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Palette.hairline, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
@@ -1295,7 +1445,7 @@ struct CaptureReviewSheet: View {
             VStack(spacing: 16) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(L("拍摄完成", "Captured"))
+                        Text(L("成片", "Film render"))
                             .font(.system(size: 22, weight: .bold, design: .serif))
                             .foregroundStyle(Palette.textPrimary)
                         Text(reviewSubtitle)
@@ -1327,7 +1477,7 @@ struct CaptureReviewSheet: View {
                 } label: {
                     Label(L("分享成片", "Share"), systemImage: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Palette.ink)
+                        .foregroundStyle(Palette.onAccent)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
                         .background(Capsule().fill(Palette.amber))

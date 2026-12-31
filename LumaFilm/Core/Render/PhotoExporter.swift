@@ -77,6 +77,39 @@ enum PhotoExporter {
         try await saveToPhotoLibrary(data: data, uniformTypeIdentifier: format.utType.identifier, creationDate: creationDate)
     }
 
+    /// Saves the film render and, when present, the untouched original in a
+    /// single Photos change block. Two sequential `performChanges` calls each
+    /// wait for the library to commit (for a 48 MP DNG that's the slowest part
+    /// of saving); one block commits both assets together.
+    static func savePairToPhotoLibrary(
+        film: Data,
+        format: ExportFormat,
+        original: Data?,
+        originalUTI: String?,
+        creationDate: Date = Date()
+    ) async throws {
+        try await ensureAuthorized()
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let renderRequest = PHAssetCreationRequest.forAsset()
+                renderRequest.creationDate = creationDate
+                let renderOptions = PHAssetResourceCreationOptions()
+                renderOptions.uniformTypeIdentifier = format.utType.identifier
+                renderRequest.addResource(with: .photo, data: film, options: renderOptions)
+
+                if let original {
+                    let originalRequest = PHAssetCreationRequest.forAsset()
+                    originalRequest.creationDate = creationDate
+                    let options = PHAssetResourceCreationOptions()
+                    if let originalUTI { options.uniformTypeIdentifier = originalUTI }
+                    originalRequest.addResource(with: .photo, data: original, options: options)
+                }
+            }
+        } catch {
+            throw ExportError.saveFailed(error.localizedDescription)
+        }
+    }
+
     /// Lower-level variant used when saving an untouched original capture whose
     /// UTI is detected from the file data itself.
     static func saveToPhotoLibrary(data: Data, uniformTypeIdentifier: String?, creationDate: Date = Date()) async throws {

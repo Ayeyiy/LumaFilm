@@ -206,6 +206,9 @@ enum CaptureProcessor {
         let usedHDR: Bool
         let pixelWidth: Int
         let pixelHeight: Int
+        /// Review-sized render archived for the in-app roll (`nil` when the
+        /// archive write failed; the render is then kept in memory instead).
+        let reviewURL: URL?
     }
 
     static func develop(
@@ -214,7 +217,8 @@ enum CaptureProcessor {
         cubes: ResolvedCubes,
         exportFormat: ExportFormat,
         quality: Double,
-        keepOriginal: Bool
+        keepOriginal: Bool,
+        rollID: UUID
     ) async -> Result<Outcome, Error> {
         guard let primary = capture.primaryData, let source = RenderService.decode(data: primary) else {
             return .failure(CaptureError.decodeFailed)
@@ -226,31 +230,37 @@ enum CaptureProcessor {
             return .failure(CaptureError.encodeFailed)
         }
 
+        // Review image for the thumbnail button / quick look. Downsample the
+        // finished render rather than decoding and rendering the (48 MP)
+        // ProRAW a second time — that doubled RAW decode time and memory.
+        let review = downsample(rendered.image, maxDimension: 1600)
+        let thumbnail = makeSquareThumbnail(from: review, side: 150)
+
+        // Archive a review-sized JPEG + 150 px thumbnail into the in-app roll
+        // (film renders only — the untouched original goes to Photos alone).
+        let archived = RollArchive.write(review: review, thumbnail: thumbnail, id: rollID)
+
         do {
-            try await PhotoExporter.saveToPhotoLibrary(data: encoded, format: exportFormat)
-
-            var savedOriginal = false
-            if keepOriginal {
-                // ProRAW: the untouched lossless DNG. Standard: the camera's own HEIC / JPEG.
-                let original = capture.rawData ?? capture.processedData ?? primary
-                let uti = PhotoExporter.imageUTI(of: original)
-                try await PhotoExporter.saveToPhotoLibrary(data: original, uniformTypeIdentifier: uti)
-                savedOriginal = true
-            }
-
-            // Review image for the thumbnail button / quick look. Downsample the
-            // finished render rather than decoding and rendering the (48 MP)
-            // ProRAW a second time — that doubled RAW decode time and memory.
-            let review = downsample(rendered.image, maxDimension: 1600)
-            let thumbnail = makeSquareThumbnail(from: review, side: 150)
+            // ProRAW: the untouched lossless DNG. Standard: the camera's own
+            // HEIC / JPEG. Film render + original go into ONE Photos change
+            // block, so saving is a single library commit instead of two
+            // sequential ones.
+            let original: Data? = keepOriginal ? (capture.rawData ?? capture.processedData ?? primary) : nil
+            try await PhotoExporter.savePairToPhotoLibrary(
+                film: encoded,
+                format: exportFormat,
+                original: original,
+                originalUTI: original.flatMap { PhotoExporter.imageUTI(of: $0) }
+            )
             return .success(Outcome(
                 review: review,
                 thumbnail: thumbnail,
-                savedOriginal: savedOriginal,
+                savedOriginal: original != nil,
                 usedRAW: capture.isRAW,
                 usedHDR: false,
                 pixelWidth: rendered.pixelWidth,
-                pixelHeight: rendered.pixelHeight
+                pixelHeight: rendered.pixelHeight,
+                reviewURL: archived?.review
             ))
         } catch {
             return .failure(error)
@@ -267,7 +277,8 @@ enum CaptureProcessor {
         cubes: ResolvedCubes,
         exportFormat: ExportFormat,
         quality: Double,
-        keepOriginal: Bool
+        keepOriginal: Bool,
+        rollID: UUID
     ) async -> Result<Outcome, Error> {
         guard let merged = await RenderService.shared.fuseHDR(frames) else {
             return .failure(CaptureError.hdrFailed)
@@ -284,27 +295,30 @@ enum CaptureProcessor {
             return .failure(CaptureError.encodeFailed)
         }
 
+        let review = downsample(rendered.image, maxDimension: 1600)
+        let thumbnail = makeSquareThumbnail(from: review, side: 150)
+        let baseFrame: Data? = (keepOriginal && merged.baseFrameIndex < frames.count)
+            ? frames[merged.baseFrameIndex]
+            : nil
+        let archived = RollArchive.write(review: review, thumbnail: thumbnail, id: rollID)
+
         do {
-            try await PhotoExporter.saveToPhotoLibrary(data: encoded, format: exportFormat)
-
-            var savedOriginal = false
-            if keepOriginal, merged.baseFrameIndex < frames.count {
-                let base = frames[merged.baseFrameIndex]
-                let uti = PhotoExporter.imageUTI(of: base)
-                try await PhotoExporter.saveToPhotoLibrary(data: base, uniformTypeIdentifier: uti)
-                savedOriginal = true
-            }
-
-            let review = downsample(rendered.image, maxDimension: 1600)
-            let thumbnail = makeSquareThumbnail(from: review, side: 150)
+            // Film render + untouched 0 EV base frame in one Photos commit.
+            try await PhotoExporter.savePairToPhotoLibrary(
+                film: encoded,
+                format: exportFormat,
+                original: baseFrame,
+                originalUTI: baseFrame.flatMap { PhotoExporter.imageUTI(of: $0) }
+            )
             return .success(Outcome(
                 review: review,
                 thumbnail: thumbnail,
-                savedOriginal: savedOriginal,
+                savedOriginal: baseFrame != nil,
                 usedRAW: false,
                 usedHDR: true,
                 pixelWidth: rendered.pixelWidth,
-                pixelHeight: rendered.pixelHeight
+                pixelHeight: rendered.pixelHeight,
+                reviewURL: archived?.review
             ))
         } catch {
             return .failure(error)

@@ -147,7 +147,7 @@ struct EditorWorkspace: View {
     private var canvas: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.black.opacity(0.38))
+                .fill(Palette.canvas)
                 .overlay(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .strokeBorder(Palette.hairline, lineWidth: 1)
@@ -179,7 +179,7 @@ struct EditorWorkspace: View {
                     if !editor.settings.isNeutral && !showingOriginal {
                         Text(L("已调整", "Edited"))
                             .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(Palette.ink)
+                            .foregroundStyle(Palette.onAccent)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background(Capsule().fill(Palette.amber))
@@ -197,10 +197,10 @@ struct EditorWorkspace: View {
     private var compareButton: some View {
         Text(showingOriginal ? L("原片", "Original") : L("按住看原片", "Hold to compare"))
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(showingOriginal ? Palette.ink : Palette.textPrimary)
+            .foregroundStyle(showingOriginal ? Palette.onAccent : Palette.finderText)
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(Capsule().fill(showingOriginal ? Palette.amber : Color.black.opacity(0.55)))
+            .background(Capsule().fill(showingOriginal ? Palette.amber : Palette.finderFill))
             .overlay(Capsule().strokeBorder(showingOriginal ? Color.clear : Color.white.opacity(0.16), lineWidth: 1))
             .contentShape(Capsule())
             .onLongPressGesture(minimumDuration: 0.1, maximumDistance: 40, pressing: { pressing in
@@ -227,7 +227,7 @@ struct EditorWorkspace: View {
                                 Text(item.title)
                                     .font(.system(size: 12.5, weight: .semibold))
                             }
-                            .foregroundStyle(tool == item ? Palette.ink : Palette.textSecondary)
+                            .foregroundStyle(tool == item ? Palette.onAccent : Palette.textSecondary)
                             .padding(.horizontal, 12)
                             .frame(height: 32)
                             .background(Capsule().fill(tool == item ? Palette.amber : Palette.raised))
@@ -313,7 +313,7 @@ struct EditorWorkspace: View {
                 PhotosPicker(selection: $pickerItem, matching: .images, photoLibrary: .shared()) {
                     Label(L("从相册选择", "Choose from library"), systemImage: "photo.on.rectangle")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Palette.ink)
+                        .foregroundStyle(Palette.onAccent)
                         .frame(width: 240, height: 48)
                         .background(Capsule().fill(Palette.amber))
                 }

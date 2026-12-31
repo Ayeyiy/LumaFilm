@@ -259,7 +259,7 @@ struct CropPanel: View {
                 .font(.system(size: 12.5, weight: .semibold))
                 .lineLimit(1)
         }
-        .foregroundStyle(active ? Palette.ink : Palette.textPrimary)
+        .foregroundStyle(active ? Palette.onAccent : Palette.textPrimary)
         .padding(.horizontal, 14)
         .frame(height: 38)
         .background(Capsule().fill(active ? Palette.amber : Palette.raised))

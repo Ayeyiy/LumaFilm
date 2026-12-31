@@ -9,7 +9,7 @@ struct LumaFilmApp: App {
             RootView()
                 .environmentObject(app)
                 .tint(Palette.amber)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(app.theme.colorScheme)
         }
     }
 }

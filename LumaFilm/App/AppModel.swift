@@ -14,6 +14,19 @@ enum AppTab: Hashable {
 final class AppModel: ObservableObject {
     @Published var tab: AppTab = .camera
 
+    /// Active appearance theme, persisted under `ui.theme`. Switching it only
+    /// flips the preferred colour scheme in `LumaFilmApp`: every `Palette`
+    /// token is a dynamic colour that re-resolves from the trait collection,
+    /// so the whole UI (and the tab bar) follows without any other plumbing.
+    @Published var theme: AppTheme {
+        didSet {
+            guard theme != oldValue else { return }
+            UserDefaults.standard.set(theme.rawValue, forKey: Self.themeKey)
+        }
+    }
+
+    static let themeKey = "ui.theme"
+
     let library: LUTLibrary
     let presets: PresetStore
     let camera: CameraModel
@@ -38,6 +51,8 @@ final class AppModel: ObservableObject {
         self.presets = presets
         self.camera = CameraModel()
         self.editor = EditorModel(library: library)
+        self.theme = AppTheme(rawValue: UserDefaults.standard.string(forKey: Self.themeKey) ?? "") ?? .dark
+        ThemeChrome.apply()
 
         // Restore the persisted viewfinder look first: every stored property
         // must be initialised before the Combine subscriptions below capture

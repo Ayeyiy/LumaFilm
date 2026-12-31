@@ -50,7 +50,7 @@ struct IconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(active ? Palette.ink : Palette.textPrimary)
+                .foregroundStyle(active ? Palette.onAccent : Palette.textPrimary)
                 .frame(width: 40, height: 40)
                 .glassCircle(
                     tint: active ? Palette.amber : nil,
@@ -84,7 +84,7 @@ struct PillButton: View {
                     .font(.system(size: compact ? 12 : 13, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(isSelected ? Palette.ink : Palette.textPrimary)
+            .foregroundStyle(isSelected ? Palette.onAccent : Palette.textPrimary)
             .padding(.horizontal, compact ? 11 : 14)
             .frame(height: compact ? 30 : 36)
             .glassPill(
@@ -424,16 +424,16 @@ struct ZoomControl: View {
         } label: {
             Text(label)
                 .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(highlighted ? Palette.ink : Palette.textPrimary)
+                .foregroundStyle(highlighted ? Palette.onAccent : Palette.finderText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.65)
                 .frame(width: ZoomStopScale.diameter, height: ZoomStopScale.diameter)
                 .background(
-                    Circle().fill(highlighted ? Palette.amber : Color.black.opacity(0.52))
+                    Circle().fill(highlighted ? Palette.amber : Palette.finderFill)
                 )
                 .overlay(
                     Circle().strokeBorder(
-                        highlighted ? Color.clear : Color.white.opacity(0.14),
+                        highlighted ? Color.clear : Palette.finderStroke,
                         lineWidth: 1
                     )
                 )

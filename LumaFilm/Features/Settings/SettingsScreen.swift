@@ -28,6 +28,7 @@ struct SettingsScreen: View {
                         subtitle: L("全部功能在本机离线运行", "Everything runs on-device, offline")
                     )
 
+                    appearanceSection
                     shootingSection
                     developSection
                     cameraSection
@@ -60,6 +61,81 @@ struct SettingsScreen: View {
                 photoAccess = PhotoExporter.authorizationStatus()
             }
         }
+    }
+
+    // MARK: - Appearance
+
+    private var appearanceSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("外观", "Appearance"))
+            VStack(alignment: .leading, spacing: 10) {
+                Text(L("界面主题", "Theme"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.textPrimary)
+                Text(L("「暗房」是原来的深色暖灰配琥珀；「米白」取自 LumaFilm 标志的米白底 + 陶土橙 / 雾蓝，整体切换为浅色界面。",
+                       "Darkroom is the original warm near-black with amber. Cream comes from the LumaFilm logo — off-white paper with terracotta and dusty blue — and switches the whole UI to a light style."))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    ForEach(AppTheme.allCases) { theme in
+                        themeCard(theme)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardBackground(cornerRadius: 18)
+        }
+    }
+
+    private func themeCard(_ theme: AppTheme) -> some View {
+        let selected = app.theme == theme
+        return Button {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                app.theme = theme
+            }
+            Haptics.selection()
+        } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 4) {
+                    ForEach(Array(theme.previewHexes.enumerated()), id: \.offset) { entry in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(Color(hex: entry.element))
+                            .frame(height: 14)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Text(theme.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selected ? Palette.onAccent : Palette.textPrimary)
+                    Spacer(minLength: 4)
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Palette.onAccent)
+                    }
+                }
+                Text(theme.subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(selected ? Palette.onAccent.opacity(0.9) : Palette.textTertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(selected ? Palette.amber : Palette.raised)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(selected ? Color.clear : Palette.hairline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("\(theme.title) — \(theme.subtitle)"))
     }
 
     // MARK: - Sections
