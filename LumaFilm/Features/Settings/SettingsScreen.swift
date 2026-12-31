@@ -195,6 +195,11 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(L("管线自检（灰阶 64/128/192 → 原片 / Portra 400）：\(RenderService.pipelineSelfTestSummary)",
+                           "Pipeline self-test (grey 64/128/192 → plain / Portra 400): \(RenderService.pipelineSelfTestSummary)"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)

@@ -94,7 +94,7 @@ enum ColorSpaceMode: String, CaseIterable, Identifiable {
 struct ResolvedColorSpaces: Sendable {
     let mode: ColorSpaceMode
     let isWideGamut: Bool
-    /// Fixed working space (gamma-encoded extended sRGB).
+    /// Fixed working space (extended linear sRGB).
     let working: CGColorSpace
     /// Output / export space: sRGB or Display P3.
     let output: CGColorSpace
@@ -110,8 +110,17 @@ enum ColorSpaceResolver {
 
     private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let p3Space = CGColorSpace(name: CGColorSpace.displayP3) ?? sRGBSpace
-    /// Gamma-encoded sRGB with extended range — the one and only working space.
-    static let workingSpace = CGColorSpace(name: CGColorSpace.extendedSRGB) ?? sRGBSpace
+    /// Standard Core Image working space: **extended linear sRGB**.
+    ///
+    /// v1.0.11–v1.0.16 set this to gamma-encoded `extendedSRGB` to try to make
+    /// `CIColorCube` read sRGB values. Core Image's processing pipeline is
+    /// linear, so a non-linear working space made the input conversion decode
+    /// to linear while the output conversion treated the values as already
+    /// display-encoded — every rendered frame came out gamma-decoded once
+    /// (dark, crushed, warm). The film LUT no longer goes through
+    /// `CIColorCube` (see `LUTRenderer`, which converts explicitly), so the
+    /// context can use the standard linear working space again.
+    static let workingSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) ?? sRGBSpace
 
     /// Must be called once from the main thread (AppModel.init) so that render
     /// threads only read the cached flag and never touch UIKit.

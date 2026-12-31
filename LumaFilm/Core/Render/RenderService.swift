@@ -77,6 +77,44 @@ final class RenderService {
     /// so one render never mixes two settings.
     var spaces: ResolvedColorSpaces { ColorSpaceResolver.current }
 
+    /// Diagnostic: pushes three known grey levels (64 / 128 / 192) through the
+    /// real render pipeline — once with no look, once with Portra 400 at 100 %
+    /// — and reads the resulting red-channel bytes. A correct pipeline gives
+    /// 64·128·192 for "no look" and 101·193·214 for Portra 400.
+    static let pipelineSelfTestSummary: String = {
+        let levels: [UInt8] = [64, 128, 192]
+        var pixels: [UInt8] = []
+        for v in levels { pixels.append(contentsOf: [v, v, v, 255]) }
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let cg = CGImage(
+                width: 3, height: 1,
+                bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 12,
+                space: sRGB,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+              ) else {
+            return "—"
+        }
+        let input = CIImage(cgImage: cg)
+        let context = RenderService.shared.context(for: ColorSpaceResolver.resolve(.sRGB))
+        func read(_ image: CIImage) -> String {
+            let extent = image.extent.integral
+            guard let out = context.createCGImage(image, from: extent, format: .RGBA8, colorSpace: sRGB),
+                  let data = out.dataProvider?.data else { return "—" }
+            let bytes = [UInt8](data as Data)
+            let bpp = max(out.bitsPerPixel / 8, 1)
+            return (0..<3).map { String(Int(bytes[$0 * bpp])) }.joined(separator: "·")
+        }
+        let plain = RenderPipeline.process(input, settings: .neutral, cubes: ResolvedCubes())
+        var look = LookSettings.neutral
+        look.primaryLookID = "portra400"
+        look.primaryIntensity = 1.0
+        let cubes = LUTLibrary.shared.resolve(look)
+        let graded = RenderPipeline.process(input, settings: look, cubes: cubes)
+        return "\(read(plain)) / \(read(graded))"
+    }()
+
     /// Output colour space (sRGB or Display P3) used to encode CGImages / exports.
     var colorSpace: CGColorSpace { spaces.output }
 
