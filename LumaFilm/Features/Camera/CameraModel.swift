@@ -1779,7 +1779,8 @@ final class CameraModel: NSObject, ObservableObject {
                 exportFormat: request.outputFormat,
                 quality: request.outputQuality,
                 keepOriginal: request.keepOriginal,
-                rollID: rollID
+                rollID: rollID,
+                filmEdge: request.filmEdge
             )
         }
     }
@@ -1793,7 +1794,8 @@ final class CameraModel: NSObject, ObservableObject {
                 exportFormat: request.outputFormat,
                 quality: request.outputQuality,
                 keepOriginal: request.keepOriginal,
-                rollID: rollID
+                rollID: rollID,
+                filmEdge: request.filmEdge
             )
         }
     }

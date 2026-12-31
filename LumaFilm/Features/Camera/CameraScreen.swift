@@ -20,6 +20,13 @@ struct CameraScreen: View {
     /// In-app HDR: three-frame exposure bracket (-2 / 0 / +2 EV) fused in the
     /// render pipeline. Standard (HEIC / JPEG) format only, fixed 12 MP.
     @AppStorage("capture.hdrEnabled") private var hdrEnabled = false
+    /// 片边 (film edge): the saved film render is placed on a stylised film
+    /// strip (rebate, perforations, edge print, frame number, optional date).
+    @AppStorage("capture.filmEdgeEnabled") private var filmEdgeEnabled = false
+    @AppStorage("capture.filmEdgeGauge") private var filmEdgeGaugeRaw = FilmEdgeSettings.Gauge.film135.rawValue
+    @AppStorage("capture.filmEdgeDate") private var filmEdgeDate = false
+    /// Rolling frame number on the strip edge (1…36, wraps).
+    @AppStorage("capture.filmEdgeFrame") private var filmEdgeFrame = 1
 
     @State private var focusPoint: CGPoint?
     @State private var focusHideTask: Task<Void, Never>?
@@ -278,6 +285,9 @@ struct CameraScreen: View {
                 rawMegapixelsChoice: $rawMegapixelsChoice,
                 standardMegapixelsChoice: $standardMegapixelsChoice,
                 hdrEnabled: $hdrEnabled,
+                filmEdgeEnabled: $filmEdgeEnabled,
+                filmEdgeGaugeRaw: $filmEdgeGaugeRaw,
+                filmEdgeDate: $filmEdgeDate,
                 onClose: {
                     withAnimation(.easeOut(duration: 0.16)) { showFormatMenu = false }
                 }
@@ -771,9 +781,45 @@ struct CameraScreen: View {
                 ? CameraModel.hdrMegapixels
                 : (rawBadgeActive ? effectiveRawMegapixels : effectiveStandardMegapixels),
             keepOriginal: keepOriginal,
-            useHDR: hdrEnabled
+            useHDR: hdrEnabled,
+            filmEdge: currentFilmEdge
         )
+        if filmEdgeEnabled {
+            filmEdgeFrame = filmEdgeFrame >= 36 ? 1 : filmEdgeFrame + 1
+        }
         camera.capturePhoto(request)
+    }
+
+    // MARK: - Film edge request
+
+    private static let filmEdgeDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yy MM dd"
+        return formatter
+    }()
+
+    /// Stock imprint for the strip edge: the active look's title in capitals
+    /// ("Portra 400" → "PORTRA 400"); plain "原片" falls back to LUMAFILM 400.
+    private var filmEdgeImprint: String {
+        if let id = settings.primaryLookID {
+            let title = library.title(for: id).uppercased()
+            if !title.isEmpty { return title }
+        }
+        return "LUMAFILM 400"
+    }
+
+    private var currentFilmEdge: FilmEdgeSettings? {
+        guard filmEdgeEnabled else { return nil }
+        var edge = FilmEdgeSettings()
+        edge.enabled = true
+        edge.gauge = FilmEdgeSettings.Gauge(rawValue: filmEdgeGaugeRaw) ?? .film135
+        edge.edgeText = filmEdgeImprint
+        edge.showFrameNumber = true
+        edge.frameNumber = filmEdgeFrame
+        edge.showDate = filmEdgeDate
+        edge.dateText = Self.filmEdgeDateFormatter.string(from: Date())
+        return edge
     }
 
     private func handleTap(at point: CGPoint, in size: CGSize) {
@@ -872,6 +918,9 @@ private struct CaptureFormatPanel: View {
     @Binding var rawMegapixelsChoice: Int
     @Binding var standardMegapixelsChoice: Int
     @Binding var hdrEnabled: Bool
+    @Binding var filmEdgeEnabled: Bool
+    @Binding var filmEdgeGaugeRaw: String
+    @Binding var filmEdgeDate: Bool
     let onClose: () -> Void
 
     private var camera: CameraModel { app.camera }
@@ -923,6 +972,7 @@ private struct CaptureFormatPanel: View {
             formatSection
             hdrSection
             resolutionSection
+            filmEdgeSection
         }
         .padding(16)
         // Liquid Glass card on iOS 26+, the original opaque rounded card before.
@@ -1065,6 +1115,84 @@ private struct CaptureFormatPanel: View {
         }
         return L("开启后一次快门连拍 −2 / 0 / +2 EV 三帧并机内合成 HDR 成片（仅标准格式、12 MP、不支持闪光）。",
                  "When on, one shutter fires a −2 / 0 / +2 EV bracket fused in-app into an HDR photo (standard format, 12 MP only, no flash).")
+    }
+
+    // MARK: Film edge
+
+    private var filmEdgeGauge: FilmEdgeSettings.Gauge {
+        FilmEdgeSettings.Gauge(rawValue: filmEdgeGaugeRaw) ?? .film135
+    }
+
+    private var filmEdgeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionLabel(L("片边", "Film edge"))
+            Button {
+                filmEdgeEnabled.toggle()
+                Haptics.selection()
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("胶片片边", "Film Edge"))
+                            .font(.system(size: 13, weight: .bold))
+                        Text(filmEdgeEnabled
+                             ? L("\(filmEdgeGauge.title) · 成片加片基 / 齿孔 / 边字 / 帧号",
+                                 "\(filmEdgeGauge.title) · rebate, perforations, edge print, frame no.")
+                             : L("关闭 · 成片不带片边", "Off · plain film render"))
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .opacity(0.8)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .foregroundStyle(filmEdgeEnabled ? Palette.onAccent : Palette.textPrimary)
+                    Spacer(minLength: 8)
+                    Text(filmEdgeEnabled ? L("已开启", "ON") : L("关闭", "OFF"))
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(filmEdgeEnabled ? Palette.onAccent : Palette.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(filmEdgeEnabled ? Palette.onAccent.opacity(0.18) : Palette.raised)
+                        )
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassRoundedRect(
+                    cornerRadius: 14,
+                    tint: filmEdgeEnabled ? Palette.amber : nil,
+                    interactive: true,
+                    fallbackFill: filmEdgeEnabled ? Palette.amber : Palette.raised,
+                    fallbackStrokeColor: filmEdgeEnabled ? Color.clear : Palette.hairline
+                )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(L("胶片片边", "Film Edge")))
+            .accessibilityValue(Text(filmEdgeEnabled ? L("已开启", "On") : L("关闭", "Off")))
+
+            if filmEdgeEnabled {
+                HStack(spacing: 8) {
+                    ForEach(FilmEdgeSettings.Gauge.allCases) { gauge in
+                        PillButton(title: gauge.title, isSelected: filmEdgeGauge == gauge, compact: true) {
+                            filmEdgeGaugeRaw = gauge.rawValue
+                            Haptics.selection()
+                        }
+                    }
+                    PillButton(title: L("日期戳", "Date back"), isSelected: filmEdgeDate, compact: true) {
+                        filmEdgeDate.toggle()
+                        Haptics.selection()
+                    }
+                }
+                Text(filmEdgeHint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var filmEdgeHint: String {
+        L("成片按画幅居中裁切（135 = 3:2、120 6×7 = 5:4）并套上片基、齿孔（135）、边字与帧号；原片 / DNG 不受影响。片边版式为风格化复原。",
+          "The film render is centre-cropped to the frame (135 = 3:2, 120 6×7 = 5:4) and laid on a strip with rebate, perforations (135), edge print and frame number. Originals / DNG stay untouched. The edge layout is a stylised recreation.")
     }
 
     private func formatChip(

@@ -52,6 +52,9 @@ struct CaptureRequest {
     /// fused into one image, then developed with the active film look. HDR
     /// always uses the standard (HEIC / JPEG) path, never ProRAW.
     let useHDR: Bool
+    /// Optional film-edge treatment applied to the finished film render (the
+    /// render is placed on a stylised film strip). nil = no edge.
+    let filmEdge: FilmEdgeSettings?
 }
 
 /// Raw and/or processed payload collected for one capture request.
@@ -234,7 +237,8 @@ enum CaptureProcessor {
         exportFormat: ExportFormat,
         quality: Double,
         keepOriginal: Bool,
-        rollID: UUID
+        rollID: UUID,
+        filmEdge: FilmEdgeSettings?
     ) async -> Result<Outcome, Error> {
         guard let primary = capture.primaryData, let source = RenderService.decode(data: primary) else {
             return .failure(CaptureError.decodeFailed)
@@ -242,14 +246,18 @@ enum CaptureProcessor {
         guard let rendered = await RenderService.shared.photo(source, settings: settings, cubes: cubes, maxDimension: nil) else {
             return .failure(CaptureError.renderFailed)
         }
-        guard let encoded = PhotoExporter.encode(rendered.cgImage, format: exportFormat, quality: quality) else {
+        // Optional film-edge strip (composed after the film pipeline, so the
+        // rebate / perforations / edge print are never film-graded).
+        let outputImage = applyingFilmEdge(rendered.image, filmEdge)
+        guard let outputCG = outputImage.cgImage,
+              let encoded = PhotoExporter.encode(outputCG, format: exportFormat, quality: quality) else {
             return .failure(CaptureError.encodeFailed)
         }
 
         // Review image for the thumbnail button / quick look. Downsample the
         // finished render rather than decoding and rendering the (48 MP)
         // ProRAW a second time — that doubled RAW decode time and memory.
-        let review = downsample(rendered.image, maxDimension: 1600)
+        let review = downsample(outputImage, maxDimension: 1600)
         let thumbnail = makeSquareThumbnail(from: review, side: 150)
 
         // Archive a review-sized JPEG + full-frame preview into the in-app
@@ -274,8 +282,8 @@ enum CaptureProcessor {
                 savedOriginal: original != nil,
                 usedRAW: capture.isRAW,
                 usedHDR: false,
-                pixelWidth: rendered.pixelWidth,
-                pixelHeight: rendered.pixelHeight,
+                pixelWidth: outputCG.width,
+                pixelHeight: outputCG.height,
                 reviewURL: archived?.review
             ))
         } catch {
@@ -294,7 +302,8 @@ enum CaptureProcessor {
         exportFormat: ExportFormat,
         quality: Double,
         keepOriginal: Bool,
-        rollID: UUID
+        rollID: UUID,
+        filmEdge: FilmEdgeSettings?
     ) async -> Result<Outcome, Error> {
         guard let merged = await RenderService.shared.fuseHDR(frames) else {
             return .failure(CaptureError.hdrFailed)
@@ -307,11 +316,13 @@ enum CaptureProcessor {
         ) else {
             return .failure(CaptureError.renderFailed)
         }
-        guard let encoded = PhotoExporter.encode(rendered.cgImage, format: exportFormat, quality: quality) else {
+        let outputImage = applyingFilmEdge(rendered.image, filmEdge)
+        guard let outputCG = outputImage.cgImage,
+              let encoded = PhotoExporter.encode(outputCG, format: exportFormat, quality: quality) else {
             return .failure(CaptureError.encodeFailed)
         }
 
-        let review = downsample(rendered.image, maxDimension: 1600)
+        let review = downsample(outputImage, maxDimension: 1600)
         let thumbnail = makeSquareThumbnail(from: review, side: 150)
         let baseFrame: Data? = (keepOriginal && merged.baseFrameIndex < frames.count)
             ? frames[merged.baseFrameIndex]
@@ -332,13 +343,22 @@ enum CaptureProcessor {
                 savedOriginal: baseFrame != nil,
                 usedRAW: false,
                 usedHDR: true,
-                pixelWidth: rendered.pixelWidth,
-                pixelHeight: rendered.pixelHeight,
+                pixelWidth: outputCG.width,
+                pixelHeight: outputCG.height,
                 reviewURL: archived?.review
             ))
         } catch {
             return .failure(error)
         }
+    }
+
+    /// Applies the film-edge strip when enabled; returns the untouched render
+    /// otherwise (or when composition is impossible).
+    private static func applyingFilmEdge(_ image: UIImage, _ edge: FilmEdgeSettings?) -> UIImage {
+        guard let edge, edge.enabled, let composed = FilmEdgeComposer.compose(image, settings: edge) else {
+            return image
+        }
+        return composed
     }
 
     /// Downscales a freshly rendered photo so its long edge is at most
