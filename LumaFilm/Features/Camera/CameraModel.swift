@@ -209,8 +209,6 @@ final class CameraModel: NSObject, ObservableObject {
     private let videoOutput = AVCaptureVideoDataOutput()
     private var activeInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
-    /// Physical back lenses cached for resolution lookups on a virtual camera.
-    private var backPhysicalDevices: [AVCaptureDevice] = []
     private var frameRelay: FrameRelay?
     private var processors: [Int64: AnyObject] = [:]
     /// Serial development chain (main-thread confined): frames are developed
@@ -427,18 +425,16 @@ final class CameraModel: NSObject, ObservableObject {
                                rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0,
                                rawOptions: [], standardOptions: [])
         }
-        // A virtual multi-camera's `activeFormat` advertises only a subset of
-        // the physical still buckets (on a 17 Pro it stops at 24 MP instead of
-        // the 48 MP a physical lens exposes), so the option list is read from
-        // the physical wide (main) lens — the one that always carries the
-        // largest ProRAW bucket.
-        let formatDevice: AVCaptureDevice
-        if Self.isVirtualCamera(device) {
-            formatDevice = physicalBackDevices().first(where: { $0.deviceType == .builtInWideAngleCamera }) ?? device
-        } else {
-            formatDevice = device
-        }
-        let supported = formatDevice.activeFormat.supportedMaxPhotoDimensions
+        // Only the sizes the **active device's own format** advertises may be
+        // used: `AVCapturePhotoOutput.maxPhotoDimensions` and every
+        // `AVCapturePhotoSettings.maxPhotoDimensions` are validated against
+        // this list and AVFoundation raises an NSException for anything else
+        // (v1.0.25 crashed at launch doing exactly that with a 48 MP bucket
+        // borrowed from the physical wide lens). A virtual multi-camera tops
+        // out at 24 MP — the 48 MP bucket only exists on the physical
+        // wide-angle device, so 48 MP is unavailable while the virtual camera
+        // is the session input.
+        let supported = device.activeFormat.supportedMaxPhotoDimensions
         guard !supported.isEmpty else {
             return CaptureSpec(raw: nil, rawFlash: nil, standard: nil,
                                rawMegapixels: 0, rawFlashMegapixels: 0, standardMegapixels: 0,
@@ -494,63 +490,42 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     /// A requested dimension is only valid when the active format supports it
-    /// and it does not exceed the photo output's configured maximum.
+    /// and it does not exceed the photo output's configured maximum. Anything
+    /// outside the active format's `supportedMaxPhotoDimensions` raises an
+    /// NSException in AVFoundation, so the request is clamped into that list.
     private func usableDimension(_ dims: CMVideoDimensions?) -> CMVideoDimensions? {
         guard let dims else { return nil }
         let output = photoOutput.maxPhotoDimensions
         guard dims.width > 0, dims.height > 0,
               dims.width <= output.width, dims.height <= output.height else { return nil }
-        // On a virtual camera the requested resolution is validated against
-        // the physical lens that is delivering frames right now: that lens's
-        // own `supportedMaxPhotoDimensions` decides which buckets exist (48 MP
-        // on the 17 Pro's three 48 MP lenses, 12 MP on an older telephoto or
-        // ultra-wide). A size the active lens cannot deliver falls back to its
-        // largest bucket instead of being sent to AVCapturePhotoSettings.
-        if let active = activeDevice, Self.isVirtualCamera(active) {
-            let supported = currentPhysicalDevice()?.activeFormat.supportedMaxPhotoDimensions ?? []
-            if !supported.isEmpty {
-                let largest = supported.max { Self.pixelCount($0) < Self.pixelCount($1) }
-                if let exact = supported.first(where: { Self.pixelCount($0) == Self.pixelCount(dims) }) {
-                    return exact
-                }
-                if let largest, Self.pixelCount(dims) > Self.pixelCount(largest) {
-                    return largest
-                }
-                return largest ?? dims
-            }
-        }
-        return dims
+        return clampedPhotoOutputMaxDimensions(dims)
     }
 
-    /// Physical back lenses (ultra-wide / wide / tele) used for resolution
-    /// lookups on a virtual multi-camera. Cached after the first call.
-    private func physicalBackDevices() -> [AVCaptureDevice] {
-        if !backPhysicalDevices.isEmpty { return backPhysicalDevices }
-        backPhysicalDevices = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera],
-            mediaType: .video, position: .back
-        ).devices
-        return backPhysicalDevices
+    /// Still buckets the active device's current format accepts. For a virtual
+    /// multi-camera this is at most 24 MP (12 / 24 MP); the 48 MP bucket only
+    /// exists on the physical wide-angle device.
+    private func activeSupportedDimensions() -> [CMVideoDimensions] {
+        activeDevice?.activeFormat.supportedMaxPhotoDimensions ?? []
     }
 
-    /// The physical back lens delivering frames at the current zoom: the
-    /// ultra-wide below 1×, the telephoto at or above its stop, the wide
-    /// (main) camera in between.
-    private func currentPhysicalDevice() -> AVCaptureDevice? {
-        guard let device = activeDevice else { return nil }
-        guard Self.isVirtualCamera(device) else { return device }
-        let physical = physicalBackDevices()
-        guard !physical.isEmpty else { return device }
-        let display = zoomFactor
-        if display < 0.95, let ultra = physical.first(where: { $0.deviceType == .builtInUltraWideCamera }) {
-            return ultra
+    /// Clamps a requested still size into the active format's supported
+    /// buckets: exact pixel match, else the largest bucket not larger than
+    /// `dims`, else the smallest bucket. Returns nil only when the active
+    /// format exposes no photo dimensions at all.
+    private func clampedPhotoOutputMaxDimensions(_ dims: CMVideoDimensions?) -> CMVideoDimensions? {
+        let supported = activeSupportedDimensions()
+        guard !supported.isEmpty else { return nil }
+        guard let dims else {
+            return supported.max { Self.pixelCount($0) < Self.pixelCount($1) }
         }
-        if let teleLens = availableLenses.last(where: { $0.displayFactor >= 1.9 }),
-           display >= teleLens.displayFactor - 0.01,
-           let tele = physical.first(where: { $0.deviceType == .builtInTelephotoCamera }) {
-            return tele
+        if let exact = supported.first(where: { Self.pixelCount($0) == Self.pixelCount(dims) }) {
+            return exact
         }
-        return physical.first(where: { $0.deviceType == .builtInWideAngleCamera }) ?? device
+        let notLarger = supported.filter { Self.pixelCount($0) <= Self.pixelCount(dims) }
+        if let best = notLarger.max(by: { Self.pixelCount($0) < Self.pixelCount($1) }) {
+            return best
+        }
+        return supported.min { Self.pixelCount($0) < Self.pixelCount($1) }
     }
 
     /// Raises the photo output's maximum photo dimensions to the largest size
@@ -564,14 +539,16 @@ final class CameraModel: NSObject, ObservableObject {
     /// re-enable so a switch costs a single session reconfiguration instead
     /// of one per settings change.
     private func applyPhotoOutputMaxDimensions() {
-        guard let desired = captureSpec().raw else { return }
+        // Never write a size the active format does not list: the setter
+        // throws an NSException for unsupported dimensions.
+        guard let desired = clampedPhotoOutputMaxDimensions(captureSpec().raw) else { return }
         let current = photoOutput.maxPhotoDimensions
         if current.width == desired.width, current.height == desired.height { return }
         photoOutput.maxPhotoDimensions = desired
     }
 
     private func syncPhotoOutputMaxDimensions() {
-        guard let desired = captureSpec().raw else { return }
+        guard let desired = clampedPhotoOutputMaxDimensions(captureSpec().raw) else { return }
         let current = photoOutput.maxPhotoDimensions
         if current.width == desired.width, current.height == desired.height { return }
         session.beginConfiguration()
@@ -692,7 +669,7 @@ final class CameraModel: NSObject, ObservableObject {
             // Raise its ceiling to the active format's largest bucket (48 MP on
             // a 16/17/18 Pro) before committing; per-shot settings then pick
             // 48 MP for ProRAW or 24 MP for standard captures.
-            if let largest = captureSpec().raw {
+            if let largest = clampedPhotoOutputMaxDimensions(captureSpec().raw) {
                 photoOutput.maxPhotoDimensions = largest
             }
             // Connections exist as soon as inputs and outputs are attached, so
