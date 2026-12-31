@@ -37,6 +37,10 @@ final class PreviewFrameStore: @unchecked Sendable {
     /// square sensor (buffers are tall or square) and needs no 90° rotation.
     private var rawSensorPortrait = false
     private var hasSensorFrame = false
+    /// Sampled raw RGB mean of an occasional camera frame (0…255), used by the
+    /// diagnostics line in Settings to show what the sensor feed looks like
+    /// before the film pipeline touches it.
+    private var lastFrameMean: (r: Int, g: Int, b: Int)?
     private var settings: LookSettings = .cameraDefault
     private var cubes = ResolvedCubes()
     /// Bumped whenever the displayed frame or its look can have changed, so
@@ -56,7 +60,56 @@ final class PreviewFrameStore: @unchecked Sendable {
         }
         latestBuffer = buffer
         generation &+= 1
+        let currentGeneration = generation
         lock.unlock()
+
+        // Every 24th frame, sample the raw BGRA feed (16×16 grid) so Settings
+        // can report whether the camera buffers arrive as bright display-encoded
+        // values or as dark linear values.
+        if currentGeneration % 24 == 1, let mean = Self.sampledMeanRGB(buffer) {
+            lock.lock()
+            lastFrameMean = mean
+            lock.unlock()
+        }
+    }
+
+    /// Raw RGB mean of the most recently sampled camera frame (0…255).
+    func lastFrameMeanRGB() -> (r: Int, g: Int, b: Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastFrameMean
+    }
+
+    /// Reads a sparse 16×16 grid of BGRA pixels and returns their mean RGB.
+    private static func sampledMeanRGB(_ buffer: CVPixelBuffer) -> (r: Int, g: Int, b: Int)? {
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        guard width > 0, height > 0 else { return nil }
+        let pointer = base.assumingMemoryBound(to: UInt8.self)
+        let stepX = max(1, width / 16)
+        let stepY = max(1, height / 16)
+        var sumR = 0, sumG = 0, sumB = 0, count = 0
+        var y = 0
+        while y < height {
+            let row = pointer + y * bytesPerRow
+            var x = 0
+            while x < width {
+                let offset = x * 4
+                sumB += Int(row[offset])
+                sumG += Int(row[offset + 1])
+                sumR += Int(row[offset + 2])
+                count += 1
+                x += stepX
+            }
+            y += stepY
+        }
+        guard count > 0 else { return nil }
+        return (sumR / count, sumG / count, sumB / count)
     }
 
     func update(settings: LookSettings, cubes: ResolvedCubes) {

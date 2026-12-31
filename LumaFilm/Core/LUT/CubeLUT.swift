@@ -20,6 +20,8 @@ struct CubeLUT: Sendable, Equatable {
     let rgb: [Float]
     /// Interleaved RGBA float32 data for `CIColorCube` (alpha = 1).
     let rgbaData: Data
+    /// Per-instance identity used to key adapted (re-baked) table caches.
+    let id: String
 
     enum ParseError: LocalizedError, Equatable {
         case empty
@@ -196,6 +198,7 @@ struct CubeLUT: Sendable, Equatable {
         self.domainMax = high
         self.rgb = table
         self.rgbaData = packed
+        self.id = UUID().uuidString
     }
 
     /// Builds a cube directly from a normalised RGB table on the unit domain
@@ -225,6 +228,7 @@ struct CubeLUT: Sendable, Equatable {
         self.domainMax = SIMD3<Float>(1, 1, 1)
         self.rgb = rgb
         self.rgbaData = packed
+        self.id = UUID().uuidString
     }
 
     /// Loads and parses a `.cube` file from disk.

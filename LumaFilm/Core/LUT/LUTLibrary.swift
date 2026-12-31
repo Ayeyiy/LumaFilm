@@ -28,9 +28,6 @@ final class LUTLibrary: ObservableObject, @unchecked Sendable {
     }
 
     private let cache = NSCache<NSString, CubeBox>()
-    private let adaptedLock = NSLock()
-    private var adaptedCubes: [String: CubeLUT] = [:]
-    private var adaptedOrder: [String] = []
     private var swatchCache: [String: [Color]] = [:]
     private var foldersFavoritesKey = "lut.favorites.v1"
     private let userDirectory: URL
@@ -191,46 +188,16 @@ final class LUTLibrary: ObservableObject, @unchecked Sendable {
     }
 
     /// Resolves every LUT referenced by `settings` into one value passed to renderers.
-    /// Each cube is re-baked for the domain Core Image's `CIColorCube` actually
-    /// uses on this device (`LUTDomainProbe`), so the film look is identical no
-    /// matter how the context's working colour space is handled.
+    /// The cubes are the raw baked tables; render paths obtain the variant for
+    /// the colour domain Core Image actually uses on that path through
+    /// `ResolvedCubes.cube(for:model:)`.
     func resolve(_ settings: LookSettings) -> ResolvedCubes {
-        let model = LUTDomainProbe.current
         var cubes: [String: CubeLUT] = [:]
         let ids = [settings.primaryLookID, settings.secondaryLookID].compactMap { $0 }
         for id in ids where cubes[id] == nil {
-            if let lut = cube(for: id) {
-                cubes[id] = adaptedCube(lut, id: id, model: model)
-            }
+            if let lut = cube(for: id) { cubes[id] = lut }
         }
         return ResolvedCubes(cubes: cubes)
-    }
-
-    /// Cached re-baked cube for `(look id, detected domain)`. Only a handful
-    /// are kept: an adapted table at 64³ is ~7 MB in memory.
-    private func adaptedCube(_ lut: CubeLUT, id: String, model: LUTDomainModel) -> CubeLUT {
-        guard !model.usesRawTable else { return lut }
-        let key = "\(id)|\(model.rawValue)"
-        adaptedLock.lock()
-        if let cached = adaptedCubes[key] {
-            adaptedLock.unlock()
-            return cached
-        }
-        adaptedLock.unlock()
-
-        let adapted = lut.adapted(for: model)
-
-        adaptedLock.lock()
-        if adaptedCubes[key] == nil {
-            adaptedCubes[key] = adapted
-            adaptedOrder.append(key)
-            while adaptedOrder.count > 4, let oldest = adaptedOrder.first {
-                adaptedOrder.removeFirst()
-                adaptedCubes.removeValue(forKey: oldest)
-            }
-        }
-        adaptedLock.unlock()
-        return adapted
     }
 
     // MARK: - Swatches

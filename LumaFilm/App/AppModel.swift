@@ -35,9 +35,10 @@ final class AppModel: ObservableObject {
         // only read the cached flag afterwards.
         ColorSpaceResolver.prepareOnMain()
         // Measure once which gamma domain Core Image's CIColorCube really uses
-        // in our render contexts (tiny probe render) before any frame is drawn,
-        // so the LUT tables are adapted before the first resolve().
-        _ = LUTDomainProbe.current
+        // on each render path (tiny probe render with the real Portra cube)
+        // before any frame is drawn, so LUT lookups are adapted from the start.
+        _ = LUTDomainProbe.stillModel
+        _ = LUTDomainProbe.previewModel
         self.library = library
         self.presets = presets
         self.camera = CameraModel()

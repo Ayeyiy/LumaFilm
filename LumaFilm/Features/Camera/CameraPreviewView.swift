@@ -113,7 +113,8 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
             source,
             settings: snapshot.settings,
             cubes: snapshot.cubes,
-            maxDimension: previewMaxDimension
+            maxDimension: previewMaxDimension,
+            lutModel: LUTDomainProbe.previewModel
         )
         let extent = output.extent
         guard extent.width > 1, extent.height > 1 else { return }

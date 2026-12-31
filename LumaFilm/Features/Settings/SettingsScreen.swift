@@ -190,8 +190,13 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(L("胶片查表探测：\(LUTDomainProbe.current.detail)",
-                           "Film LUT domain probe: \(LUTDomainProbe.current.detail)"))
+                    Text(L("胶片查表探测（成片/暗房）：\(LUTDomainProbe.detail(for: .still))",
+                           "Film LUT probe (stills/darkroom): \(LUTDomainProbe.detail(for: .still))"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(L("胶片查表探测（取景）：\(LUTDomainProbe.detail(for: .preview))",
+                           "Film LUT probe (viewfinder): \(LUTDomainProbe.detail(for: .preview))"))
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -241,9 +246,19 @@ struct SettingsScreen: View {
                 infoRow(L("已存配方", "Formulas"), L("\(app.presets.presets.count) 个", "\(app.presets.presets.count)"))
                 rowDivider
                 infoRow(L("内置胶片", "Built-in looks"), L("\(app.library.looks.count) 枚", "\(app.library.looks.count)"))
+                rowDivider
+                infoRow(L("取景帧原始均值", "Raw viewfinder frame mean"), previewFrameMeanText)
             }
             .cardBackground(cornerRadius: 18)
         }
+    }
+
+    /// Diagnostic: sampled raw RGB mean of the latest camera frame (0…255),
+    /// before any look is applied. A normal display-encoded feed reads around
+    /// 90–140 here; a linear-light feed reads much lower.
+    private var previewFrameMeanText: String {
+        guard let mean = app.camera.previewStore.lastFrameMeanRGB() else { return "—" }
+        return "R \(mean.r) · G \(mean.g) · B \(mean.b)"
     }
 
     private var aboutSection: some View {

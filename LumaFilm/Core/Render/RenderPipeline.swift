@@ -27,24 +27,41 @@ enum RenderPipeline {
 
     // MARK: - Entry points
 
-    /// Full pipeline for a still image (export / editor preview / thumbnails).
+    /// Full pipeline for a still image (export / editor preview / thumbnails),
+    /// rendered with `createCGImage` (the "still" LUT domain probe).
     static func process(_ input: CIImage, settings: LookSettings, cubes: ResolvedCubes) -> CIImage {
+        process(input, settings: settings, cubes: cubes, lutModel: LUTDomainProbe.stillModel)
+    }
+
+    /// Full pipeline with an explicit LUT colour-domain model, so each render
+    /// path (stills / viewfinder) can use the cube variant that matches what
+    /// Core Image actually does on that path.
+    static func process(
+        _ input: CIImage,
+        settings: LookSettings,
+        cubes: ResolvedCubes,
+        lutModel: LUTDomainModel
+    ) -> CIImage {
         var image = normalize(input)
         image = applyGeometry(image, settings: settings)
         let extent = image.extent
         let referenceScale = max(extent.width, extent.height) / referenceExtent
-        image = applyColor(image, settings: settings, cubes: cubes)
+        image = applyColor(image, settings: settings, cubes: cubes, lutModel: lutModel)
         image = applyEffects(image, settings: settings, referenceScale: referenceScale, extent: extent)
         return image
     }
 
-    /// Live viewfinder path: downscale the sensor frame first, then run the
-    /// same pipeline. `maxDimension` keeps the per-frame GPU cost bounded.
+    /// Preview path: downscale first, then run the same pipeline.
+    /// `maxDimension` keeps the per-frame GPU cost bounded; `lutModel` selects
+    /// the LUT variant for the render path (the viewfinder renders into a
+    /// Metal texture and passes `.previewModel`; still / darkroom previews
+    /// keep the default still model).
     static func processPreview(
         _ source: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        maxDimension: CGFloat = 1440
+        maxDimension: CGFloat = 1440,
+        lutModel: LUTDomainModel = LUTDomainProbe.stillModel
     ) -> CIImage {
         var image = normalize(source)
         let longest = max(image.extent.width, image.extent.height)
@@ -57,7 +74,7 @@ enum RenderPipeline {
             let scale = maxDimension / longest
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        return normalize(process(image, settings: settings, cubes: cubes))
+        return normalize(process(image, settings: settings, cubes: cubes, lutModel: lutModel))
     }
 
     /// Moves the image origin to (0, 0). Rotation, flips and blurs all shift
@@ -107,7 +124,12 @@ enum RenderPipeline {
 
     // MARK: - Colour
 
-    static func applyColor(_ input: CIImage, settings: LookSettings, cubes: ResolvedCubes) -> CIImage {
+    static func applyColor(
+        _ input: CIImage,
+        settings: LookSettings,
+        cubes: ResolvedCubes,
+        lutModel: LUTDomainModel
+    ) -> CIImage {
         var image = input
 
         // 1. Exposure (EV gain in the sRGB working space).
@@ -125,11 +147,12 @@ enum RenderPipeline {
             image = applyChannelGains(image, red: red, green: green, blue: blue)
         }
 
-        // 3. LUT stack: primary look, then optional secondary LUT.
-        if let primary = cubes.cube(for: settings.primaryLookID) {
+        // 3. LUT stack: primary look, then optional secondary LUT. Cubes are
+        //    adapted to the colour domain the active render path really uses.
+        if let primary = cubes.cube(for: settings.primaryLookID, model: lutModel) {
             image = applyLUT(image, cube: primary, intensity: settings.primaryIntensity)
         }
-        if let secondary = cubes.cube(for: settings.secondaryLookID) {
+        if let secondary = cubes.cube(for: settings.secondaryLookID, model: lutModel) {
             image = applyLUT(image, cube: secondary, intensity: settings.secondaryIntensity)
         }
 
@@ -193,20 +216,16 @@ enum RenderPipeline {
         ])
     }
 
-    /// Applies a 3D LUT in the working space, then mixes it with the input by
-    /// `intensity` (0 = untouched, 1 = full LUT).
+    /// Applies a 3D LUT, then mixes it with the input by `intensity`
+    /// (0 = untouched, 1 = full LUT).
     ///
-    /// The `.cube` files are baked sRGB-encoded → sRGB-encoded (display
-    /// referred), and every `CIContext` in the app runs with a **gamma-encoded
-    /// sRGB working space** (`ColorSpaceResolver.workingSpace`). Inputs (camera
-    /// BGRA buffers, HEIC / JPEG / ProRAW decodes, already-rendered images) are
-    /// sRGB-encoded and therefore reach this filter as the exact sRGB values
-    /// the cube was baked for. `CIColorCube` (the plain, non-colour-managed
-    /// variant) reads those values verbatim, and its output is already
-    /// display-referred — no encode / decode wrapper and no custom kernel is
-    /// involved, so nothing can be folded into Core Image's colour management
-    /// or evaluated on the wrong gamma domain (the root cause of the earlier
-    /// crushed / red-shifted film looks, where the cube ran on linear values).
+    /// The `.cube` files are baked sRGB-encoded → sRGB-encoded. `cube` here is
+    /// the variant already adapted to the colour domain Core Image actually
+    /// uses on the calling render path (see `LUTDomainProbe` /
+    /// `CubeLUT.adapted(for:)`), so a plain `CIColorCube` produces the intended
+    /// display-referred look even when Core Image evaluates it on linear
+    /// values — the failure that made every earlier release look crushed to
+    /// black with a red push on warm light.
     ///
     /// Strength is an explicit linear blend in the same domain:
     ///   out = level · graded + (1 − level) · base
