@@ -611,3 +611,31 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 打开一次 LumaFilm → 退出 → 设置 → 相机 → 相机控制 → 启动相机（单按 / 双按）→ 列表应出现 LumaFilm；若没有，退出设置重开或重启手机再看。
 - 选 LumaFilm 后按 Camera Control：解锁时直接进入 LumaFilm 取景；锁屏时先面容 ID / 解锁，由拍摄扩展承接后跳入 LumaFilm。
 - 若仍不出现：提供 设置 → 关于 显示的版本号（应为 1.0.33 (44)）与实际现象。
+
+---
+
+## 26. v1.0.34（build 45，`57174c0`，run `53006791974` success，被 v1.0.35 取代）→ v1.0.35（build 46，`3081b87`，run `53007633712` success）：Camera Control 硬件快门 + 启动后落到取景页
+
+真机反馈（v1.0.33）：按键可以启动 LumaFilm，但没法拍照。
+
+根因（两处）：
+1. **主 App 从未接入硬件拍摄事件**：`CameraScreen.capture()` 只绑定在屏幕快门按钮上，App 内没有 `onCameraCaptureEvent` / `AVCaptureEventInteraction`，进入 LumaFilm 后按 Camera Control（或操作按钮 / 音量键）系统不会触发任何拍摄。
+2. **启动落点**：`CameraCaptureIntent.perform()` 之前是空实现；拍摄扩展的 `openApplication(for:)` 交接带 `NSUserActivityTypeLockedCameraCapture`，App 也未处理。热启动时若 App 之前停在暗房 / 胶片 / 设置页后台，从相机控制键进来会停在原标签页且相机 session 处于 stop 状态，同样拍不了。
+
+改动：
+- `CameraScreen`：`import AVKit`；根视图挂 `.cameraControlCaptureEvent(isEnabled: camera.status == .running && app.tab == .camera)`（`View` 私有扩展内 `if #available(iOS 18.0, *)` 调 `.onCameraCaptureEvent(isEnabled:action:)`，iOS 17 为 no-op）；事件 `phase == .ended` → `captureFromCameraControl()`：`app.tab == .camera`、`camera.status == .running`、`!camera.isCapturing`、`!showRoll`、`!showPresets` 才调用 `capture()` —— 与屏幕快门同一路径（同一 `CaptureRequest`、片边帧号、ProRAW/HDR 设置、`capturePhoto` 内触感）。单 handler 同时覆盖 primary（Camera Control / 操作按钮 / 音量下）与 secondary（音量上），取景页音量键也作快门。
+- `Shared/LumaFilmCaptureIntent.swift`：新增不带 iOS 18 限制的 `LumaFilmCameraControlLaunch`（`pendingKey = "camera.pendingCameraControlLaunch"`、`didRequestNotification = "com.lumafilm.app.cameraControlLaunch"`）；`perform()` 写入 `UserDefaults` 标记并 post 通知后返回 `.result()`。App Intents 元数据保持 `systemProtocols = CameraCapture`。
+- `AppModel`：`handleCameraControlLaunch()`（`tab = .camera` + `camera.start()`）、`consumeCameraControlLaunch()`（读标记、清除、切换）。
+- `RootView`：`.onAppear`、`scenePhase == .active`、`.onReceive(didRequestNotification)` 三处消费标记；`LockedCaptureHandoffModifier` 在 iOS 18+ 用 `.onContinueUserActivity(NSUserActivityTypeLockedCameraCapture)` 把拍摄扩展交接路由到 `handleCameraControlLaunch()`。
+- **弱链接修正（v1.0.35）**：主 App 部署目标 17.0 但 `RootView` 引用 iOS 18 的 `LockedCameraCapture`，v1.0.34 产物里该框架被强链接（`LC_LOAD_DYLIB`），iOS 17 真机会在启动时 `dyld: Library not loaded` 崩溃。`gen_xcodeproj.py` 给 App 目标 `OTHER_LDFLAGS` 增加 `-weak_framework LockedCameraCapture`（所有使用点都在 `#available(iOS 18.0, *)` 内）。v1.0.35 解包核对为 `LC_LOAD_WEAK_DYLIB`（`_AVKit_SwiftUI` 本身已是弱链接）。
+
+产物：
+- v1.0.34（build 45）`57174c0`，run `53006791974` success，IPA 9,877,555 B，SHA-256 `4be22543bcf16f2508eb8e870582d8f02f5103e8e7bf9286e16c72736c859266` —— 因强链接问题被 v1.0.35 取代，未进 dist。
+- v1.0.35（build 46）`3081b87`，tag `v1.0.35`，run `53007633712` success（排队约 6 分钟），IPA 9,877,640 B，SHA-256 `ad6aa812a60838f72c58c969546d037bd158c447df1ee487cdbf3014617df641`，已替换 `dist/LumaFilm.ipa`；解包核对 1.0.35 (46)、`Metadata.appintents` 仍含 `LumaFilmCaptureIntent`（`systemProtocols = com.apple.link.systemProtocol.CameraCapture`、`openAppWhenRun = true`）、App 二进制含 `camera.pendingCameraControlLaunch` / `onCameraCaptureEvent` / `LumaFilmCaptureIntent`、`LockedCameraCapture` 为 `LC_LOAD_WEAK_DYLIB`、扩展 `com.lumafilm.app.capture` 1.0.35 (46)。
+
+真机验证：
+- iloader 覆盖安装 v1.0.35（设置 → 关于 应为 `1.0.35 (46)`）。
+- 按键启动 LumaFilm 后（解锁直进 / 锁屏认证后进），在取景页全按 Camera Control → 应拍照并冲洗（与点屏幕快门一致：片边、ProRAW/HDR、拍摄记录、相册成片）。
+- 操作按钮 / 音量键在取景页也应能拍；拍摄记录 / 配方面板打开时按硬件键不误拍。
+- 若 App 之前停在暗房 / 设置页后台，再从相机控制键启动应自动回到相机标签页并恢复取景；锁屏路径（扩展交接）同样。
+- iOS 17 设备启动应正常（弱链接）。
