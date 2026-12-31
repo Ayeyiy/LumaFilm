@@ -190,6 +190,11 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(L("胶片 LUT 通道：\(LUTRenderer.shared.statusText)",
+                           "Film LUT path: \(LUTRenderer.shared.isAvailable ? "Metal 3D texture (ok)" : "Core Image fallback")"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)

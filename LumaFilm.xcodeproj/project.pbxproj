@@ -39,6 +39,7 @@
 		75E989B342735982F7A71C08 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6690897D18C9E07381B2798 /* SettingsScreen.swift */; };
 		92250AC27C4CEF179ECB762A /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 747CF011A4D4768902E61EA2 /* Components.swift */; };
 		1B76FDA7978E4C53B943C018 /* LibRawBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 497AB8FA90793781C2C1637A /* LibRawBridge.mm */; };
+		F7060385C3776D65BADDB317 /* LUTShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 3E989497AB3A3705982A0D89 /* LUTShaders.metal */; };
 		439FDDBE61528824A3B0AA29 /* canon_600.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B6453692BF3600BA047F8F88 /* canon_600.cpp */; };
 		FC8A0EE93FE7A8F015B6681D /* crx.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F4F34EA7B02B9685DD57F5D8 /* crx.cpp */; };
 		7EF45F39C261C0A23EE7E0C9 /* decoders_dcraw.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 274DA686374632A8C69184C3 /* decoders_dcraw.cpp */; };
@@ -158,6 +159,7 @@
 		D6690897D18C9E07381B2798 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		747CF011A4D4768902E61EA2 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		497AB8FA90793781C2C1637A /* LibRawBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = LibRawBridge.mm; sourceTree = "<group>"; };
+		3E989497AB3A3705982A0D89 /* LUTShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = LUTShaders.metal; sourceTree = "<group>"; };
 		B6453692BF3600BA047F8F88 /* canon_600.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = canon_600.cpp; sourceTree = "<group>"; };
 		F4F34EA7B02B9685DD57F5D8 /* crx.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = crx.cpp; sourceTree = "<group>"; };
 		274DA686374632A8C69184C3 /* decoders_dcraw.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = decoders_dcraw.cpp; sourceTree = "<group>"; };
@@ -340,6 +342,7 @@
 				E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */,
 				2C58D49C9C785D4F25D34D86 /* LookSettings.swift */,
 				4D3E758967BA45BFEDC9EDA8 /* LUTRenderer.swift */,
+				3E989497AB3A3705982A0D89 /* LUTShaders.metal */,
 				90673D308A57E3C968834AF8 /* PhotoExporter.swift */,
 				DEDA35529AD4DFD5FEEB4C50 /* RenderPipeline.swift */,
 				DF9EC935CD47E8AC69646E4F /* RenderService.swift */,
@@ -728,6 +731,7 @@
 				75E989B342735982F7A71C08 /* SettingsScreen.swift in Sources */,
 				92250AC27C4CEF179ECB762A /* Components.swift in Sources */,
 				1B76FDA7978E4C53B943C018 /* LibRawBridge.mm in Sources */,
+				F7060385C3776D65BADDB317 /* LUTShaders.metal in Sources */,
 				439FDDBE61528824A3B0AA29 /* canon_600.cpp in Sources */,
 				FC8A0EE93FE7A8F015B6681D /* crx.cpp in Sources */,
 				7EF45F39C261C0A23EE7E0C9 /* decoders_dcraw.cpp in Sources */,
@@ -880,7 +884,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 27;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -897,7 +901,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.15;
+				MARKETING_VERSION = 1.0.16;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -918,7 +922,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 27;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -935,7 +939,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.15;
+				MARKETING_VERSION = 1.0.16;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

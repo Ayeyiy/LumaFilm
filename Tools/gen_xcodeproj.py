@@ -22,8 +22,8 @@ PROJECT_NAME = "LumaFilm"
 BUNDLE_ID = "com.lumafilm.app"
 DEPLOYMENT_TARGET = "17.0"
 SWIFT_VERSION = "5.0"
-MARKETING_VERSION = "1.0.15"
-BUILD_NUMBER = "26"
+MARKETING_VERSION = "1.0.16"
+BUILD_NUMBER = "27"
 PROJECT_FORMAT_VERSION = 56
 XCODE_COMPAT = "Xcode 14.0"
 TOOLS_VERSION = "1500"
@@ -64,6 +64,8 @@ def file_type(path: str) -> str:
         return "sourcecode.cpp.cpp"
     if name.endswith(".c"):
         return "sourcecode.c.c"
+    if name.endswith(".metal"):
+        return "sourcecode.metal"
     if name.endswith(".json"):
         return "text.json"
     if name.endswith(".txt"):
@@ -119,7 +121,7 @@ class Project:
                 if rel.startswith("Resources/"):
                     continue
                 self.swift_files.append(rel)
-            elif rel.endswith((".mm", ".m", ".cpp", ".c")):
+            elif rel.endswith((".mm", ".m", ".cpp", ".c", ".metal")):
                 self.other_sources.append(rel)
         for rel in ROOT_RESOURCE_FILES + FOLDER_RESOURCES:
             if not (app / rel).exists():

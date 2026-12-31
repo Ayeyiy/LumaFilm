@@ -41,39 +41,11 @@ final class LUTRenderer {
     private let lock = NSLock()
     private var lutTextures: [String: MTLTexture] = [:]
 
-    private static let shaderSource = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct LUTVertexOut {
-        float4 position [[position]];
-        float2 uv;
-    };
-
-    vertex LUTVertexOut lumaLUTVertex(uint vid [[vertex_id]]) {
-        float2 p = float2(vid == 1 ? 3.0 : -1.0, vid == 2 ? 3.0 : -1.0);
-        LUTVertexOut out;
-        out.position = float4(p, 0.0, 1.0);
-        out.uv = float2((p.x + 1.0) * 0.5, (1.0 - p.y) * 0.5);
-        return out;
-    }
-
-    fragment float4 lumaLUTFragment(LUTVertexOut in [[stage_in]],
-                                    texture2d<float> source [[texture(0)]],
-                                    texture3d<float> cube [[texture(1)]],
-                                    constant float4 &params [[buffer(0)]]) {
-        constexpr sampler srcSampler(filter::nearest, address::clamp_to_edge);
-        constexpr sampler cubeSampler(filter::linear, address::clamp_to_edge);
-        float4 base = source.sample(srcSampler, in.uv);
-        float3 rgb = clamp(base.rgb, 0.0, 1.0);
-        float n = params.y;
-        // Map the [0, 1] value range onto the texel centres of the 3D table so
-        // hardware trilinear filtering reproduces the .cube definition exactly.
-        float3 coord = (rgb * (n - 1.0) + 0.5) / n;
-        float3 graded = cube.sample(cubeSampler, coord).rgb;
-        return float4(mix(base.rgb, graded, params.x), base.a);
-    }
-    """
+    /// Whether the Metal LUT pass is available (shown in Settings as a
+    /// diagnostic; when false the pipeline falls back to `CIColorCube`).
+    private(set) var isAvailable: Bool = false
+    /// Why the Metal pass is unavailable, if it is.
+    private(set) var unavailableReason: String = ""
 
     init() {
         let dev = MTLCreateSystemDefaultDevice()
@@ -82,18 +54,39 @@ final class LUTRenderer {
         sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         context = RenderService.makeContext(device: dev, output: sRGB)
 
-        if let dev,
-           let library = try? dev.makeLibrary(source: LUTRenderer.shaderSource, options: nil),
-           let vertex = library.makeFunction(name: "lumaLUTVertex"),
-           let fragment = library.makeFunction(name: "lumaLUTFragment") {
-            let descriptor = MTLRenderPipelineDescriptor()
-            descriptor.vertexFunction = vertex
-            descriptor.fragmentFunction = fragment
-            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            pipeline = try? dev.makeRenderPipelineState(descriptor: descriptor)
-        } else {
+        guard let dev else {
             pipeline = nil
+            unavailableReason = "no Metal device"
+            return
         }
+        guard let library = dev.makeDefaultLibrary() else {
+            pipeline = nil
+            unavailableReason = "default.metallib missing"
+            return
+        }
+        guard let vertex = library.makeFunction(name: "lumaLUTVertex"),
+              let fragment = library.makeFunction(name: "lumaLUTFragment") else {
+            pipeline = nil
+            unavailableReason = "shader functions missing"
+            return
+        }
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = vertex
+        descriptor.fragmentFunction = fragment
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        do {
+            pipeline = try dev.makeRenderPipelineState(descriptor: descriptor)
+            isAvailable = true
+        } catch {
+            pipeline = nil
+            unavailableReason = "pipeline: \(error.localizedDescription)"
+        }
+    }
+
+    /// One-line diagnostic for Settings.
+    var statusText: String {
+        if isAvailable { return "Metal 3D 纹理（正常）" }
+        return "Core Image 回退（\(unavailableReason)）"
     }
 
     /// Returns the LUT applied to `image`, or `nil` if the Metal pass could not
@@ -199,9 +192,12 @@ final class LUTRenderer {
         lock.unlock()
 
         let n = cube.size
+        // `rgba16Float` (not `rgba32Float`): 32-bit float textures are not
+        // linearly filterable on many iOS GPUs, and a non-filterable format
+        // silently returns wrong samples from the hardware trilinear lookup.
         let descriptor = MTLTextureDescriptor()
         descriptor.textureType = .type3D
-        descriptor.pixelFormat = .rgba32Float
+        descriptor.pixelFormat = .rgba16Float
         descriptor.width = n
         descriptor.height = n
         descriptor.depth = n
@@ -211,19 +207,15 @@ final class LUTRenderer {
         guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
 
         let count = n * n * n
-        var rgba = [Float](repeating: 1, count: count * 4)
+        var rgba = [UInt16](repeating: 0, count: count * 4)
         cube.rgb.withUnsafeBufferPointer { rgb in
-            rgba.withUnsafeMutableBufferPointer { out in
-                var src = 0
-                var dst = 0
-                for _ in 0..<count {
-                    out[dst] = rgb[src]
-                    out[dst + 1] = rgb[src + 1]
-                    out[dst + 2] = rgb[src + 2]
-                    out[dst + 3] = 1
-                    src += 3
-                    dst += 4
-                }
+            for i in 0..<count {
+                let src = i * 3
+                let dst = i * 4
+                rgba[dst] = Float16(rgb[src]).bitPattern
+                rgba[dst + 1] = Float16(rgb[src + 1]).bitPattern
+                rgba[dst + 2] = Float16(rgb[src + 2]).bitPattern
+                rgba[dst + 3] = Float16(1).bitPattern
             }
         }
         rgba.withUnsafeBytes { raw in
@@ -232,8 +224,8 @@ final class LUTRenderer {
                 mipmapLevel: 0,
                 slice: 0,
                 withBytes: raw.baseAddress!,
-                bytesPerRow: n * MemoryLayout<Float>.size * 4,
-                bytesPerImage: n * n * MemoryLayout<Float>.size * 4
+                bytesPerRow: n * MemoryLayout<UInt16>.size * 4,
+                bytesPerImage: n * n * MemoryLayout<UInt16>.size * 4
             )
         }
 

@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lut_io import load_cube, swatch_for  # noqa: E402
 
-SOURCE_EXTS = (".swift", ".mm", ".m", ".cpp", ".c")
+SOURCE_EXTS = (".swift", ".mm", ".m", ".cpp", ".c", ".metal")
 
 errors: list[str] = []
 warnings: list[str] = []
