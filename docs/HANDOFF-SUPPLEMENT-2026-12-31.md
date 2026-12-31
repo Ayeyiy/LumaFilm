@@ -408,3 +408,13 @@ v1.0.22 把 −0.9 EV 写进 `exposure` 滑块，副作用：强度 0% 时仍带
 v1.0.23 修正：`LookSettings.filmExposureBias = -0.9` 只作用于 `RenderPipeline.applyLUT`（有 LUT 且强度 > 0 时对输入先 `CIExposureAdjust(-0.9)` 再查表）；0% 直接返回未曝光的原图。`cameraDefault.exposure` / `cameraLook` 恢复为 0 / `look.defaultExposure`；一次性迁移 `develop.filmExposureBiasV1023` 把 v1.0.22 写入的 −0.9 EV 撤销回 0（仅当 exposure 仍为 −0.9±0.06）。自检 50%/100% 组自动抵消 −0.9（读数仍 101·193·214），0% 组不变。
 
 产物：IPA 9,639,130 B，SHA-256 `41f09f00186117a529fc0fc835b5c371ccd69e92645d13edaf1933491c1513db`，`dist/LumaFilm.ipa` 已替换并解包含 1.0.23 (34)。
+
+---
+
+## 17. 结案（2026-12-31 20:15）
+
+用户真机确认 v1.0.23：**「OK 了」。** 胶片 LUT 取景与成片显示正常、室内曝光正常、0% 为原片、强度逐级生效。
+`docs/HANDOFF-ACCEPTANCE.md` 台账已登记「真机验收通过」并将 `v1.0.23` 里程碑标为已验收。
+
+遗留（非阻塞，留给后续版本）：不同胶片的 LUT 提亮斜率可能不同（可按 look 调 `defaultExposure`）；CPU 查表在取景路径每帧一次 `createCGImage` 读回 + 全幅三线性，可能掉帧（确认后再优化或把 Metal 通道修好加回）；取景色彩标签硬编码 sRGB（开广色域前需读 `CVImageBufferGetColorSpace`）；HDR 重影、镜头切换延迟等既有项。
+
