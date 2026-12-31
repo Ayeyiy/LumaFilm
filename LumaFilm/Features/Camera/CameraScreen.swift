@@ -61,6 +61,13 @@ struct CameraScreen: View {
             camera.syncPreview(settings: settings, cubes: library.resolve(settings))
             camera.start()
         }
+        // Belt and suspenders: AppModel already pushes every cameraSettings
+        // change to PreviewFrameStore from its didSet, but also mirror the
+        // change straight from the view so the viewfinder can never render a
+        // stale look / strength (e.g. intensity slider moves).
+        .onChange(of: app.cameraSettings) { _, newValue in
+            camera.syncPreview(settings: newValue, cubes: library.resolve(newValue))
+        }
     }
 
     // MARK: - Top bar

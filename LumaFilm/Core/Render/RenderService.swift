@@ -88,23 +88,29 @@ final class RenderService {
         contextLock.lock()
         defer { contextLock.unlock() }
         if let existing = contexts[key] { return existing }
-        let created = RenderService.makeContext(device: device, working: spaces.working, output: spaces.output)
+        let created = RenderService.makeContext(device: device, output: spaces.output)
         contexts[key] = created
         return created
     }
 
-    /// Working space is extended linear (sRGB by default, Display P3 in wide
-    /// gamut mode) so exposure and blending stay physically linear; the output
-    /// is encoded to sRGB or Display P3 to match the colour-space setting.
-    /// The LUT lookup always happens in the sRGB domain (see `applyLUT`).
+    /// Builds a Core Image context whose working space is **gamma-encoded sRGB**
+    /// (`ColorSpaceResolver.workingSpace`) and whose output is encoded to
+    /// `output` (sRGB or Display P3, or the active colour-space setting when
+    /// `nil`).
+    ///
+    /// Keeping the working space gamma-encoded sRGB is deliberate: the film
+    /// `.cube` LUTs are baked sRGB → sRGB, so a plain `CIColorCube` evaluates
+    /// them directly on the values they were baked for. With a linear working
+    /// space the cube would be applied to linear light (crushed shadows, red
+    /// push on warm light) unless wrapped in fragile transfer-function
+    /// conversions.
     static func makeContext(
         device: MTLDevice?,
-        working: CGColorSpace? = nil,
         output: CGColorSpace? = nil
     ) -> CIContext {
         let resolved = ColorSpaceResolver.current
-        var options: [CIContextOption: Any] = [
-            .workingColorSpace: working ?? resolved.working,
+        let options: [CIContextOption: Any] = [
+            .workingColorSpace: ColorSpaceResolver.workingSpace,
             .outputColorSpace: output ?? resolved.output,
         ]
         if let device {
@@ -112,6 +118,22 @@ final class RenderService {
         }
         return CIContext(options: options)
     }
+
+    /// Dedicated linear-light context for `HDRFusion`, whose fuse kernel is
+    /// written against linear scene radiance (`-2 EV × 4`, `+2 EV × 0.25`).
+    private let hdrContext: CIContext = {
+        var options: [CIContextOption: Any] = [:]
+        if let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) {
+            options[.workingColorSpace] = linear
+        }
+        if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) {
+            options[.outputColorSpace] = sRGB
+        }
+        if let device = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: device, options: options)
+        }
+        return CIContext(options: options)
+    }()
 
     // MARK: - Synchronous rendering (call from a background queue)
 
@@ -198,8 +220,23 @@ final class RenderService {
     func fuseHDR(_ frames: [Data]) async -> HDRFusionResult? {
         await withCheckedContinuation { continuation in
             queue.async {
-                let result = HDRFusion.fuse(frames, context: self.context)
-                continuation.resume(returning: result)
+                // Fuse in extended linear light (the kernel's domain), then
+                // encode the result to sRGB so it enters the gamma-encoded
+                // sRGB working space of the main pipeline as display-referred
+                // pixels (tagged sRGB via the CGImage).
+                guard let result = HDRFusion.fuse(frames, context: self.hdrContext) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let extent = result.image.extent.integral
+                let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? ColorSpaceResolver.workingSpace
+                guard extent.width >= 1, extent.height >= 1,
+                      let cg = self.hdrContext.createCGImage(result.image, from: extent, format: .RGBA8, colorSpace: sRGB) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let encoded = HDRFusionResult(image: CIImage(cgImage: cg), baseFrameIndex: result.baseFrameIndex)
+                continuation.resume(returning: encoded)
             }
         }
     }

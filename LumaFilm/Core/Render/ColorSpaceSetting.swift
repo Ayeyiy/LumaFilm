@@ -65,11 +65,11 @@ enum ColorSpaceMode: String, CaseIterable, Identifiable {
             return L("跟随屏幕：支持广色域的机型（P3 屏幕）用 Display P3，其他机型用 sRGB。",
                      "Follows the display: Display P3 on wide-gamut (P3) screens, sRGB on the rest.")
         case .sRGB:
-            return L("全链路 sRGB：兼容性最好；超出 sRGB 的宽色域颜色会被压缩。",
-                     "Full sRGB pipeline: best compatibility; colours outside sRGB are clipped.")
+            return L("成片与导出编码为 sRGB：兼容性最好，所有相册 / 屏幕显示一致。",
+                     "Renders and exports are encoded as sRGB: best compatibility, identical everywhere.")
         case .displayP3:
-            return L("Display P3 广色域：取景、解码、成片与导出都编码为 P3；胶片 LUT 仍在 sRGB 域查表并按线性光转换回 P3。",
-                     "Display P3 wide gamut: viewfinder, decoding, renders and exports are all encoded as P3. Film LUTs still look up in sRGB and are converted back to P3 in linear light.")
+            return L("成片与导出按 Display P3 编码并嵌入 P3 色彩标签（P3 屏幕 / 相册里按 P3 呈现）；胶片查表与编辑固定在 sRGB 域，保证与 sRGB 模式观感一致不偏色。",
+                     "Renders and exports are encoded and tagged as Display P3 (shown as P3 on P3 screens / in Photos). LUT lookups and editing stay in a fixed sRGB domain so colours match sRGB mode exactly.")
         }
     }
 
@@ -81,47 +81,37 @@ enum ColorSpaceMode: String, CaseIterable, Identifiable {
 }
 
 /// Concrete colour spaces for one render pass.
+///
+/// The working space is **always** gamma-encoded sRGB (extended range). The
+/// film `.cube` LUTs are baked sRGB → sRGB, so keeping the working space
+/// gamma-encoded sRGB means `CIColorCube` evaluates the cube directly on the
+/// exact values it was baked for — no linear ↔ sRGB encode/decode wrappers,
+/// no colour-management folding, nothing Core Image can reinterpret.
+///
+/// The colour-space setting therefore only selects the **output** encoding:
+/// sRGB or Display P3 (which Core Image converts from the sRGB working space
+/// when the CGImage / file is written).
 struct ResolvedColorSpaces: Sendable {
     let mode: ColorSpaceMode
     let isWideGamut: Bool
+    /// Fixed working space (gamma-encoded extended sRGB).
     let working: CGColorSpace
+    /// Output / export space: sRGB or Display P3.
     let output: CGColorSpace
-    /// Linear working (P3) → linear sRGB, row-major 3×3. `nil` when the working
-    /// space is already linear sRGB (no conversion needed).
-    let workingToSRGB: [CGFloat]?
-    /// Linear sRGB → linear working (P3), row-major 3×3. `nil` in sRGB mode.
-    let srgbToWorking: [CGFloat]?
 
     /// "sRGB" or "Display P3".
     var label: String { isWideGamut ? "Display P3" : "sRGB" }
-
-    /// Space used for textures / CVPixelBuffers holding display-encoded output.
-    var display: CGColorSpace { output }
 }
 
-/// Resolves `ColorSpaceMode` into concrete `CGColorSpace`s and the linear-light
-/// conversion matrices between the Display P3 and sRGB primaries.
+/// Resolves `ColorSpaceMode` into concrete `CGColorSpace`s.
 enum ColorSpaceResolver {
     private static let lock = NSLock()
     private static var wideGamutCapable = false
 
     private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let p3Space = CGColorSpace(name: CGColorSpace.displayP3) ?? sRGBSpace
-    private static let sRGBLinear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) ?? sRGBSpace
-    private static let p3Linear = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? sRGBLinear
-
-    /// Linear Display P3 → linear sRGB (D65, Bradford-adapted primaries).
-    static let workingToSRGBMatrix: [CGFloat] = [
-        1.2249401763, -0.2249401763, 0.0,
-        -0.0420569547, 1.0420569547, 0.0,
-        -0.0196375546, -0.0786360456, 1.0982736002,
-    ]
-    /// Linear sRGB → linear Display P3 (exact inverse of the above).
-    static let srgbToWorkingMatrix: [CGFloat] = [
-        0.8224619687, 0.1775380313, 0.0,
-        0.0331941987, 0.9668058013, 0.0,
-        0.0170826301, 0.0723974407, 0.9105199292,
-    ]
+    /// Gamma-encoded sRGB with extended range — the one and only working space.
+    static let workingSpace = CGColorSpace(name: CGColorSpace.extendedSRGB) ?? sRGBSpace
 
     /// Must be called once from the main thread (AppModel.init) so that render
     /// threads only read the cached flag and never touch UIKit.
@@ -152,23 +142,11 @@ enum ColorSpaceResolver {
         case .sRGB: wide = false
         case .displayP3: wide = true
         }
-        if wide {
-            return ResolvedColorSpaces(
-                mode: mode,
-                isWideGamut: true,
-                working: p3Linear,
-                output: p3Space,
-                workingToSRGB: workingToSRGBMatrix,
-                srgbToWorking: srgbToWorkingMatrix
-            )
-        }
         return ResolvedColorSpaces(
             mode: mode,
-            isWideGamut: false,
-            working: sRGBLinear,
-            output: sRGBSpace,
-            workingToSRGB: nil,
-            srgbToWorking: nil
+            isWideGamut: wide,
+            working: workingSpace,
+            output: wide ? p3Space : sRGBSpace
         )
     }
 }

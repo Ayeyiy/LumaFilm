@@ -168,8 +168,8 @@ struct SettingsScreen: View {
                     Text(L("色彩空间", "Colour space"))
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Palette.textPrimary)
-                    Text(L("影响取景、暗房预览、成片与导出的工作 / 输出色彩空间。",
-                           "Sets the working and output colour space for the viewfinder, darkroom preview, renders and exports."))
+                    Text(L("决定成片与导出文件嵌入并编码的色彩空间（取景与胶片查表固定在 sRGB 工作域，保证色彩稳定一致）。",
+                           "Sets the colour space renders and exports are encoded and tagged in (the viewfinder and film LUT lookups stay in a fixed sRGB working space for consistent colour)."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)

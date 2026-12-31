@@ -79,7 +79,7 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         contextLock.lock()
         defer { contextLock.unlock() }
         if let existing = contexts[key] { return existing }
-        let created = RenderService.makeContext(device: device, working: spaces.working, output: spaces.output)
+        let created = RenderService.makeContext(device: device, output: spaces.output)
         contexts[key] = created
         return created
     }
@@ -101,8 +101,9 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         guard drawableSize.width > 1, drawableSize.height > 1, let drawable = view.currentDrawable else { return }
         lastGeneration = snapshot.generation
 
-        // Tag the BGRA camera buffer as sRGB so the pipeline linearises it the
-        // same way it does for imported photos / captured stills. The video
+        // Tag the BGRA camera buffer as sRGB: the pipeline's working space is
+        // gamma-encoded sRGB, so the buffer's values reach the film LUT lookup
+        // unchanged for imported photos / captured stills. The video
         // connection stays unrotated, so apply the portrait rotation (and the
         // front-camera mirror) here — deterministic for every lens and side.
         let spaces = previewSpaces

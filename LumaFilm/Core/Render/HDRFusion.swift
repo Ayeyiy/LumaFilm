@@ -4,8 +4,10 @@ import Vision
 
 /// Result of fusing an exposure bracket into a single display-referred frame.
 struct HDRFusionResult {
-    /// Fused image, tagged in the Core Image working space (extended linear
-    /// sRGB) so the regular film pipeline can consume it directly.
+    /// Fused image as produced in the dedicated linear-light HDR context
+    /// (extended linear sRGB values). `RenderService.fuseHDR` encodes it to a
+    /// tagged sRGB CGImage before handing it to the gamma-encoded sRGB film
+    /// pipeline.
     let image: CIImage
     /// Index (into the input array) of the base 0 EV frame, used when the user
     /// also keeps the untouched capture alongside the HDR render.
