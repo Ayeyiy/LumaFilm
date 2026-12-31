@@ -619,46 +619,11 @@ struct CameraScreen: View {
     private var controls: some View {
         VStack(spacing: 8) {
             exposureRow
-            HStack(spacing: 6) {
-                lookStrip
-                filmEdgeChip
-            }
+            lookStrip
             shutterRow
         }
         .padding(.top, 8)
         .padding(.bottom, 4)
-    }
-
-    /// Quick on/off for the film edge, pinned at the right of the film strip:
-    /// on = every developed film render gets the strip (black base + orange
-    /// edge print), off = plain film render. Gauge (135 / 120) and date back
-    /// stay in the format panel.
-    private var filmEdgeChip: some View {
-        Button {
-            filmEdgeEnabled.toggle()
-            Haptics.selection()
-        } label: {
-            VStack(spacing: 2) {
-                Image(systemName: "film")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(L("片边", "Edge"))
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-            }
-            .foregroundStyle(filmEdgeEnabled ? Palette.onAccent : Palette.textSecondary)
-            .frame(width: 44, height: 38)
-            .glassRoundedRect(
-                cornerRadius: 12,
-                tint: filmEdgeEnabled ? Palette.amber : nil,
-                interactive: true,
-                fallbackFill: filmEdgeEnabled ? Palette.amber : Palette.raised,
-                fallbackStrokeColor: filmEdgeEnabled ? Color.clear : Palette.hairline
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.trailing, 12)
-        .accessibilityLabel(Text(L("片边", "Film edge")))
-        .accessibilityValue(Text(filmEdgeEnabled ? L("已开启", "On") : L("关闭", "Off")))
     }
 
     private var exposureRow: some View {
@@ -1868,6 +1833,11 @@ private struct ZoomableImageView: UIViewRepresentable {
 
 private final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
+    /// Untransformed pixel size of the current image (UIScrollView changes
+    /// `imageView.frame` while zooming, so the frame can't be used for fit).
+    private var imageSize: CGSize = .zero
+    private var hasFitted = false
+    private var fittedBoundsSize: CGSize = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1894,28 +1864,38 @@ private final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
         guard imageView.image !== image else { return }
         imageView.image = image
         let size = image.size.width > 0 && image.size.height > 0 ? image.size : CGSize(width: 1, height: 1)
+        imageSize = size
+        imageView.transform = .identity
         imageView.frame = CGRect(origin: .zero, size: size)
         contentSize = size
         zoomScale = 1
+        hasFitted = false
+        fittedBoundsSize = .zero
         setNeedsLayout()
-        layoutIfNeeded()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let size = imageView.frame.size
         guard imageView.image != nil, bounds.width > 0, bounds.height > 0,
-              size.width > 0, size.height > 0 else { return }
-        let fit = min(bounds.width / size.width, bounds.height / size.height)
+              imageSize.width > 0, imageSize.height > 0 else { return }
+        let fit = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
         minimumZoomScale = fit
         maximumZoomScale = max(fit * 6, 1.0)
-        if zoomScale < fit - 0.001 { zoomScale = fit }
+        if !hasFitted || fittedBoundsSize != bounds.size {
+            // First layout for this image (or the view was resized): start at
+            // the fit scale so the whole frame is visible, never at 1:1 pixels.
+            hasFitted = true
+            fittedBoundsSize = bounds.size
+            if abs(zoomScale - fit) > 0.0001 { zoomScale = fit }
+        } else if zoomScale < fit - 0.001 {
+            zoomScale = fit
+        }
         centerContent()
     }
 
     private func centerContent() {
-        let scaledW = imageView.frame.width * zoomScale
-        let scaledH = imageView.frame.height * zoomScale
+        let scaledW = imageSize.width * zoomScale
+        let scaledH = imageSize.height * zoomScale
         let dx = max((bounds.width - scaledW) / 2, 0)
         let dy = max((bounds.height - scaledH) / 2, 0)
         let inset = UIEdgeInsets(top: dy, left: dx, bottom: dy, right: dx)
