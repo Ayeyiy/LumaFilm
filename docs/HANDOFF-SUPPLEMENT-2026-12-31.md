@@ -385,3 +385,16 @@ if let rendered = LUTRenderer.shared.apply(...) { return rendered }
 
 - 设置 → 关于 `1.0.21 (32)`；设置 → 解码与色彩 `LUT 加载：portra400.cube: loaded 33³`、自检 `cube=33³ 表红值 101·193·214`，0% 原值 / 50% 中间 / 100% 101·193·214。
 - 胶片条套 Portra 400：取景与成片明显提亮发灰；0% = 原片、25/50/75/100% 逐级变化；点同一条胶片不重置强度。
+
+---
+
+## 15. v1.0.22（build 33，`cff7cc7`）：套胶片默认曝光 −0.9 EV
+
+**真机确认**：v1.0.21 后「可以正常显示了」，LUT 路径终于通了。
+**新反馈**：室内套胶片画面过曝约 +0.8~+1 EV，手动把曝光拉到 −0.8~−1 才正常。
+
+原因：spektrafilm 的印相 LUT 本身会把中间灰提亮（Portra 400 把 sRGB 128 → ≈193，约 +0.6 EV，再加其余通道 ≈ 一档），而 `cameraDefault` 原来还给 `+0.1 EV`。
+
+改动：`LookSettings.filmExposureBias = -0.9`；`cameraDefault.exposure` 用它；`cameraLook(bySelecting:)` 选新胶片时 `exposure = look.defaultExposure + filmExposureBias`；一次性迁移 `develop.filmExposureBiasV1022`（仅当持久化 exposure ≥ −0.05，即用户没主动减过曝光时改为 −0.9，并写回磁盘）。自检读数不受影响（自检用 exposure 0）。
+
+产物：v1.0.22 IPA 9638393 B，SHA-256 `63b372d59bff58f1ac6859f81d2856e4438b3612e56da3388cd023706c0732cd`，`dist/LumaFilm.ipa` 已替换。
