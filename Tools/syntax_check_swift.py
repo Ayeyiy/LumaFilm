@@ -23,7 +23,7 @@ def main() -> int:
         return 2
 
     parser = Parser(Language(tree_sitter_swift.language()))
-    files = sorted(APP.rglob("*.swift")) + sorted((ROOT / "LumaFilmCapture").rglob("*.swift"))
+    files = sorted(APP.rglob("*.swift")) + sorted((ROOT / "LumaFilmCapture").rglob("*.swift")) + sorted((ROOT / "Shared").rglob("*.swift"))
     total_errors = 0
     for path in files:
         source = path.read_bytes()

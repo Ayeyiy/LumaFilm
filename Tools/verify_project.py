@@ -149,11 +149,13 @@ TYPE_RE = re.compile(r"^(?:@\w+\s+)*(?:public |private |fileprivate |internal |f
 
 
 CAPTURE = ROOT / "LumaFilmCapture"
+SHARED = ROOT / "Shared"
 
 
 def check_swift_files() -> list[Path]:
-    # App sources + the Locked Camera Capture extension sources.
-    files = sorted(APP.rglob("*.swift")) + sorted(CAPTURE.rglob("*.swift"))
+    # App sources + the Locked Camera Capture extension sources + shared sources
+    # compiled into both targets (the CameraCaptureIntent).
+    files = sorted(APP.rglob("*.swift")) + sorted(CAPTURE.rglob("*.swift")) + sorted(SHARED.rglob("*.swift"))
     declarations: dict[str, str] = {}
     for path in files:
         text = path.read_text(encoding="utf-8")
@@ -423,6 +425,8 @@ def check_project(swift_files: list[Path]) -> None:
         name = path.name
         if f"/* {name} in Sources */" not in pbx:
             fail(f"pbxproj: {name} not in Sources build phase")
+        if path.parent == SHARED and pbx.count(f"/* {name} in Sources */") < 2:
+            fail(f"pbxproj: shared source {name} must be compiled into both the app and the capture extension")
     for rel in (
         "Assets.xcassets", "LUTManifest.json", "PrivacyInfo.xcprivacy", "LICENSE.txt",
         "SPEKTRAFILM_LICENSE.txt", "LIBRAW_LICENSE.txt", "ThirdPartyNotices.txt", "LUTs",
@@ -431,6 +435,15 @@ def check_project(swift_files: list[Path]) -> None:
             fail(f"pbxproj: {rel} not in Resources build phase")
     if "Info.plist in Resources" in pbx:
         fail("pbxproj: Info.plist must not be copied as a resource")
+    # Camera Control launch list is built from CameraCaptureIntent metadata:
+    # the intent must exist and be compiled into the app target.
+    intent_path = SHARED / "LumaFilmCaptureIntent.swift"
+    if not intent_path.exists():
+        fail("Shared/LumaFilmCaptureIntent.swift is missing (Camera Control launch list needs a CameraCaptureIntent)")
+    else:
+        intent_src = intent_path.read_text(encoding="utf-8")
+        if "CameraCaptureIntent" not in intent_src:
+            fail("Shared/LumaFilmCaptureIntent.swift does not declare a CameraCaptureIntent")
     for setting in ("INFOPLIST_FILE = LumaFilm/Info.plist;", "IPHONEOS_DEPLOYMENT_TARGET = 17.0;",
                     "PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;", "SWIFT_VERSION = 5.0;",
                     "INFOPLIST_FILE = LumaFilmCapture/Info.plist;",

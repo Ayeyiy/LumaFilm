@@ -14,8 +14,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: 1.0.32
-    CURRENT_PROJECT_VERSION: 43
+    MARKETING_VERSION: 1.0.33
+    CURRENT_PROJECT_VERSION: 44
     SWIFT_VERSION: 5.0
     SWIFT_STRICT_CONCURRENCY: minimal
     CLANG_CXX_LANGUAGE_STANDARD: "gnu++17"
@@ -34,6 +34,8 @@ targets:
         excludes:
           - "Info.plist"
           - "Resources/LUTs"
+      # CameraCaptureIntent shared with the capture extension.
+      - path: Shared
       # Copy the LUT folder verbatim so Bundle.main can look up "LUTs/<id>.cube".
       - path: LumaFilm/Resources/LUTs
         type: folder

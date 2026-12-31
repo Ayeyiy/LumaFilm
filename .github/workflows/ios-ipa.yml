@@ -68,6 +68,31 @@ jobs:
             DEVELOPMENT_TEAM="" \
             build 2>&1 | tee build/xcodebuild.log
 
+      - name: Verify CameraCaptureIntent metadata (Camera Control launch list)
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release-iphoneos/LumaFilm.app"
+          # Settings -> Camera -> Camera Control -> Launch Camera is populated
+          # from CameraCaptureIntent metadata extracted from the app binary.
+          # No intent metadata => the app never appears in that list, no matter
+          # which capture extension it embeds.
+          test -d "$APP"
+          if [ ! -e "$APP/Metadata.appintents" ]; then
+            echo "::error::Metadata.appintents missing: CameraCaptureIntent was not extracted"
+            ls -la "$APP"
+            exit 1
+          fi
+          find "$APP/Metadata.appintents" -maxdepth 2 -print
+          if ! grep -r -a -q "LumaFilmCaptureIntent" "$APP/Metadata.appintents"; then
+            echo "::error::LumaFilmCaptureIntent not found in app Metadata.appintents"
+            exit 1
+          fi
+          echo "CameraCaptureIntent metadata present (LumaFilmCaptureIntent)"
+          if [ -e "$APP/Extensions/LumaFilmCapture.appex/Metadata.appintents" ]; then
+            echo "Capture extension metadata:"
+            find "$APP/Extensions/LumaFilmCapture.appex/Metadata.appintents" -maxdepth 2 -print
+          fi
+
       - name: Package Payload/LumaFilm.app into LumaFilm.ipa
         run: |
           set -euo pipefail

@@ -27,9 +27,14 @@ CAPTURE_DIR_NAME = "LumaFilmCapture"
 CAPTURE_TARGET_NAME = "LumaFilmCapture"
 CAPTURE_BUNDLE_ID = BUNDLE_ID + ".capture"
 CAPTURE_DEPLOYMENT_TARGET = "18.0"
+# Sources compiled into BOTH the app target and the capture extension target.
+# Currently the CameraCaptureIntent: without it the app never shows up in
+# Settings -> Camera -> Camera Control -> Launch Camera, because that list is
+# built from CameraCaptureIntent metadata in the app binary.
+SHARED_DIR_NAME = "Shared"
 SWIFT_VERSION = "5.0"
-MARKETING_VERSION = "1.0.32"
-BUILD_NUMBER = "43"
+MARKETING_VERSION = "1.0.33"
+BUILD_NUMBER = "44"
 PROJECT_FORMAT_VERSION = 56
 XCODE_COMPAT = "Xcode 14.0"
 TOOLS_VERSION = "1500"
@@ -99,6 +104,8 @@ class Project:
         self.swift_files: list[str] = []
         # Sources of the Locked Camera Capture app extension (LumaFilmCapture/).
         self.capture_swift_files: list[str] = []
+        # Sources shared by the app target and the capture extension (Shared/).
+        self.shared_swift_files: list[str] = []
         # Objective-C / Objective-C++ / C / C++ sources (vendored LibRaw + bridge).
         self.other_sources: list[str] = []
         self.resource_files: list[str] = []   # relative to LumaFilm/
@@ -140,6 +147,11 @@ class Project:
             self.capture_swift_files.append(path.name)
         if not self.capture_swift_files:
             raise SystemExit(f"no Swift sources in {capture}")
+        shared = ROOT / SHARED_DIR_NAME
+        if not shared.is_dir():
+            raise SystemExit(f"missing shared source folder {shared}")
+        for path in sorted(shared.glob("*.swift"), key=lambda p: p.name.casefold()):
+            self.shared_swift_files.append(path.name)
 
         for rel in ROOT_RESOURCE_FILES + FOLDER_RESOURCES:
             if not (app / rel).exists():
@@ -217,12 +229,24 @@ class Project:
         capture_dep_id = uid("dependency", "capture")
         capture_proxy_id = uid("proxy", "capture")
         capture_group = uid("group", CAPTURE_DIR_NAME)
+        # Distinct key from uid("group", "Shared"): the app folder already has a
+        # nested LumaFilm/.../Shared group using that path.
+        shared_group = uid("group-top", SHARED_DIR_NAME)
 
         def cap_file_id(name: str) -> str:
             return uid("file-capture", name)
 
         def cap_build_id(name: str) -> str:
             return uid("build-capture", name)
+
+        def shared_file_id(name: str) -> str:
+            return uid("file-shared", name)
+
+        def shared_build_app_id(name: str) -> str:
+            return uid("build-shared-app", name)
+
+        def shared_build_capture_id(name: str) -> str:
+            return uid("build-shared-capture", name)
 
         # PBXBuildFile
         a("/* Begin PBXBuildFile section */")
@@ -233,6 +257,10 @@ class Project:
             a(f"\t\t{self.build_id(rel)} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {self.file_id(rel)} /* {name} */; }};")
         for name in self.capture_swift_files:
             a(f"\t\t{cap_build_id(name)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {cap_file_id(name)} /* {name} */; }};")
+        for name in self.shared_swift_files:
+            # Same file reference compiled into both targets (separate build files).
+            a(f"\t\t{shared_build_app_id(name)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {shared_file_id(name)} /* {name} */; }};")
+            a(f"\t\t{shared_build_capture_id(name)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {shared_file_id(name)} /* {name} */; }};")
         a(f"\t\t{embed_build_id} /* {CAPTURE_TARGET_NAME}.appex in Embed ExtensionKit Extensions */ = {{isa = PBXBuildFile; fileRef = {capture_product_id} /* {CAPTURE_TARGET_NAME}.appex */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};")
         a("/* End PBXBuildFile section */")
         a("")
@@ -272,6 +300,8 @@ class Project:
         for name in self.capture_swift_files:
             a(f"\t\t{cap_file_id(name)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {name}; sourceTree = \"<group>\"; }};")
         a(f"\t\t{cap_file_id('Info.plist')} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};")
+        for name in self.shared_swift_files:
+            a(f"\t\t{shared_file_id(name)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {name}; sourceTree = \"<group>\"; }};")
         for rel in self.swift_files + self.other_sources + self.resource_files + self.folder_resources + self.other_files:
             name = rel.rsplit("/", 1)[-1]
             if rel in self.folder_resources:
@@ -300,6 +330,7 @@ class Project:
         a("\t\t\tisa = PBXGroup;")
         a("\t\t\tchildren = (")
         a(f"\t\t\t\t{self.group_id('')} /* {APP_DIR_NAME} */,")
+        a(f"\t\t\t\t{shared_group} /* {SHARED_DIR_NAME} */,")
         a(f"\t\t\t\t{capture_group} /* {CAPTURE_DIR_NAME} */,")
         a(f"\t\t\t\t{products_group} /* Products */,")
         a("\t\t\t);")
@@ -352,6 +383,16 @@ class Project:
             a(f"\t\t\t\t{child},")
         a("\t\t\t);")
         a(f"\t\t\tpath = {CAPTURE_DIR_NAME};")
+        a('\t\t\tsourceTree = "<group>";')
+        a("\t\t};")
+        shared_children = [f"{shared_file_id(name)} /* {name} */" for name in self.shared_swift_files]
+        a(f"\t\t{shared_group} /* {SHARED_DIR_NAME} */ = {{")
+        a("\t\t\tisa = PBXGroup;")
+        a("\t\t\tchildren = (")
+        for child in sorted(shared_children, key=lambda item: item.split("/*")[-1].lower()):
+            a(f"\t\t\t\t{child},")
+        a("\t\t\t);")
+        a(f"\t\t\tpath = {SHARED_DIR_NAME};")
         a('\t\t\tsourceTree = "<group>";')
         a("\t\t};")
         a("/* End PBXGroup section */")
@@ -467,6 +508,8 @@ class Project:
         for rel in self.swift_files + self.other_sources:
             name = rel.rsplit("/", 1)[-1]
             a(f"\t\t\t\t{self.build_id(rel)} /* {name} in Sources */,")
+        for name in self.shared_swift_files:
+            a(f"\t\t\t\t{shared_build_app_id(name)} /* {name} in Sources */,")
         a("\t\t\t);")
         a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
         a("\t\t};")
@@ -476,6 +519,8 @@ class Project:
         a("\t\t\tfiles = (")
         for name in self.capture_swift_files:
             a(f"\t\t\t\t{cap_build_id(name)} /* {name} in Sources */,")
+        for name in self.shared_swift_files:
+            a(f"\t\t\t\t{shared_build_capture_id(name)} /* {name} in Sources */,")
         a("\t\t\t);")
         a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
         a("\t\t};")
@@ -743,7 +788,8 @@ def main() -> int:
             print("out of date: " + ", ".join(stale))
             return 1
         print(f"Xcode project is up to date ({len(project.swift_files)} Swift files + "
-              f"{len(project.capture_swift_files)} capture-ext Swift files, "
+              f"{len(project.capture_swift_files)} capture-ext Swift files + "
+              f"{len(project.shared_swift_files)} shared Swift files, "
               f"{len(project.other_sources)} ObjC/C++ files, "
               f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder refs).")
         return 0
@@ -754,7 +800,8 @@ def main() -> int:
         print(f"wrote {path.relative_to(ROOT)}")
     print(f"{len(project.swift_files)} Swift files, {len(project.other_sources)} ObjC/C++ files, "
           f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder references, "
-          f"{len(project.capture_swift_files)} capture-ext Swift files")
+          f"{len(project.capture_swift_files)} capture-ext Swift files, "
+          f"{len(project.shared_swift_files)} shared Swift files")
     return 0
 
 
