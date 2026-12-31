@@ -558,3 +558,27 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 产物：v1.0.31 IPA 9,808,184 B，SHA-256 `cf68324644229e40747f546d5fee3fab301bf0a6907412e5a3ae5f6013aa417c`，版本 1.0.31 (42)，`dist/LumaFilm.ipa` 已替换；解包含 `ZoomScrollView` / `fittedBoundsSize` / `FilmEdgeComposer` / `assetIdentifier`、13 LUT、`default.metallib`；`filmEdgeChip` 已不存在。
 
 待真机：拍摄记录点开成片整幅按比例显示、双指可放大到 1:1、双击切换；相机页胶片条右侧不再有片边按钮，格式面板内片边开关/画幅/日期照常。
+
+---
+
+## 24. v1.0.32（build 43，`47b9a25`，run `52999069589` success）：Locked Camera Capture 扩展（相机控制键启动）
+
+需求：让 LumaFilm 像 Instagram / Lumi 400 一样出现在 iPhone 16+ 的「设置 → 相机 → 相机控制 → 启动相机」列表，按 Camera Control 快速启动。
+
+机制（Apple 唯一公开路径，无 Info.plist 开关或 entitlement 可直接注册）：主 App 必须内嵌一个 **Locked Camera Capture 扩展**（ExtensionKit，扩展点 `com.apple.securecapture`），且 App 已获相机权限，系统才会把 App 列入启动列表。
+
+改动：
+- 新增 `LumaFilmCapture/`（独立扩展目标 `LumaFilmCapture`，bundle id `com.lumafilm.app.capture`，iOS 18+）：
+  - `Info.plist`：`EXAppExtensionAttributes.EXExtensionPointIdentifier = com.apple.securecapture`（Xcode 16 模板同款，`GENERATE_INFOPLIST_FILE=YES` 合并）。
+  - `LumaFilmCaptureExtension.swift`：`@main struct LumaFilmCaptureExtension: LockedCameraCaptureExtension` → `LockedCameraCaptureUIScene { session in CaptureLaunchView(session:) }`；视图出现即调用 `session.openApplication(for: NSUserActivity(activityType: NSUserActivityTypeLockedCameraCapture))` 打开主 App（锁屏时系统先要求认证）；失败时显示「打开 LumaFilm」按钮重试。
+  - `CaptureCameraView.swift`：`AVCaptureSession`（后置主摄）+ `AVCaptureVideoPreviewLayer` + `AVCaptureEventInteraction`（AVKit）保持扩展存活（系统会在数秒内终止没有活跃相机视图 / 未请求相机权限的拍摄扩展），按 Camera Control 或按钮重试打开主 App。
+- `Tools/gen_xcodeproj.py`：支持第二目标 `LumaFilmCapture`（`com.apple.product-type.extensionkit-extension`，产品 `wrapper.extensionkit-extension`）、`Embed ExtensionKit Extensions` CopyFiles 阶段（`dstSubfolderSpec = 16`、`dstPath = "$(EXTENSIONS_FOLDER_PATH)"`、`RemoveHeadersOnCopy`）、目标依赖 / 容器代理、扩展构建配置（`APPLICATION_EXTENSION_API_ONLY=YES`、`SKIP_INSTALL=YES`、iOS 18.0、`INFOPLIST_KEY_CFBundleDisplayName="LumaFilm 拍摄"` 等）。
+- `.github/workflows/ios-ipa.yml`：校验 `LumaFilm.app/Extensions/LumaFilmCapture.appex` 存在；打包时先对 appex `codesign --force --sign -` 再签主 App；`plutil -lint` 增加扩展 Info.plist。
+- `Tools/verify_project.py` / `Tools/syntax_check_swift.py`：扫描范围加入 `LumaFilmCapture/`，校验 pbxproj 含扩展目标与嵌入阶段。
+
+产物：v1.0.32 IPA 9,847,739 B，SHA-256 `22cc753cd3a0767d84342213fe557e5604f02aed16713396db1b29b9329652a6`，版本 1.0.32 (43)，`dist/LumaFilm.ipa` 已替换；解包含 `Payload/LumaFilm.app/Extensions/LumaFilmCapture.appex`（Info.plist：`com.lumafilm.app.capture`、`EXExtensionPointIdentifier=com.apple.securecapture`、`NSCameraUsageDescription`、显示名「LumaFilm 拍摄」；二进制 213,712 B，含 openApplication / CaptureEvent 符号）。
+
+真机验证：
+- 用 iloader 覆盖安装 v1.0.32（内嵌扩展需一并签名；若 iloader 报扩展 profile / 签名错误，把报错发来）。
+- 打开一次 LumaFilm 并授予相机权限 → 设置 → 相机 → 相机控制 → 启动相机 应出现 LumaFilm（若未出现，退出设置重开或重启手机再试）。
+- 选 LumaFilm 后按 Camera Control：扩展短暂显示实时取景并自动跳入 LumaFilm 主界面；锁屏时先面容 ID / 解锁。未自动跳转时可点「打开 LumaFilm」。
