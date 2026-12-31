@@ -184,6 +184,30 @@ final class CameraModel: NSObject, ObservableObject {
     /// 48 MP lens). Drives the format picker panel.
     @Published private(set) var rawResolutionOptions: [CaptureResolution] = []
     @Published private(set) var standardResolutionOptions: [CaptureResolution] = []
+    /// The physical back main camera's 48 MP-class still bucket (nil when the
+    /// device has no 48 MP main). Published so the format panel can offer
+    /// 48 MP while the virtual multi-camera is the session input.
+    @Published private(set) var mainHighResOption: CaptureResolution?
+
+    /// ProRAW resolutions the format panel offers: the active device's buckets
+    /// plus, on 48 MP-capable back cameras, the physical main camera's 48 MP
+    /// bucket (picking it switches the input to the physical main camera) and
+    /// the virtual multi-camera's 24 MP bucket (picking it switches back).
+    var offeredRawOptions: [CaptureResolution] {
+        var options = rawResolutionOptions
+        if let highRes = mainHighResOption {
+            if !options.contains(where: { $0.megapixels == highRes.megapixels }) {
+                options.append(highRes)
+            }
+            if !options.contains(where: { $0.megapixels == 24 }) {
+                // 24 MP fused bucket of the virtual multi-camera: still
+                // selectable while 48 MP mode holds the physical main camera.
+                options.append(CaptureResolution(megapixels: 24, width: 5712, height: 4284))
+            }
+            options.sort { $0.megapixels < $1.megapixels }
+        }
+        return options
+    }
     /// Resolution the next standard (HEIC / JPEG) shot will use: 24 on a Pro
     /// iPhone's 24 MP fused output, 12 on 12 MP lenses.
     @Published private(set) var standardCaptureMegapixels = 0
@@ -209,6 +233,11 @@ final class CameraModel: NSObject, ObservableObject {
     private let videoOutput = AVCaptureVideoDataOutput()
     private var activeInput: AVCaptureDeviceInput?
     private var activeDevice: AVCaptureDevice?
+    /// 48 MP mode: the back camera is connected to the physical main camera
+    /// (48 MP still bucket, main-camera digital zoom only) instead of the
+    /// virtual multi-camera. Session-queue confined; UI toggles it through
+    /// `setHighResolutionMode(_:)`.
+    private var highResolutionMode = false
     private var frameRelay: FrameRelay?
     private var processors: [Int64: AnyObject] = [:]
     /// Serial development chain (main-thread confined): frames are developed
@@ -620,7 +649,23 @@ final class CameraModel: NSObject, ObservableObject {
         do {
             session.sessionPreset = .photo
 
-            var candidates = Self.discoverLenses(position: .back)
+            // A 48 MP still bucket only exists on the physical back main
+            // camera — the virtual multi-camera's formats top out at 24 MP.
+            // Remember it so the format panel can offer 48 MP and switch the
+            // input to the main camera when it is picked.
+            let highResOption = Self.physicalMainLens().flatMap { lens -> CaptureResolution? in
+                guard let dims = lens.device.activeFormat.supportedMaxPhotoDimensions
+                    .filter({ Self.pixelCount($0) > 30_000_000 })
+                    .max(by: { Self.pixelCount($0) < Self.pixelCount($1) }) else { return nil }
+                return CaptureResolution(
+                    megapixels: Self.megapixels(dims),
+                    width: Int(dims.width),
+                    height: Int(dims.height)
+                )
+            }
+            publish { self.mainHighResOption = highResOption }
+
+            var candidates = Self.backLenses(highResolution: highResolutionMode && highResOption != nil)
             if candidates.isEmpty {
                 candidates = Self.discoverLenses(position: .front)
             }
@@ -637,7 +682,9 @@ final class CameraModel: NSObject, ObservableObject {
             chosen = lens
             activeLens = lens
             availableLenses = candidates
-            availableStops = Self.cappedStops(Self.zoomStops(for: candidates, position: chosen.position), for: chosen)
+            availableStops = Self.isHighResolutionLensSet(candidates)
+                ? Self.digitalZoomStops(for: candidates[0])
+                : Self.cappedStops(Self.zoomStops(for: candidates, position: chosen.position), for: chosen)
 
             videoOutput.alwaysDiscardsLateVideoFrames = true
             // Ask AVFoundation for preview-sized buffers (about screen size)
@@ -665,6 +712,16 @@ final class CameraModel: NSObject, ObservableObject {
                 photoOutput.isAppleProRAWEnabled = true
             }
             photoOutput.maxPhotoQualityPrioritization = .quality
+            // Responsive capture lets the next shot begin as soon as the
+            // previous exposure is done (its processing overlaps), and fast
+            // capture prioritization adapts rapid-fire bursts down to balanced
+            // quality — the two levers behind a fast shutter.
+            if photoOutput.isResponsiveCaptureSupported {
+                photoOutput.isResponsiveCaptureEnabled = true
+            }
+            if photoOutput.isFastCapturePrioritizationSupported {
+                photoOutput.isFastCapturePrioritizationEnabled = true
+            }
             // The output defaults to the smallest resolution bucket (12 MP).
             // Raise its ceiling to the active format's largest bucket (48 MP on
             // a 16/17/18 Pro) before committing; per-shot settings then pick
@@ -857,6 +914,49 @@ final class CameraModel: NSObject, ObservableObject {
         return lenses
     }
 
+    /// The physical back main (wide-angle) camera as a lens, when its format
+    /// exposes a 48 MP-class still bucket — the only device that carries one.
+    private static func physicalMainLens() -> CameraLens? {
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .back
+        )
+        guard let device = discovery.devices.first else { return nil }
+        let hasHighRes = device.activeFormat.supportedMaxPhotoDimensions.contains {
+            pixelCount($0) > 30_000_000
+        }
+        guard hasHighRes else { return nil }
+        return CameraLens(
+            id: device.uniqueID,
+            deviceType: device.deviceType,
+            position: device.position,
+            displayName: device.localizedName,
+            displayFactor: 1.0,
+            device: device
+        )
+    }
+
+    /// Back-camera lens list: the single physical main camera while 48 MP mode
+    /// is requested (and the hardware supports it), otherwise the virtual
+    /// multi-camera whose zoom spans ultra-wide → wide → tele seamlessly.
+    private static func backLenses(highResolution: Bool) -> [CameraLens] {
+        if highResolution, let main = physicalMainLens() { return [main] }
+        return discoverLenses(position: .back)
+    }
+
+    /// True when `lenses` is the single physical main camera of 48 MP mode.
+    private static func isHighResolutionLensSet(_ lenses: [CameraLens]) -> Bool {
+        lenses.count == 1 && !isVirtualCamera(lenses[0].device) && lenses[0].displayFactor == 1.0
+    }
+
+    /// Zoom stops for 48 MP mode: main-camera digital zoom steps capped by the
+    /// device's maximum video zoom factor.
+    private static func digitalZoomStops(for lens: CameraLens) -> [Double] {
+        let maxDisplay = Double(lens.device.maxAvailableVideoZoomFactor) * baseDisplayZoom(for: lens.device)
+        let candidates: [Double] = [1.0, 2.0, 4.0, 8.0]
+        let filtered = candidates.filter { $0 <= maxDisplay + 0.01 }
+        return filtered.isEmpty ? [1.0] : filtered
+    }
+
     /// The back camera's virtual multi-camera, in order of preference:
     /// triple (ultra-wide + wide + tele), dual-wide (ultra-wide + wide),
     /// dual (wide + tele), then the plain wide-angle on single-lens devices.
@@ -1030,7 +1130,9 @@ final class CameraModel: NSObject, ObservableObject {
     /// Flips between the back camera group and the front camera.
     func toggleCamera() {
         let target: AVCaptureDevice.Position = cameraPosition == .back ? .front : .back
-        let list = Self.discoverLenses(position: target)
+        let list = target == .back
+            ? Self.backLenses(highResolution: highResolutionMode)
+            : Self.discoverLenses(position: target)
         guard let lens = list.first(where: { abs($0.displayFactor - 1.0) < 0.2 }) ?? list.first else {
             errorMessage = L("没有可用的摄像头。", "No camera is available.")
             return
@@ -1045,7 +1147,9 @@ final class CameraModel: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             let lenses = list ?? Self.discoverLenses(position: lens.position)
-            let stops = Self.cappedStops(Self.zoomStops(for: lenses, position: lens.position), for: lens)
+            let stops = Self.isHighResolutionLensSet(lenses)
+                ? Self.digitalZoomStops(for: lenses[0])
+                : Self.cappedStops(Self.zoomStops(for: lenses, position: lens.position), for: lens)
             self.availableLenses = lenses
             self.availableStops = stops
             self.clearPendingZoom()
@@ -1066,6 +1170,67 @@ final class CameraModel: NSObject, ObservableObject {
             // a moment after the configuration is committed); re-check.
             self.refreshProRAWSupport()
         }
+    }
+
+    // MARK: - 48 MP mode (physical main camera)
+
+    /// Enters / leaves **48 MP mode**: the back camera's session input is
+    /// switched to the physical main camera (which exposes the 48 MP still
+    /// bucket, at the cost of main-camera digital zoom only) or back to the
+    /// virtual multi-camera (seamless 0.5×–tele zoom, buckets up to 24 MP).
+    /// Safe to call at any time; applied once the session is configured.
+    func setHighResolutionMode(_ enabled: Bool) {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            let changed = self.highResolutionMode != enabled
+            self.highResolutionMode = enabled
+            guard changed, self.isConfigured, self.cameraPosition == .back else { return }
+            self.reconfigureBackLenses()
+        }
+    }
+
+    /// Runs on `sessionQueue`. Swaps the back input between the virtual
+    /// multi-camera and the physical main camera (48 MP mode), keeping the
+    /// current equivalent zoom when the destination device can reach it and
+    /// clamping it into the new stop range otherwise.
+    private func reconfigureBackLenses() {
+        let target = zoomFactor
+        var list: [CameraLens]
+        if highResolutionMode, let main = Self.physicalMainLens() {
+            list = [main]
+        } else {
+            highResolutionMode = false
+            list = Self.discoverLenses(position: .back)
+        }
+        guard !list.isEmpty else { return }
+        let stops = Self.isHighResolutionLensSet(list)
+            ? Self.digitalZoomStops(for: list[0])
+            : Self.cappedStops(Self.zoomStops(for: list, position: .back), for: list[0])
+        let low = stops.first ?? 1.0
+        let high = stops.last ?? 1.0
+        let clamped = min(max(target, low), high)
+        let lens = Self.lens(forZoom: clamped, in: list, current: nil, snap: false) ?? list[0]
+        availableLenses = list
+        availableStops = stops
+        clearPendingZoom()
+        if let device = activeDevice, device.uniqueID == lens.device.uniqueID {
+            // Same capture device (single-lens phones, or already on the target
+            // lens): just retune zoom & stops without touching the session.
+            activeLens = lens
+            applyDeviceDefaults(device, zoom: Self.rawZoom(forDisplay: clamped, lens: lens))
+            refreshCaptureSpec()
+        } else {
+            guard reconfigureInput(to: lens, zoom: clamped) else { return }
+        }
+        publish {
+            self.lenses = list
+            self.selectedLensID = lens.id
+            self.zoomStops = stops
+            self.maxZoomFactor = stops.last ?? 1.0
+            self.zoomFactor = clamped
+            self.zoomReadout.factor = clamped
+        }
+        refreshProRAWSupport()
     }
 
     /// Replaces the capture input with `lens` on the session queue. When `zoom`
@@ -1352,10 +1517,9 @@ final class CameraModel: NSObject, ObservableObject {
             var capturesRAW = false
             if request.preferRAW, let rawFormat = self.proRAWFormat() {
                 capturesRAW = true
-                // ProRAW-only capture: one lossless DNG asset per shot.
-                // 48 MP on the 48 MP lenses of a 16/17/18 Pro: request the
-                // active format's largest bucket. 48 MP ProRAW is only
-                // delivered when the settings use `.quality` prioritization.
+                // ProRAW-only capture: one lossless DNG asset per shot. 48 MP
+                // on the 48 MP main camera (48 MP mode): a single frame, so
+                // `.balanced` delivers it without the slow quality path.
                 photoSettings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat)
                 // A ProRAW frame lit by the flash is fused in the 12 MP path
                 // (the system Camera also stores flash ProRAW at 12 MP), so a
@@ -1365,10 +1529,11 @@ final class CameraModel: NSObject, ObservableObject {
                 let bucket = flash == .on
                     ? spec.rawFlash
                     : self.bucket(for: request.targetMegapixels, spec: spec, raw: true)
-                if let dims = self.usableDimension(bucket) {
-                    photoSettings.maxPhotoDimensions = dims
-                }
-                photoSettings.photoQualityPrioritization = .quality
+                let dims = self.usableDimension(bucket)
+                if let dims { photoSettings.maxPhotoDimensions = dims }
+                photoSettings.photoQualityPrioritization = dims.map {
+                    Self.prioritization(for: $0, raw: true)
+                } ?? .quality
                 self.applyFlash(flash, to: photoSettings)
             } else {
                 let wantsHEVC = request.outputFormat == .heic && self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
@@ -1378,15 +1543,24 @@ final class CameraModel: NSObject, ObservableObject {
                 // the quality-prioritized multi-frame fused pipeline (the 48 MP
                 // bucket is reserved for ProRAW).
                 let bucket = self.bucket(for: request.targetMegapixels, spec: spec, raw: false)
-                if let dims = self.usableDimension(bucket) {
-                    photoSettings.maxPhotoDimensions = dims
-                }
-                photoSettings.photoQualityPrioritization = .quality
+                let dims = self.usableDimension(bucket)
+                if let dims { photoSettings.maxPhotoDimensions = dims }
+                photoSettings.photoQualityPrioritization = dims.map {
+                    Self.prioritization(for: $0, raw: false)
+                } ?? .quality
                 self.applyFlash(flash, to: photoSettings)
             }
 
             let settingsID = photoSettings.uniqueID
-            let processor = PhotoCaptureProcessor { [weak self] result in
+            let processor = PhotoCaptureProcessor(
+                onCaptureStage: { [weak self] in
+                    guard let self else { return }
+                    // The exposure is taken: re-arm the shutter right away.
+                    // Responsive capture lets the next photo start while this
+                    // one is still being processed.
+                    self.publish { self.isCapturing = false }
+                },
+                completion: { [weak self] result in
                 guard let self else { return }
                 self.sessionQueue.async {
                     self.processors.removeValue(forKey: settingsID)
@@ -1411,10 +1585,56 @@ final class CameraModel: NSObject, ObservableObject {
                                               "Capture failed: \(error.localizedDescription)")
                     }
                 }
-            }
+                }
+            )
             self.processors[settingsID] = processor
             self.preparePhotoConnection(forRaw: capturesRAW)
             self.photoOutput.capturePhoto(with: photoSettings, delegate: processor)
+        }
+    }
+
+    // MARK: - Capture speed
+
+    /// Quality-vs-speed for one requested still size (WWDC 2026 "Implement
+    /// high resolution photo capture"):
+    ///
+    /// - 12 MP is available at every level → `.speed` for standard captures,
+    ///   `.balanced` for ProRAW (still fast, no fusion delay);
+    /// - 24 MP (and 18 MP) are multi-frame fused → `.quality` is the only
+    ///   level that delivers them;
+    /// - 48 MP is a single frame → `.balanced` delivers it without the slow
+    ///   quality path.
+    private static func prioritization(
+        for dims: CMVideoDimensions,
+        raw: Bool
+    ) -> AVCapturePhotoOutput.QualityPrioritization {
+        let pixels = pixelCount(dims)
+        if pixels > 30_000_000 { return .balanced }   // 48 MP single frame
+        if pixels > 13_000_000 { return .quality }     // 24 MP fused
+        return raw ? .balanced : .speed                // 12 MP
+    }
+
+    /// Preallocates the high-resolution pipeline for the shape of the next
+    /// shot (dimensions + quality prioritization), so the shutter press after a
+    /// mode / resolution change is fast instead of paying resource allocation
+    /// during capture ("Prepare resources before high-resolution capture").
+    func preparePhotoCapture(preferRAW: Bool, targetMegapixels: Int) {
+        sessionQueue.async { [weak self] in
+            guard let self, self.isConfigured else { return }
+            let spec = self.captureSpec()
+            let rawFormat = self.proRAWFormat()
+            let raw = preferRAW && rawFormat != nil
+            let bucket = self.bucket(for: targetMegapixels, spec: spec, raw: raw)
+            guard let dims = self.usableDimension(bucket) else { return }
+            let prepared: AVCapturePhotoSettings
+            if raw, let rawFormat {
+                prepared = AVCapturePhotoSettings(rawPixelFormatType: rawFormat)
+            } else {
+                prepared = AVCapturePhotoSettings()
+            }
+            prepared.maxPhotoDimensions = dims
+            prepared.photoQualityPrioritization = Self.prioritization(for: dims, raw: raw)
+            self.photoOutput.setPreparedPhotoSettingsArray([prepared], completionHandler: nil)
         }
     }
 
@@ -1602,8 +1822,21 @@ final class CameraModel: NSObject, ObservableObject {
     /// thumbnail file is missing are skipped.
     private func loadRollFromArchive() {
         let loaded = RollArchive.loadIndex().compactMap { entry -> RollItem? in
-            guard let thumbURL = RollArchive.thumbnailURL(for: entry.id),
-                  let thumb = UIImage(contentsOfFile: thumbURL.path) else { return nil }
+            guard let thumbURL = RollArchive.thumbnailURL(for: entry.id) else { return nil }
+            var thumb = UIImage(contentsOfFile: thumbURL.path)
+            // Builds before v1.0.27 stored a 150 px square centre crop; rebuild a
+            // full-frame preview from the archived render when possible.
+            if let existing = thumb,
+               max(existing.size.width, existing.size.height) * existing.scale < 400,
+               let reviewURL = RollArchive.reviewURL(for: entry.id),
+               let review = UIImage(contentsOfFile: reviewURL.path) {
+                let upgraded = RollArchive.makeThumbnail(from: review)
+                if let data = upgraded.jpegData(compressionQuality: 0.86) {
+                    try? data.write(to: thumbURL, options: .atomic)
+                    thumb = upgraded
+                }
+            }
+            guard let thumb else { return nil }
             var item = RollItem(id: entry.id, createdAt: entry.createdAt)
             item.phase = .ready
             item.thumbnail = thumb

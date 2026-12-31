@@ -89,14 +89,30 @@ final class FrameRelay: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 /// collected there and delivered from `didFinishCaptureFor`, which the photo
 /// output calls last for every capture request.
 final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
+    private let onCaptureStage: (() -> Void)?
     private let completion: (Result<CapturedPhotoData, Error>) -> Void
     private var rawData: Data?
     private var processedData: Data?
     private var processingError: Error?
     private var hasCompleted = false
 
-    init(completion: @escaping (Result<CapturedPhotoData, Error>) -> Void) {
+    init(
+        onCaptureStage: (() -> Void)? = nil,
+        completion: @escaping (Result<CapturedPhotoData, Error>) -> Void
+    ) {
+        self.onCaptureStage = onCaptureStage
         self.completion = completion
+    }
+
+    /// Fired as soon as the exposure has been taken — before the post-shot
+    /// processing finishes. The shutter button uses it to re-arm immediately
+    /// (AVFoundation's responsive capture overlaps the next exposure with this
+    /// shot's processing).
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings
+    ) {
+        onCaptureStage?()
     }
 
     func photoOutput(
@@ -236,9 +252,9 @@ enum CaptureProcessor {
         let review = downsample(rendered.image, maxDimension: 1600)
         let thumbnail = makeSquareThumbnail(from: review, side: 150)
 
-        // Archive a review-sized JPEG + 150 px thumbnail into the in-app roll
-        // (film renders only — the untouched original goes to Photos alone).
-        let archived = RollArchive.write(review: review, thumbnail: thumbnail, id: rollID)
+        // Archive a review-sized JPEG + full-frame preview into the in-app
+        // roll (film renders only — the untouched original goes to Photos alone).
+        let archived = RollArchive.write(review: review, id: rollID)
 
         do {
             // ProRAW: the untouched lossless DNG. Standard: the camera's own
@@ -300,7 +316,7 @@ enum CaptureProcessor {
         let baseFrame: Data? = (keepOriginal && merged.baseFrameIndex < frames.count)
             ? frames[merged.baseFrameIndex]
             : nil
-        let archived = RollArchive.write(review: review, thumbnail: thumbnail, id: rollID)
+        let archived = RollArchive.write(review: review, id: rollID)
 
         do {
             // Film render + untouched 0 EV base frame in one Photos commit.

@@ -58,11 +58,32 @@ enum RollArchive {
 
     // MARK: - Files
 
-    /// Writes the review-sized render and its thumbnail for one roll item.
-    /// Called from the background development task; returns the two URLs
+    /// Aspect-preserving preview of the render (long edge `maxDimension`).
+    /// The roll grid shows the film render itself — the whole frame, not a
+    /// square centre crop — so the archived preview keeps the original aspect.
+    static func makeThumbnail(from review: UIImage, maxDimension: CGFloat = 600) -> UIImage {
+        let size = review.size
+        let longest = max(size.width, size.height)
+        guard longest > 0 else { return review }
+        let scale = min(1, maxDimension / longest)
+        let target = CGSize(
+            width: max(1, (size.width * scale).rounded()),
+            height: max(1, (size.height * scale).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            review.draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+
+    /// Writes the review-sized render and its full-frame preview for one roll
+    /// item. Called from the background development task; returns the two URLs
     /// (`nil` when either file could not be written).
     @discardableResult
-    static func write(review: UIImage, thumbnail: UIImage, id: UUID) -> (review: URL, thumbnail: URL)? {
+    static func write(review: UIImage, id: UUID) -> (review: URL, thumbnail: URL)? {
+        let thumbnail = makeThumbnail(from: review)
         guard let reviewURL = reviewURL(for: id),
               let thumbURL = thumbnailURL(for: id),
               let reviewData = review.jpegData(compressionQuality: 0.9),
