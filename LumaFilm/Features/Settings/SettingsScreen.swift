@@ -190,8 +190,8 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(L("胶片 LUT 通道：\(LUTRenderer.shared.statusText)",
-                           "Film LUT path: \(LUTRenderer.shared.isAvailable ? "Metal 3D texture (ok)" : "Core Image fallback")"))
+                    Text(L("胶片 LUT 通道：Core Image 线性 LUT（当前）",
+                           "Film LUT path: Core Image linear LUT (active)"))
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)

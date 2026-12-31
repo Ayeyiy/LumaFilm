@@ -110,6 +110,19 @@ final class RenderService {
         }
         let plain = RenderPipeline.process(input, settings: .neutral, cubes: ResolvedCubes())
         var results = ["原片 \(read(plain))"]
+        var probe = LookSettings.neutral
+        probe.primaryLookID = "portra400"
+        let probeCubes = LUTLibrary.shared.resolve(probe)
+        if let cube = probeCubes.cube(for: "portra400") {
+            let samples = [64, 128, 192].map { value -> String in
+                let x = Float(value) / 255
+                let mapped = cube.sample(r: x, g: x, b: x)
+                return "\(Int((mapped.x * 255).rounded()))"
+            }.joined(separator: "·")
+            results.append("cube=\(cube.size)³ 表红值 \(samples)")
+        } else {
+            results.append("cube=未解析")
+        }
         for strength in [0.0, 0.5, 1.0] {
             var look = LookSettings.neutral
             look.primaryLookID = "portra400"
