@@ -22,6 +22,8 @@ import Metal
 /// The functions are pure: the same code runs for the Metal viewfinder preview,
 /// the editor preview and the full-resolution export.
 enum RenderPipeline {
+    private static let linearCubeLock = NSLock()
+    private static var linearCubeCache: [String: Data] = [:]
     /// Long edge used to normalise pixel-based effect radii, so a 1440 px
     /// preview and a 4032 px export show the same grain and halation size.
     static let referenceExtent: CGFloat = 1600
@@ -236,18 +238,22 @@ enum RenderPipeline {
     ) -> CIImage {
         let level = CGFloat(min(max(intensity, 0), 1))
         guard level > 0.001 else { return image }
-        if let rendered = LUTRenderer.shared.apply(
-            image,
-            cube: cube,
-            intensity: Double(level),
-            commandBuffer: commandBuffer
-        ) {
-            return rendered
+        let linearCube: Data
+        linearCubeLock.lock()
+        if let cached = linearCubeCache[cube.id] {
+            linearCube = cached
+            linearCubeLock.unlock()
+        } else {
+            linearCubeLock.unlock()
+            let generated = cube.linearWorkingRGBAData
+            linearCubeLock.lock()
+            linearCubeCache[cube.id] = generated
+            linearCubeLock.unlock()
+            linearCube = generated
         }
-        // Fallback only: Core Image colour cube + explicit strength blend.
         let graded = image.applyingFilter("CIColorCube", parameters: [
             "inputCubeDimension": cube.size,
-            "inputCubeData": cube.rgbaData,
+            "inputCubeData": linearCube,
         ])
         guard level < 0.999 else { return graded }
         let layer = graded.applyingFilter("CIColorMatrix", parameters: [

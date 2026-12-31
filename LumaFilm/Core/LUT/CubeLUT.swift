@@ -245,6 +245,37 @@ struct CubeLUT: Sendable, Equatable {
         Self.sampleTable(rgb, n: size, r: r, g: g, b: b)
     }
 
+    /// Re-expresses an sRGB-encoded LUT as a linear-light LUT for Core Image's
+    /// linear working space. Input grid values are linear; they are encoded to
+    /// sRGB before sampling the authored table, and the LUT output is decoded
+    /// back to linear so CIColorCube receives/returns working-space values.
+    var linearWorkingRGBAData: Data {
+        var rgba = [Float](repeating: 1, count: size * size * size * 4)
+        let denominator = Float(size - 1)
+        for b in 0..<size {
+            for g in 0..<size {
+                for r in 0..<size {
+                    let linear = SIMD3<Float>(Float(r) / denominator, Float(g) / denominator, Float(b) / denominator)
+                    let encoded = SIMD3<Float>(Self.linearToSRGB(linear.x), Self.linearToSRGB(linear.y), Self.linearToSRGB(linear.z))
+                    let mapped = sample(r: encoded.x, g: encoded.y, b: encoded.z)
+                    let dst = ((b * size + g) * size + r) * 4
+                    rgba[dst] = Self.sRGBToLinear(mapped.x)
+                    rgba[dst + 1] = Self.sRGBToLinear(mapped.y)
+                    rgba[dst + 2] = Self.sRGBToLinear(mapped.z)
+                }
+            }
+        }
+        return rgba.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+
+    private static func linearToSRGB(_ value: Float) -> Float {
+        value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+    }
+
+    private static func sRGBToLinear(_ value: Float) -> Float {
+        value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+
     /// Trilinear lookup on any RGB table laid out with red varying fastest.
     static func sampleTable(_ table: [Float], n: Int, r: Float, g: Float, b: Float) -> SIMD3<Float> {
         let maxIndex = Float(n - 1)
