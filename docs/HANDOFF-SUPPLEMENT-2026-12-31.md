@@ -353,3 +353,35 @@ if let rendered = LUTRenderer.shared.apply(...) { return rendered }
 - 设置 → 解码与色彩 → `LUT 加载：portra400.cube: loaded 33³`；自检 `cube=33³ 表红值 101·193·214`；`0%` = 原片、`50%` 介于、`100%` 提亮发灰。
 - 取景：套 Portra 400 后画面明显提亮、暗部发灰（不再压黑发红）；强度 0/25/50/75/100% 逐级变化；暗房点胶片即时生效。
 - 风险提示：CPU 查表在取景路径每帧要做一次 `createCGImage` 读回 + 全幅三线性（1280 长边），可能掉帧；先保正确性，若确认画面正确再考虑把 Metal 通道加回来。
+
+
+---
+
+## 14. v1.0.19–v1.0.21：修复解析后的连锁问题（2026-12-31 19:50）
+
+### v1.0.19（build 30，`89ba6f9`）
+
+`CPUColorLUT` 的 mix 里 `graded`（0…1）忘了 ×255：level=100% 时输出落在 0…1 被量化成全黑（v1.0.18 真机「100% 全黑」）。改为 `graded * level * 255`；50% → `0.5·src + 0.5·graded·255`。离线：Portra 400 灰阶 64/128/192 在 100% 应得 R 101/193/214、50% 应得 83/161/203、0% 原值。
+
+### v1.0.20（build 31，`1bae7bd`）
+
+「套 LUT 0% 也黑」：0% 时 `applyLUT` 直接返回原图，套 LUT 与「原片」的唯一差别只剩选胶片时自动带上的 grain 0.16 / halation 0.22 / vignette 0.08 → 把 `LookSettings.cameraDefault` 与 `cameraLook(bySelecting:)` 里的这三项清零（胶片质感改为暗房里手动开），并加一次性迁移 `develop.filmTextureOffV1020`。
+
+### v1.0.21（build 32，`0373564`，9,638,810 B，SHA-256 `8853e6fcd844df32758b7843fae4050c589c3e12cbf93dde3651157298b65da8`）
+
+四个只读子智能体并行审查后的汇总修复：
+
+| 来源 | 发现 | 修复 |
+|---|---|---|
+| 状态/加载链 | v1.0.20 的迁移只改了内存 `loaded`（init 里赋值不触发 `didSet`），flag 却置了 true → 旧 blob 的 grain/halation/vignette 下次启动原样回来 | 换新 key `develop.filmTextureOffV1020b`，迁移后先 `persistCameraSettings()` 再置 flag；同时清 `secondaryLookID` |
+| 状态/加载链 | 胶片条点「已选中」的同一条胶片也会调 `chooseLookForCamera(id)`，把强度重置回 `defaultIntensity`（1.0） | `cameraLook` 同 look 保留当前 `primaryIntensity`（0% 不会被弹回 100%） |
+| 质感滤镜 | `applyHalation` 用 `CIAdditionCompositing` + glow alpha=1；若设备上该混合是按 alpha 加权而非纯加，整幅会被 glow 取代（几乎全黑） | 换成 `CIColorKernel` 显式 `base.rgb + max(glow.rgb, 0)`，不再依赖混合模式语义 |
+| LUT 解析 | 非 0..1 `DOMAIN_MIN/MAX` 的自定义 cube 重采样时把域值当单位坐标喂给 `sampleTable` | 先换算回单位坐标（内置 13 枚 0..1 不受影响） |
+| 诊断 | 自检 `read()` 假设 `createCGImage(.RGBA8)` 的字节序与紧凑行距 | 重绘进显式 RGBX 缓冲再读 |
+
+其余三个子智能体结论（CPU 字节算法 / 取景色彩链路 / grain·vignette）：在 v1.0.19 修复后**未发现**会让画面变黑的确定 bug；取景硬编码 sRGB 标签在默认（未开广色域，BT.709）下成立，风险留记（以后开 P3 需读 `CVImageBufferGetColorSpace`）。
+
+### 待真机验证（v1.0.21 / 32）
+
+- 设置 → 关于 `1.0.21 (32)`；设置 → 解码与色彩 `LUT 加载：portra400.cube: loaded 33³`、自检 `cube=33³ 表红值 101·193·214`，0% 原值 / 50% 中间 / 100% 101·193·214。
+- 胶片条套 Portra 400：取景与成片明显提亮发灰；0% = 原片、25/50/75/100% 逐级变化；点同一条胶片不重置强度。
