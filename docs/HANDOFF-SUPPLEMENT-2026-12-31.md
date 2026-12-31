@@ -238,3 +238,47 @@ if let rendered = LUTRenderer.shared.apply(...) { return rendered }
 - `docs/HANDOFF-ACCEPTANCE.md` 的全部签署栏 / 「已同步给对方」栏留空。
 - 未跟踪文件 `基于参考项目制作ios相机lut软件.miora`（未提交）。
 - iloader 偶发卡 `developerservices2.apple.com`。
+
+---
+
+## 12. 续接记录（2026-12-31，诊断版 build 28）
+
+### 当前真机证据（以 IMG_0750.PNG 为准）
+
+- 已确认安装版本：`1.0.17 (28)`。
+- 取景帧原始均值：`R 123 · G 114 · B 101`（这张截图对应的室内场景亮度正常；此前 IMG_0749 的均值为 R48/G48/B42，仅代表当时较暗场景，不能据此认定相机 feed 普遍偏暗）。
+- LUT 通道文案：`Core Image 线性 LUT（当前）`。
+- 自检：原片正确；cube 显示 **未解析**；0% / 50% / 100% 三组结果都与原片一致。
+- 用户明确反馈三档实时预览均不随强度变化。
+- IPA 已确认包含 `Payload/LumaFilm.app/LUTs/portra400.cube`（1,428,502 B）和 `LUTManifest.json`；manifest 内 id 为 `portra400`、file 为 `LUTs/portra400.cube`。因此「LUT 资源没打进 IPA」已排除。
+- 离线从 Portra 400 表计算灰阶输入 64/128/192 的红通道约为 101/193/214；LUT 数据不是恒等表。
+
+### 根因定位状态
+
+故障现在收敛到 **`LUTLibrary.cube(for:)` 的运行时加载链**：manifest 已加载（设置页列出 13 枚内置胶片），资源存在于 IPA，但 `cube(for: "portra400")` 返回 nil。应用此前用 `try? CubeLUT(contentsOf:)` 静默吞掉错误，无法区分 Bundle URL 查找失败与 CubeLUT 解析失败。
+
+不要再改 LUT 色彩空间、强度混合公式或 Metal 采样算法，除非新的运行时证据指向这些环节。最新提交 `9fc48e4` 增加 `lastCubeLoadDiagnostic`，下一版设置页应显示 `Bundle URL missing` 或具体 `.cube` 解析错误。根据这条实际错误修复 `fileURL(forLUTID:)` / `CubeLUT.init(contentsOf:)`，并在修复后让自检显示 `cube=33³` 与红通道 `101·193·214`，且 0% / 50% / 100% 输出逐档变化。
+
+### 近期尝试与结论
+
+| commit | 改动 | 结果 |
+|---|---|---|
+| `3542aef` | 预览 LUT pass 使用独立 command buffer | 用户真机反馈无变化；已由 `b3f3bff` 撤回，不要重做 |
+| `d2ffd83` | 将 sRGB LUT 预转换为线性域，改用 `CIColorCube` | 真机仍无效；自检证明 cube 未解析，因此这次色彩域改动并未触及根因 |
+| `3650b17` | 自检显示 cube 解析状态 / 尺寸 / LUT 灰阶采样；状态文案改为 Core Image 当前路径 | 构建成功，IPA 已更新；IMG_0750 首次明确显示 `cube=未解析` |
+| `9fc48e4` | 记录 Bundle URL 或 CubeLUT 解析错误到设置页 | 已推送；Actions run `52934506109` / run 61 当时排队中。构建成功后下载更新 `dist/LumaFilm.ipa`，安装后读取完整错误 |
+
+### 下一步（按顺序）
+
+1. 跟踪 Actions run `52934506109`；成功后下载 `LumaFilm-ipa` artifact，覆盖 `dist/LumaFilm.ipa` 并校验 hash / bundle 版本。
+2. 覆盖安装 iPhone，读取设置页 `cube=未解析（…）` 后的具体内容。
+3. 修复被诊断明确指向的 URL / 文件解析问题；加入静态或构建期资源完整性校验，避免再次静默返回 nil。
+4. 重新构建并真机确认：cube 解析成功、100% 红通道约 `101·193·214`、50% 为原片与全 LUT 之间、0% 等于原片、实时预览亮度正常。
+5. 更新本节结果及验收台账。未完成真机验证前不要标记修复完成。
+
+### 纠正旧交接内容
+
+- §6.2 的旧判定树写的是 v1.0.17 Metal 通道；现在实际路径是 Core Image 线性 LUT，`LUTRenderer.statusText` 与当前 `RenderPipeline.applyLUT` 不再代表真实活跃通道。
+- §7 中「共享 command buffer 是第一嫌疑」已由真机 A/B 否定并撤回。
+- §8 的「先修 0% 强度持久化迁移」与本次 LUT 未解析根因无关；不要把它当当前阻塞优先项。
+- 当前活跃阻塞不是配色推测，而是取景 / 自检解析 cube 失败；必须先拿 `lastCubeLoadDiagnostic` 的真机原文。
