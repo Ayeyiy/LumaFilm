@@ -194,37 +194,66 @@ enum RenderPipeline {
     ///
     /// The cube files are baked as sRGB → sRGB (display-referred), while the
     /// render context works in extended linear sRGB. The lookup therefore has
-    /// to be wrapped in explicit transfer-function conversions:
-    /// linear → sRGB OETF → `CIColorCube` → sRGB EOTF → linear.
+    /// to be wrapped in explicit transfer-function math:
     ///
-    /// Relying on `CIColorCubeWithColorSpace` for that conversion produced
-    /// crushed orange-red midtones on device: the lookup was evaluated on the
-    /// linear working values while the result was still decoded as sRGB (the
-    /// double-conversion darkened shadows by ~2 stops and pushed warm light
-    /// toward red). A plain `CIColorCube` is color-management-free, so it maps
-    /// the sRGB-encoded values exactly like the bake / reference renderer.
+    ///   linear → sRGB encode → `CIColorCube` → sRGB decode → linear
+    ///
+    /// The encode / decode steps must NOT be Core Image's built-in
+    /// `CILinearToSRGBToneCurve` / `CISRGBToneCurveToLinear` filters. Those are
+    /// colour-space conversion filters: Core Image folds them into the colour
+    /// management around neighbouring filters, so on device they cancelled
+    /// themselves out and the cube lookup ran on the **linear** working values
+    /// (`cube(linear)`) with the result shown as-is. That is why v1.0.8 and
+    /// v1.0.9 still looked crushed to black with a red push on warm light: the
+    /// cube's shadow toe (~0.05) landed on mid-grey values (~0.18 → 0.05) and
+    /// warm light collapsed to dark red.
+    ///
+    /// Instead both transfer functions are custom `CIColorKernel`s. A colour
+    /// kernel's arithmetic is applied verbatim to the working-space values —
+    /// no tagging, no automatic conversion — around a plain (not colour
+    /// managed) `CIColorCube`. The decode kernel also performs the strength
+    /// mix in linear light, so 0 % = untouched frame, 100 % = full film render
+    /// and every step in between is a true linear blend. This matches the
+    /// reference renderer (`look()` in SpektraCam's grade shader: encode →
+    /// tetrahedral lookup → decode → `mix(input, graded, strength)`).
     static func applyLUT(_ image: CIImage, cube: CubeLUT, intensity: Double) -> CIImage {
-        let level = CGFloat(min(max(intensity, 0), 1))
+        let level = Float(min(max(intensity, 0), 1))
         guard level > 0.001 else { return image }
-        var graded = image
-            .applyingFilter("CILinearToSRGBToneCurve", parameters: [:])
-            .applyingFilter("CIColorCube", parameters: [
-                "inputCubeDimension": cube.size,
-                "inputCubeData": cube.rgbaData,
-            ])
-            .applyingFilter("CISRGBToneCurveToLinear", parameters: [:])
-        guard level < 0.999 else { return graded }
-        // Explicit linear-light blend: scale the graded image (premultiplied
-        // RGBA) by the strength and composite it over the untouched base.
-        // This replaces CIDissolveTransition so the strength is guaranteed to
-        // take effect in both the viewfinder and the export path.
-        graded = graded.applyingFilter("CIColorMatrix", parameters: [
-            "inputRVector": CIVector(x: level, y: 0, z: 0, w: 0),
-            "inputGVector": CIVector(x: 0, y: level, z: 0, w: 0),
-            "inputBVector": CIVector(x: 0, y: 0, z: level, w: 0),
-            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: level),
+        guard let encode = LUTKernels.encode,
+              let decodeMix = LUTKernels.decodeMix,
+              let encoded = encode.apply(extent: image.extent, arguments: [image]) else {
+            return applyLUTFallback(image, cube: cube, level: level)
+        }
+        let graded = encoded.applyingFilter("CIColorCube", parameters: [
+            "inputCubeDimension": cube.size,
+            "inputCubeData": cube.rgbaData,
         ])
-        return graded.applyingFilter("CISourceOverCompositing", parameters: [
+        guard let mixed = decodeMix.apply(extent: graded.extent, arguments: [
+            graded, image, NSNumber(value: level),
+        ]) else {
+            return applyLUTFallback(image, cube: cube, level: level)
+        }
+        return mixed
+    }
+
+    /// Last-resort path if the custom kernels fail to compile (not expected):
+    /// colour-space lookup at full strength blended over the base.
+    private static func applyLUTFallback(_ image: CIImage, cube: CubeLUT, level: Float) -> CIImage {
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return image }
+        let graded = image.applyingFilter("CIColorCubeWithColorSpace", parameters: [
+            "inputCubeDimension": cube.size,
+            "inputCubeData": cube.rgbaData,
+            "inputColorSpace": sRGB,
+        ])
+        guard level < 0.999 else { return graded }
+        let amount = CGFloat(level)
+        let scaled = graded.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: amount, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: amount, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: amount, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: amount),
+        ])
+        return scaled.applyingFilter("CISourceOverCompositing", parameters: [
             kCIInputBackgroundImageKey: image,
         ])
     }
@@ -386,4 +415,47 @@ enum RenderPipeline {
             .applyingFilter("CIMultiplyBlendMode", parameters: [kCIInputBackgroundImageKey: image])
             .cropped(to: extent)
     }
+}
+
+/// Transfer-function colour kernels for `RenderPipeline.applyLUT`.
+///
+/// A `CIColorKernel` is evaluated on the raw working-space (extended linear
+/// sRGB) values and its output is stored back in the working space — Core
+/// Image never reinterprets it as a different colour space. That makes the
+/// encode → cube → decode chain deterministic on device, unlike the built-in
+/// tone-curve filters. The constants are the exact IEC 61966-2-1 sRGB curves
+/// (same as `rawEncode` / `rawDecode` in the reference SpektraCam shader).
+private enum LUTKernels {
+    /// linear light → sRGB-encoded values in [0, 1].
+    static let encode: CIColorKernel? = {
+        let source = """
+        kernel vec4 lumaToLUTDomain(__sample src) {
+            float4 p = unpremultiply(src);
+            vec3 c = clamp(p.rgb, 0.0, 1.0);
+            vec3 lo = c * 12.92;
+            vec3 hi = 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+            vec3 e = mix(lo, hi, step(vec3(0.0031308), c));
+            return premultiply(vec4(e, p.a));
+        }
+        """
+        return CIColorKernel(source: source)
+    }()
+
+    /// sRGB-encoded cube output → linear light, mixed with the untouched base
+    /// frame by `level` (0 = base, 1 = full grade).
+    static let decodeMix: CIColorKernel? = {
+        let source = """
+        kernel vec4 lumaFromLUTDomain(__sample graded, __sample base, float level) {
+            float4 g = unpremultiply(graded);
+            float4 b = unpremultiply(base);
+            vec3 c = clamp(g.rgb, 0.0, 1.0);
+            vec3 lo = c / 12.92;
+            vec3 hi = pow(max(c + 0.055, vec3(0.0)) / 1.055, vec3(2.4));
+            vec3 lin = mix(lo, hi, step(vec3(0.04045), c));
+            float t = clamp(level, 0.0, 1.0);
+            return premultiply(vec4(mix(b.rgb, lin, t), b.a));
+        }
+        """
+        return CIColorKernel(source: source)
+    }()
 }

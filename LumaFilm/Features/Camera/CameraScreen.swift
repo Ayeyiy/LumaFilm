@@ -887,10 +887,13 @@ private struct CaptureFormatPanel: View {
             HStack(spacing: 8) {
                 formatChip(
                     title: "ProRAW",
-                    caption: hdrEnabled ? L("HDR 仅标准", "HDR: standard") : "DNG",
+                    caption: hdrEnabled ? L("点按切回并关 HDR", "HDR off") : "DNG",
                     selected: shootingRAW,
-                    enabled: canShootRAW && !hdrEnabled
+                    enabled: canShootRAW
                 ) {
+                    // Choosing ProRAW while HDR is on turns the bracket off and
+                    // restores RAW capture instead of leaving the chip dead.
+                    hdrEnabled = false
                     preferRAW = true
                 }
                 formatChip(
@@ -903,8 +906,8 @@ private struct CaptureFormatPanel: View {
                 }
             }
             if hdrEnabled {
-                Text(L("HDR 多帧合成只走标准格式（HEIC / JPEG），关闭 HDR 后可切回 ProRAW。",
-                       "HDR fusion is standard-format only (HEIC / JPEG); turn HDR off to shoot ProRAW."))
+                Text(L("HDR 多帧合成只走标准格式（HEIC / JPEG），关闭 HDR 后会恢复之前的格式偏好。",
+                       "HDR fusion is standard-format only (HEIC / JPEG); turning HDR off restores your previous format preference."))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.textTertiary)
             } else if !canShootRAW {
@@ -918,29 +921,54 @@ private struct CaptureFormatPanel: View {
 
     // MARK: HDR
 
+    /// Single full-width toggle: one tap target that turns HDR on *and* off,
+    /// so the bracket can never get stuck on. The previous two-chip row made
+    /// the "off" chip easy to miss / collide with the format column.
     private var hdrSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionLabel("HDR")
-            HStack(spacing: 8) {
-                formatChip(
-                    title: L("关闭", "Off"),
-                    caption: L("单帧拍摄", "Single frame"),
-                    selected: !hdrEnabled,
-                    enabled: true
-                ) {
-                    hdrEnabled = false
+            Button {
+                hdrEnabled.toggle()
+                if hdrEnabled { app.camera.setFlash(.off) }
+                Haptics.selection()
+            } label: {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("HDR 多帧", "HDR Bracket"))
+                            .font(.system(size: 13, weight: .bold))
+                        Text(hdrEnabled
+                             ? L("−2 / 0 / +2 EV · 已开启，点按关闭", "−2 / 0 / +2 EV · on, tap to turn off")
+                             : L("关闭 · 单帧拍摄", "Off · single frame"))
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .opacity(0.8)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .foregroundStyle(hdrEnabled ? Palette.ink : Palette.textPrimary)
+                    Spacer(minLength: 8)
+                    Text(hdrEnabled ? L("已开启", "ON") : L("关闭", "OFF"))
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(hdrEnabled ? Palette.ink : Palette.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(hdrEnabled ? Palette.ink.opacity(0.16) : Palette.raised)
+                        )
                 }
-                formatChip(
-                    title: L("HDR 多帧", "HDR Bracket"),
-                    caption: "−2 / 0 / +2 EV",
-                    selected: hdrEnabled,
-                    enabled: true
-                ) {
-                    hdrEnabled = true
-                    preferRAW = false
-                    app.camera.setFlash(.off)
-                }
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassRoundedRect(
+                    cornerRadius: 14,
+                    tint: hdrEnabled ? Palette.amber : nil,
+                    interactive: true,
+                    fallbackFill: hdrEnabled ? Palette.amber : Palette.raised,
+                    fallbackStrokeColor: hdrEnabled ? Color.clear : Palette.hairline
+                )
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(L("HDR 多帧", "HDR Bracket")))
+            .accessibilityValue(Text(hdrEnabled ? L("已开启", "On") : L("关闭", "Off")))
             Text(hdrHint)
                 .font(.system(size: 11))
                 .foregroundStyle(Palette.textTertiary)
@@ -1127,14 +1155,14 @@ private struct CaptureFormatPanel: View {
 
 // MARK: - Film strip
 
-/// Horizontal film strip under the viewfinder. Each chip previews the live
-/// viewfinder frame graded with that look (rendered by `LiveLookStripStore`);
-/// until the first frame arrives it falls back to the static colour swatch.
+/// Horizontal film strip under the viewfinder. Each chip shows that look's
+/// static colour swatch (six colours sampled through the LUT), matching the
+/// film cards elsewhere in the app. There are deliberately no live viewfinder
+/// thumbnails: rendering every visible look from the camera frame on a timer
+/// competed with the viewfinder for GPU time and, with the film cube's lifted
+/// toe, rendered as near-black tiles.
 struct LookStripView: View {
     @EnvironmentObject private var app: AppModel
-    /// Owned here (not by `CameraScreen`) so the ~3 Hz thumbnail refresh only
-    /// re-evaluates the strip, never the viewfinder around it.
-    @StateObject private var thumbnails = LiveLookStripStore()
 
     private var settings: LookSettings { app.cameraSettings }
     private var library: LUTLibrary { app.library }
@@ -1154,29 +1182,23 @@ struct LookStripView: View {
                     LookStripChip(
                         title: L("原片", "Original"),
                         colors: LookSwatch.originalColors,
-                        image: thumbnails.image(for: nil),
                         isSelected: settings.primaryLookID == nil
                     ) {
                         app.chooseLookForCamera(nil)
                         Haptics.selection()
                     }
                     .id("strip-none")
-                    .onAppear { thumbnails.setVisible(LiveLookStripStore.originalKey, true) }
-                    .onDisappear { thumbnails.setVisible(LiveLookStripStore.originalKey, false) }
 
                     ForEach(orderedIDs, id: \.self) { id in
                         LookStripChip(
                             title: chipTitle(for: id),
                             colors: library.swatchColors(for: id),
-                            image: thumbnails.image(for: id),
                             isSelected: settings.primaryLookID == id
                         ) {
                             app.chooseLookForCamera(id)
                             Haptics.selection()
                         }
                         .id("strip-\(id)")
-                        .onAppear { thumbnails.setVisible(id, true) }
-                        .onDisappear { thumbnails.setVisible(id, false) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -1187,13 +1209,9 @@ struct LookStripView: View {
             .frame(height: 80)
             .clipped()
             .onAppear {
-                thumbnails.start(app: app)
                 if let id = settings.primaryLookID {
                     proxy.scrollTo("strip-\(id)", anchor: .center)
                 }
-            }
-            .onDisappear {
-                thumbnails.stop()
             }
         }
     }
@@ -1208,33 +1226,21 @@ struct LookStripView: View {
 struct LookStripChip: View {
     let title: String
     let colors: [Color]
-    var image: UIImage? = nil
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                ZStack {
-                    if let image {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .transition(.opacity)
-                    } else {
-                        LookSwatch(colors: colors, cornerRadius: 10)
-                    }
-                }
-                .frame(width: 50, height: 58)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            isSelected ? Palette.amber : Color.white.opacity(0.10),
-                            lineWidth: isSelected ? 2 : 0.8
-                        )
-                )
-                .animation(.easeOut(duration: 0.25), value: image == nil)
+                LookSwatch(colors: colors, cornerRadius: 10)
+                    .frame(width: 50, height: 58)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? Palette.amber : Color.white.opacity(0.10),
+                                lineWidth: isSelected ? 2 : 0.8
+                            )
+                    )
                 Text(title)
                     .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
                     .foregroundStyle(isSelected ? Palette.amber : Palette.textSecondary)

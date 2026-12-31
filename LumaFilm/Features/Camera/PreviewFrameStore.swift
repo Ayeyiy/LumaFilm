@@ -26,14 +26,6 @@ final class PreviewFrameStore: @unchecked Sendable {
         let generation: UInt64
     }
 
-    /// One raw frame plus the orientation it has to be displayed with and a
-    /// monotonic generation so consumers can skip work when nothing new arrived.
-    struct Frame {
-        let buffer: CVPixelBuffer
-        let orientation: CGImagePropertyOrientation
-        let generation: UInt64
-    }
-
     private let lock = NSLock()
     private var latestBuffer: CVPixelBuffer?
     private var orientation: CGImagePropertyOrientation = .right
@@ -122,16 +114,6 @@ final class PreviewFrameStore: @unchecked Sendable {
         guard let buffer = latestBuffer else { return nil }
         return Snapshot(buffer: buffer, settings: settings, cubes: cubes,
                         orientation: orientation, generation: generation)
-    }
-
-    /// Strong reference to the newest camera frame (and its orientation), used
-    /// by the live film-strip thumbnails. Retaining the buffer keeps the capture
-    /// pool from recycling it while the strip renders from it.
-    func latestFrame() -> Frame? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let buffer = latestBuffer else { return nil }
-        return Frame(buffer: buffer, orientation: orientation, generation: generation)
     }
 
     func clear() {

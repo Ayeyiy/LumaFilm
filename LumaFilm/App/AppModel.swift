@@ -93,11 +93,17 @@ final class AppModel: ObservableObject {
     /// Sets the strength of the active viewfinder look (0 = untouched frame,
     /// 1 = full film look). Persists with the camera settings and refreshes the
     /// viewfinder through `cameraSettings.didSet`.
+    ///
+    /// Assigns a whole new value (instead of mutating a member in place) so
+    /// `@Published` and the `didSet` observer are guaranteed to fire on every
+    /// change and push the new strength to `PreviewFrameStore`.
     func setPrimaryIntensity(_ value: Double) {
         guard cameraSettings.primaryLookID != nil else { return }
         let clamped = min(max(value, 0), 1)
         guard abs(cameraSettings.primaryIntensity - clamped) > 0.0005 else { return }
-        cameraSettings.primaryIntensity = clamped
+        var next = cameraSettings
+        next.primaryIntensity = clamped
+        cameraSettings = next
     }
 
     /// Steps the active look's strength by `delta` (clamped to 0...1).
