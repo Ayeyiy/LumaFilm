@@ -177,7 +177,9 @@ enum LUTDomainProbe {
                 return offset < bytes.count ? Int(bytes[offset]) : 0
             }
         case .preview:
-            guard let device = MTLCreateSystemDefaultDevice() else {
+            guard let device = MTLCreateSystemDefaultDevice(),
+                  let queue = device.makeCommandQueue(),
+                  let commandBuffer = queue.makeCommandBuffer() else {
                 return (.gammaInGammaOut, [])
             }
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -191,7 +193,9 @@ enum LUTDomainProbe {
             guard let texture = device.makeTexture(descriptor: descriptor) else {
                 return (.gammaInGammaOut, [])
             }
-            context.render(graded, to: texture, bounds: extent, colorSpace: sRGB)
+            context.render(graded, to: texture, commandBuffer: commandBuffer, bounds: extent, colorSpace: sRGB)
+            commandBuffer.commit()
+            commandBuffer.waitUntilCompleted()
             var raw = [UInt8](repeating: 0, count: levels.count * 4)
             raw.withUnsafeMutableBytes { buffer in
                 guard let base = buffer.baseAddress else { return }
