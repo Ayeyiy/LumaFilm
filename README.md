@@ -22,7 +22,7 @@
 - **机内 HDR（多帧曝光融合）**：顶部格式徽标 → 选择栏里新增 **HDR** 段（v1.0.10 起为单个整行开关：点一下开启、再点一下关闭；也可直接点 ProRAW 一键关 HDR 并切回 RAW）。开启后一次快门经 `AVCapturePhotoBracketSettings` 自动连拍 **−2 / 0 / +2 EV 三帧**（HEVC / JPEG，固定 12 MP 档，跨帧镜头防抖可用时启用），后台在**线性光**域融合：按曝光良好度加权（过曝通道与近黑噪点降权）、归一到基准曝光、Vision 平移配准（校正手持轻微漂移，限幅 5%）、电影感肩部滚降（保留 −2 EV 帧回收的 2 档高光余量）+ 轻微暗部提亮，再交给现有胶片渲染管线套用当前 LUT / 质感。HDR 开启时顶部徽标变为琥珀色 `HDR 12`、闪光按钮置灰为「闪光 关」、24 / 48 MP 置灰（标注 `HDR 固定 12`），ProRAW chip 仍可点（点按即关闭 HDR 并切回 ProRAW）；`同时保存原始文件` 开启时额外保存 0 EV 基准帧。HDR 仅标准格式、不支持闪光与 ProRAW，取景器实时预览仍为单帧画面（合成结果在成片与回看中可见），手持请尽量拿稳。
 - **每张都留下底片与成片**：ProRAW 经 `CIRAWFilter` 解码（保留 DNG 内嵌的默认观感与方向），全分辨率套用当前取景配方后以 **JPEG（quality 1.0）** 写入相册；**默认开启**「同时保存原始文件」，把未经处理的 **原始 ProRAW DNG（无损）** 或相机直出的 HEIC / JPEG 一并存入相册（可在设置里关闭）。成片格式可改为 HEIC 或 PNG（PNG 为严格无损）。左下角缩略图可回看与分享成片，并提示本次是否冲洗了 ProRAW DNG。
 - **取景配方**：暗房里保存的「配方」可以在取景器顶部一键套用；底部胶片条按「收藏优先」列出全部内置胶片与导入的 `.cube`；可选出「原片」直接拍摄——「原片」会同时关闭 LUT 与全部影调 / 质感处理（曝光微调、颗粒、光晕、暗角），取景与成片都是相机直出，切回胶片时自动恢复默认的轻微胶片质感。底部胶片条的每枚风格 chip 显示该胶片的**静态色板缩略图**（用 LUT 采样出的六色渐变，与「胶片」页卡片同一套配色），不再用取景帧实时渲染每枚胶片——实时缩略图与取景器抢 GPU，且在胶片曲线下整排发黑；去掉后取景更流畅、低端机也不掉帧。
-- **RAW 解码器与色彩空间设置**（设置 → 解码与色彩）：**RAW 解码器**可选 `自动` / `LibRAW` / `Apple 解码`——`Apple 解码` 用 Core Image `CIRAWFilter`（系统 RAW 引擎；其输出是场景参考的线性光，统一经独立线性上下文编码为显示参考 sRGB 再进胶片管线，其余影调参数保持系统默认，与相册观感一致，强度 0% 时成片即正常原图），`LibRAW` 用随仓库内置编译的 **LibRaw 0.21.4**（与桌面 rawpy 同源的 dcraw 流程：相机白平衡、相机色彩矩阵、去马赛克、16 位 sRGB 输出）；`自动` 为 Apple 优先、失败回退 LibRaw（选 LibRAW 则 LibRaw 优先、失败回退 Apple），只影响 RAW / DNG / ProRAW，HEIC / JPEG 等始终走 ImageIO。**色彩空间**可选 `自动` / `sRGB` / `Display P3`：自动在支持广色域的 P3 屏幕上用 Display P3、否则 sRGB。渲染工作空间始终固定为 **gamma 编码 sRGB**（见下方「LUT 应用」），该设置决定**成片与导出文件**编码并嵌入的色彩空间（sRGB 或 Display P3，Core Image 写出时自动从工作空间转换）；取景、暗房预览、成片与导出因此观感完全一致。更改后立即对下一次解码 / 预览 / 导出生效，并随设置持久化。
+- **RAW 解码器与色彩空间设置**（设置 → 解码与色彩）：**RAW 解码器**可选 `自动` / `LibRAW` / `Apple 解码`——`Apple 解码` 用 Core Image `CIRAWFilter`（系统 RAW 引擎；其输出是场景参考的线性光，统一经独立线性上下文编码为显示参考 sRGB 再进胶片管线，其余影调参数保持系统默认，与相册观感一致，强度 0% 时成片即正常原图），`LibRAW` 用随仓库内置编译的 **LibRaw 0.21.4**（与桌面 rawpy 同源的 dcraw 流程：相机白平衡、相机色彩矩阵、去马赛克、16 位 sRGB 输出）；`自动` 为 Apple 优先、失败回退 LibRaw（选 LibRAW 则 LibRaw 优先、失败回退 Apple），只影响 RAW / DNG / ProRAW，HEIC / JPEG 等始终走 ImageIO。**色彩空间**可选 `自动` / `sRGB` / `Display P3`：自动在支持广色域的 P3 屏幕上用 Display P3、否则 sRGB。渲染工作空间始终为 Core Image 标准的**扩展线性 sRGB**（见下方「LUT 应用」），该设置决定**成片与导出文件**编码并嵌入的色彩空间（sRGB 或 Display P3，Core Image 写出时自动从工作空间转换）；取景、暗房预览、成片与导出因此观感完全一致。更改后立即对下一次解码 / 预览 / 导出生效，并随设置持久化。
 - **强度快捷调节**：取景器左上角的风格徽章（`胶片名 · 百分比`）可点击，弹出 Liquid Glass 强度面板：滑块 0–100%（实时跟手）、`−` / `+` 每次 10% 步进、`0% / 25% / 50% / 75% / 100%` 快捷块与「完成」；0% 为未套 LUT 的原帧效果、100% 为完整胶片风格（0–100% 之间为线性光下的真实线性混合），改动实时叠加到取景并随相机设置持久化。
 - **构图辅助**：三分线网格；画幅比例（如 4:5、1:1）会同步反映到取景框与实际拍摄。
 
@@ -57,7 +57,7 @@
 
 ## 内置胶片（13 枚，33³ sRGB → sRGB）
 
-全部由 `spektrafilm-lut` 以 `1lut` 拓扑按**上游默认参数**烘焙（不传 `--stops`，采用 sRGB 输入的 `auto` 曝光锚点：白点落在胶片 +4.0 档，线性增益 2.88），是**中性光谱渲染**：不含额外的风格化调色，App 侧也不再叠加自定义曝光微调（`defaultExposure = 0`）。颗粒、光晕、褪色、暗角等由 LumaFilm 在 LUT 之后叠加，因此同一枚胶片可以通过配方衍生出不同气质。
+全部由 `spektrafilm-lut` 以 `1lut` 拓扑按**上游默认参数**烘焙（不传 `--stops`，采用 sRGB 输入的 `auto` 曝光锚点：白点落在胶片 +4.0 档，线性增益 2.88），是**中性光谱渲染**：不含额外的风格化调色，`defaultExposure = 0`；套胶片时只有统一的 **−0.9 EV** 曝光补偿（在 LUT 查表步骤内，用来抵消印相 LUT 对中间灰的提亮，见「LUT 应用」）。颗粒、光晕、褪色、暗角等由 LumaFilm 在 LUT 之后叠加，因此同一枚胶片可以通过配方衍生出不同气质。
 
 | id | 胶片 | 类型 | spektrafilm 负片 → 相纸 / 正片 | 曝光微调 |
 |----|------|------|-------------------------------|--------------|
@@ -82,16 +82,20 @@
 
 ## 快速开始
 
-### 方式 A：S2Arm 式出包 + Apple ID 签名安装（无需 Mac，推荐先走这条）
+### 方式 A：云端出包 + iloader 自签安装（无需 Mac，推荐先走这条）
 
-照搬 [S2Arm](https://github.com/jhaizhou-ops/S2Arm) 的分发链路：**GitHub Actions 的 macOS 运行器云端出 `LumaFilm.ipa`，Windows 上用 S2Arm 同款的 Impactor / plumesign 登录自己的 Apple ID 签名并 USB 安装**（7 天有效，重跑续签）。本工作区已包含：
+**GitHub Actions 的 macOS 运行器云端编出未签名的 `LumaFilm.ipa`；Windows 上用 [iloader](https://github.com/nab138/iloader) 登录自己的 Apple ID 签名并经 USB 安装**（免费账号 7 天有效，到期重跑一次覆盖安装即可续签）。本工作区已包含：
 
 - `.github/workflows/ios-ipa.yml`：push 即云端 `xcodebuild` 出包并上传 `LumaFilm-ipa` artifact；推 `v*` tag 时自动挂到 GitHub Release；
-- `dist/sideload-impactor/`：取自 S2Arm 发布页 `impactor-v2.7.3-s2a11` 的 Windows 签名工具（SHA-256 已核对，见 `SOURCE.txt`）。
+- `dist/sideload-iloader/iloader-windows-x64.exe`：iloader **v2.4.8**（2026-12-26，修复了 Apple 2026-12-25 登录接口变更导致的 `-20970` 认证错误；校验文件在同目录 `iloader-windows-x64.exe.sig`）。
 
-完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：建 GitHub 仓库 → `git push` → 下载 `LumaFilm.ipa` → 连手机 → Impactor 或 `plumesign sign --apple-id --register-and-install`。
+> 旧的 Impactor / plumesign（`dist/sideload-impactor/`，S2Arm 随包版）**已不使用**：Apple 2026-12-25 改了 Apple ID 登录接口后它会一直报 `-20970`，请改用 iloader。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布为 [`v1.0.9`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.9)（build 19）；仓库版本 **1.0.15（build 26）**：**把胶片 LUT 查表彻底搬出 Core Image**。v1.0.8–v1.0.14 反复在 `CIColorCube` 的色彩管理上做文章（`CIColorCubeWithColorSpace`、色调曲线滤镜、自定义 `CIColorKernel`、gamma 编码工作空间、启动探针实测查表域并重烘焙）在真机上始终没有稳定结果——设备上 cube 拿到的仍是线性光值（暗部压黑、暖光偏红）。现在新增 `Core/Render/LUTRenderer.swift`：前段 Core Image 图先渲染到 BGRA8 纹理（确定是 sRGB 编码字节），由自写的 Metal 全屏片段着色器用 3D LUT 纹理（33³ `rgba32Float`、硬件三线性过滤、逐 texel 中心对齐）对**这些 sRGB 编码值**查表并按强度线性混合，再以 sRGB 纹理返回给后段 Core Image 图；取景路径复用同一 `MTLCommandBuffer` 编码（无 CPU 等待）。查表数学与离线 Python 参考、`.cube` 定义逐值一致，不再有需要「探测 / 适配」的东西，删除了 `LUTDomain.swift`（探针 + 二次烘焙）与 `lutModel` 全链路参数，`CIColorCube` 仅作 Metal 不可用时的回退。设置页去掉两行探测诊断，保留「取景帧原始均值」。同时包含：ProRAW 线性→sRGB 解码编码、启动恢复 0% 强度、显式强度混合、胶片条静态色板、HDR 开关、RAW 解码器（自动 / LibRaw / Apple）与色彩空间（自动 / sRGB / Display P3）设置。
+完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：下载 `LumaFilm.ipa` → 连手机并信任 → 打开 iloader → 登录 Apple ID（密码 + 双重认证）→「导入 IPA」选 `LumaFilm.ipa` → 安装。
+
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布 [`v1.0.23`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.23)（build 34）。
+
+**v1.0.23 要点**：修复 `.cube` 解析——数据行 `R G B` 只有 3 列，解析器却按 4 列（`DOMAIN_MIN 0 0 0` 的写法）去读，导致从 v1.0.2 到 v1.0.17 所有胶片 LUT 其实**从未被加载**（这也是那段时间反复改 LUT 色彩空间 / Metal 通道却「没有任何变化」的原因）。现在 LUT 查表由 `Core/Render/CPUColorLUT.swift` 在 **sRGB 编码域**用 CPU 三线性完成（与 `.cube` 定义、离线 Python 参考逐值一致，不经过 Core Image 的色彩管理）；印相 LUT 会把中间灰提亮约 1 档（Portra 400：sRGB 128 → ≈193），所以套胶片时默认带 **−0.9 EV** 曝光补偿（只作用于有 LUT 且强度 > 0 的路径，0% 仍是原片）；胶片质感（颗粒 / 光晕 / 暗角）改为暗房手动开启。同时包含：ProRAW 线性→sRGB 解码、强度逐级混合、色板胶片条、HDR 开关、RAW 解码器（自动 / LibRaw / Apple）与色彩空间（自动 / sRGB / Display P3）设置。
 
 ### 方式 B：Mac + Xcode 直接构建
 
@@ -131,12 +135,16 @@ LumaFilm/
 │  └─ RootView.swift           四个标签：相机 / 暗房 / 胶片 / 设置；前后台启停相机会话
 ├─ Core/
 │  ├─ LUT/
-│  │  ├─ CubeLUT.swift         .cube 解析、域重采样、CIColorCube 数据、三线性采样
+│  │  ├─ CubeLUT.swift         .cube 解析（数据行 R G B 三列）、域重采样、三线性采样
 │  │  ├─ LUTModels.swift       FilmLook / LUTManifest / UserLUT / ResolvedCubes
 │  │  └─ LUTLibrary.swift      内置清单 + 导入 LUT 目录、缓存、收藏、色带采样
 │  ├─ Render/
 │  │  ├─ LookSettings.swift    全部可调参数（Codable / 容错解码 / 范围钳制）
+│  │  ├─ ColorSpaceSetting.swift  RAW 解码器 / 色彩空间设置与解析
 │  │  ├─ RenderPipeline.swift  纯函数 Core Image 管线（几何→色彩→LUT→影调→质感）
+│  │  ├─ CPUColorLUT.swift     CPU 三线性 LUT 查表（sRGB 编码域，确定性）
+│  │  ├─ LUTRenderer.swift     Metal 3D 纹理 LUT 通道（备用，设置页显示状态）
+│  │  ├─ HDRFusion.swift       三帧包围 HDR 融合（CIColorKernel）
 │  │  ├─ RenderService.swift   共享 Metal 加速 CIContext、预览 / 成片渲染
 │  │  ├─ PhotoExporter.swift   JPEG / HEIC / PNG 编码与相册写入
 │  │  └─ ThumbnailProvider.swift  LUT 实时缩略图渲染与缓存
@@ -166,7 +174,7 @@ docs/preview.html              离线胶片效果对照页（含 docs/looks/*.jp
 
 ## 渲染管线
 
-`RenderPipeline` 是纯函数集合：同一份代码驱动取景预览、暗房预览、LUT 缩略图与全分辨率导出。`CIContext` 的工作色彩空间设为**gamma 编码 sRGB（扩展范围）**（输入画面本身就是 sRGB 编码的显示参考值，胶片 `.cube` 也按 sRGB → sRGB 烘焙），同时启动时用探针实测 `CIColorCube` 实际拿到的数值域（真机上该设置不生效、仍按线性光查表），并按实测结果把 LUT 表自动重烘焙到对应域（见下方「LUT 应用」）；输出按「色彩空间」设置编码为 sRGB 或 Display P3。像素相关的半径（颗粒、光晕）按 `长边 / 1600` 归一化，所以 1280 px 预览与 4032 px 成片观感一致。
+`RenderPipeline` 是纯函数集合：同一份代码驱动取景预览、暗房预览、LUT 缩略图与全分辨率导出。`CIContext` 使用 Core Image 标准的**扩展线性 sRGB 工作空间**（输入画面是 sRGB 编码的显示参考值，由 Core Image 解码进线性工作空间）；胶片 `.cube` 按 sRGB → sRGB 烘焙，查表由 `CPUColorLUT` 在 **sRGB 编码域**用 CPU 三线性完成（见下方「LUT 应用」）；输出按「色彩空间」设置编码为 sRGB 或 Display P3。像素相关的半径（颗粒、光晕）按 `长边 / 1600` 归一化，所以 1280 px 预览与 4032 px 成片观感一致。
 
 ```
 输入 CIImage
@@ -174,14 +182,14 @@ docs/preview.html              离线胶片效果对照页（含 docs/looks/*.jp
   │  取景时先经 CILanczosScaleTransform 缩到长边 ≤1440 px
   ├─ 曝光            CIExposureAdjust(inputEV)
   ├─ 色温 / 色调     CIColorMatrix 通道增益（R×1+0.16w，G×1+0.10t−0.02|w|，B×1−0.16w）
-  ├─ 主胶片 LUT      CIColorCube（直接在 sRGB 编码值上查表）→ 强度 < 100% 时 CIColorMatrix（RGB×level、alpha=level）+ CISourceOverCompositing 与原始画面做精确线性混合
+  ├─ 主胶片 LUT      曝光偏置 CIExposureAdjust(−0.9 EV) → CPUColorLUT：CIContext 写成 sRGB 字节 → CPU 三线性查表（红最快）→ 按强度与底图混合（0% 跳过、100% 完整风格）
   ├─ 叠加 LUT        （可选）同上
   ├─ 对比度 / 饱和度 CIColorControls（黑白时饱和度 0 并 +0.06 对比度）
   ├─ 高光 / 阴影     CIHighlightShadowAdjust(highlightAmount 1−0.6h, shadowAmount 0.55s)
   ├─ 自然饱和度      CIVibrance
   ├─ 褪色            CIToneCurve 五点曲线（提黑 + 高光渐缓）
   ├─ 锐化            CISharpenLuminance
-  ├─ 光晕            CIColorMatrix 提取亮度 → 阈值偏移 → 截断 → 高斯模糊 → 暖色加权 → CIAdditionCompositing
+  ├─ 光晕            CIColorMatrix 提取亮度 → 阈值偏移 → 截断 → 高斯模糊 → 暖色加权 → CIColorKernel 显式与底图相加
   ├─ 颗粒            CIRandomGenerator → 单通道 → 高斯柔化 → 灰色居中重映射 → CISoftLightBlendMode
   ├─ 暗角            CIRadialGradient(白→灰) → CIMultiplyBlendMode
   └─ 输出            sRGB 编码 → CGImage → JPEG / HEIC / PNG
@@ -189,7 +197,7 @@ docs/preview.html              离线胶片效果对照页（含 docs/looks/*.jp
 
 几个实现要点：
 
-- **LUT 应用**：`.cube` 按 Adobe 规范烘焙为 sRGB → sRGB，查表由自写的 Metal 通道完成（`Core/Render/LUTRenderer.swift`）。`RenderPipeline.applyLUT` 调用 `LUTRenderer.apply`：先把曝光 / 色温滤镜后的图用带 `colorSpace: sRGB` 的 `CIContext.render` 写进 `bgra8Unorm` 纹理（得到确定的 sRGB 编码字节），再在全屏片段着色器里以 `coord = (rgb·(N−1)+0.5)/N` 采样 3D LUT 纹理（`rgba32Float`、`N×N×N`、红最快、硬件三线性 + `clamp_to_edge`）并按 `level` 与底色线性混合，结果作为 sRGB 标注的 `CIImage(mtlTexture:)` 回到后段滤镜。因此查表**恒定作用于 sRGB 编码值**，与 Core Image 的工作色彩空间、渲染 API、颜色管理无关——v1.0.8–v1.0.14 的真机问题（`CIColorCube` 拿到线性值）从根上不存在了。取景（`PreviewRenderer`）把 `MTLCommandBuffer` 传进来复用，三段编码同一命令缓冲、有序且不阻塞；成片 / 暗房 / 缩略图各自提交并等待。强度 0% 直接跳过查表（逐像素返回原图），100% 输出完整风格表，中间为线性混合。`CIColorCube` 仅保留为 Metal 管线创建失败时的回退。
+- **LUT 应用**：`.cube` 按 Adobe 规范烘焙为 sRGB → sRGB（数据行 `R G B` 三列、红变化最快）。`RenderPipeline.applyLUT` 把查表交给 `Core/Render/CPUColorLUT.swift`：先用 `CIContext.createCGImage(…, format: .RGBA8, colorSpace: sRGB)` 把前段图（曝光 / 色温之后）变成确定的 8-bit **sRGB 编码字节**并重绘进显式 RGBX 缓冲，再在 CPU 上逐像素三线性查表（`index = ((b·N + g)·N + r)·3`，与 `.cube` 定义及离线 Python 参考逐值一致），按 `level` 与底图混合（`src·(1−level) + graded·level`，多核分带并行），结果写成 sRGB 标注的 `CGImage` → `CIImage` 回到后段滤镜。查表不经过 Core Image 的色彩管理、`CIColorCube` 或 Metal 纹理，所以「线性值 / sRGB 值喂错」这类问题从根上不存在。强度 0% 直接跳过（逐像素原图）；查表失败时返回原图，不会退到在错误域里查表。印相 LUT 会把中间灰提亮约一档（Portra 400：sRGB 128 → ≈193），`applyLUT` 在查表前先做 `CIExposureAdjust(−0.9 EV)`；偏置在 LUT 步骤内部，0% 时不生效，所以「原片」始终是原始曝光。`Core/Render/LUTRenderer.swift` 的 Metal 3D 纹理通道保留作备用，设置页显示其状态（当前主路径不使用它）。
 - **实时取景**：`AVCaptureVideoDataOutput`（BGRA）在独立队列把最新 `CVPixelBuffer` 写入线程安全的 `PreviewFrameStore`；`MTKView` 每帧取快照 → 构建管线 → `CIContext.render(_:to:commandBuffer:bounds:colorSpace:)` 等比适配绘制。UI 侧的配置（LookSettings + 已解析的 `ResolvedCubes` 值类型）也在同一把锁下更新，渲染线程不触碰任何 UI 对象。视频输出连接固定为**旋转 0 / 不镜像**（始终交付传感器原生缓冲），竖屏旋转与前置镜像改由 `PreviewFrameStore.orientation` 按**每帧实际缓冲形状**下发：后摄横向缓冲 `.right`；前摄旧机型横向缓冲 `.leftMirrored`，iPhone 17 / Air / 17 Pro 的 Center Stage 前置（竖向安装的方形传感器，原生缓冲就是竖向/方形）只做镜像 `.upMirrored`，不再按老机型硬套 90° 旋转；取景渲染器与实时胶片缩略图各自 `.oriented(...)` 后再进管线——`AVCaptureConnection` 上的旋转 / 镜像在会话因换镜头或前后摄切换重配时会随连接重建而丢失，这正是切镜头预览旋转错位、前置画面横倒的根因；前后摄切换时方向变化会丢弃旧帧，避免用新方向画旧帧。前置 ProRAW 按原始缓冲形状设置照片连接旋转（竖向传感器 0°、横向传感器 90°；标准 HEIC / JPEG 仍由系统传感器方向补偿保持旧机型方向并走 90°），避免竖向前置 RAW 被误转 90°。固定挡位变焦走 `ramp(toVideoZoomFactor:withRate:)` 约 0.15 s 平滑过渡（无极拖动仍直接写 `videoZoomFactor`），减少同一镜头 1× ↔ 2× 硬跳时传感器重设曝光 / 读出的顿挫。预览渲染用 `PreviewFrameStore.generation`（帧、Look、方向变化时递增）跳过重复帧：60 Hz 显示链路只在真正有新帧时重绘一次，不再对同一缓冲反复跑完整管线。变焦读数与挡位拆到独立的 `ZoomReadout`，捏合 / 拖动只重绘 `CameraZoomBar`，不会触发整屏（胶片条、取景器包装层、顶栏）重算。切换物理镜头时复用缓存的 `AVCaptureDeviceInput`，省去每次换镜头重新打开设备的耗时。取景采集向系统请求**预览尺寸缓冲**（`deliversPreviewSizedOutputBuffers`，约为屏幕大小；照片输出不受影响，成片仍按 12 / 24 / 48 MP 全分辨率拍摄），取景管线缩放改用双线性 `transformed` 并把长边限制到 1280（与 3× 屏取景窗物理像素接近），每帧不再对 4K 源做 Lanczos 重采样；胶片条每轮只缩一次小栅格再套用各风格，显著降低 GPU 与内存带宽占用，消除取景掉帧与操作卡顿。胶片条横向滚动区固定高度，不再在 VStack 里贪占取景窗的空间，取景窗恢复到 3:4 大尺寸。
 - **拍照冲洗**：快门时把「当时的 LookSettings + 已解析 LUT + 输出偏好」封装成 `CaptureRequest` 交给 `CameraModel`。开启 `preferRAW` 且当前镜头支持 ProRAW 时，用 `AVCapturePhotoSettings(rawPixelFormatType:)` 只请求 RAW（无损 DNG）；否则沿用 HEIC / JPEG 拍摄。`PhotoCaptureProcessor` 实现 `didFinishProcessingPhoto`（按 `isRawPhoto` 分流 RAW / 已处理数据）与 `didFinishCaptureFor`（请求全部完成后再交付），`CaptureProcessor` 再用 `CIRAWFilter(imageData:identifierHint:)`（DNG）或 `CIImage(data:options: [.applyOrientationProperty: true])`（HEIC / JPEG）解码 → 全分辨率渲染 → 编码 → `PHPhotoLibrary` 写入（可选追加原始 DNG / 直出文件）。取景预览与成片各用各自的 LUT 实例，切换胶片不影响已按下快门的照片。
 - **机内 HDR 融合**：`CaptureModel.captureHDRBracket` 在 `sessionQueue` 上用 `AVCapturePhotoBracketSettings(rawPixelFormatType: 0, processedFormat: [AVVideoCodecKey: codec], bracketedSettings: [−2, 0, +2 EV])` 发起包围拍摄（不写 `flashMode` / `photoQualityPrioritization`，包围设置不支持这些属性；按 `isLensStabilizationDuringBracketedCaptureSupported` 启用镜头防抖；`maxBracketedCapturePhotoCount < 3` 时返回明确错误）。`BracketCaptureProcessor` 在 `didFinishProcessingPhoto` 收齐 3 帧后于 `didFinishCaptureFor` 交付。`RenderService.fuseHDR` → `HDRFusion.fuse`：解码三帧 → `CIAreaAverage` 均值排序（最暗→最亮）→ `VNTranslationalImageRegistrationRequest` 在 900 px 缩略图上配准 −2 / +2 EV 帧并缩放回全分辨率 → `CIColorKernel`（`hdrFuse`）按 gamma 中灰高斯权重 + 高光截断 / 近黑惩罚混合线性辐亮度（−2 EV ×4、+2 EV ×0.25）→ 0.8 以下恒等、以上 `0.8 + 0.2·(1−e^(−0.9·over))` 的肩部 + gamma 0.94 轻微提亮。`CaptureProcessor.developBracket` 把融合帧送入原有 `RenderPipeline` 全分辨率冲洗、编码保存，回看图同样降采样成片。
@@ -301,7 +309,7 @@ python Tools/gen_xcodeproj.py --check # 工程文件是否最新
 
 ## 已知限制
 
-- **没有编译验证**：见上。请在 Mac 上用 Xcode 15+ 打开并构建。
+- **构建验证**：Windows 本地只跑静态门禁（语法 / 工程一致性）；iOS 构建由 GitHub Actions 的 macOS 运行器完成（`xcodebuild`），真机验证走 iloader 自签安装。
 - **反转片未内置**：原因见上；可通过导入 `.cube` 使用。
 - **仅竖屏**：为保证取景、旋转与对焦映射的一致性，iPhone 与 iPad 都锁定竖屏（`UIRequiresFullScreen`）。
 - **LUT 模式面向 sRGB 编码信号**：相机 HEIC / JPEG 与导入照片会由 Core Image 自动转换到 sRGB 后套用 LUT；不支持把 Log / HDR 素材按 log 解码后套用（需要的话请先用转换 LUT 或导入已转 sRGB 的素材）。
@@ -313,6 +321,7 @@ python Tools/gen_xcodeproj.py --check # 工程文件是否最新
 - **ProRAW 开发方式**：DNG 通过 `CIRAWFilter` 以默认（as-shot）观感解码后再进入 LUT 管线，等同于「相机直出的观感 + 胶片 LUT + 质感」；未暴露 RAW 的白平衡 / 曝光 / 降噪等参数。ProRAW 文件较大（约 10–40 MB/张），连拍与保存比标准拍摄慢。
 - **裁剪为居中裁剪**：不支持拖动裁剪框与自由角度校正（提供 90° 旋转、水平翻转与 6 种画幅比例）。
 - **导出为 8 位 SDR**：JPEG / HEIC / PNG，不含 16 位 TIFF；不写回 EXIF / GPS（位置信息一律不写入）。关于「JPEG 无损」：JPEG 是有损编码标准，这里的「无损画质」指 ImageIO 的最高质量 quality 1.0、不做额外降质；严格无损请选择 PNG，原始 ProRAW DNG 本身则是无损压缩。
+- **LUT 查表在 CPU 上**：取景路径每帧要做一次 `createCGImage` 读回 + 全幅三线性（1280 长边，多核并行），预览可能因此掉帧；后续可把 Metal 3D 纹理通道修好后加回当加速。
 - **颗粒为像素级随机噪声**：按长边归一化半径，但不模拟染料云团的多层结构（这属于 spektrafilm 全流程的范畴，LUT 无法承载）。
 - **运行内存**：全分辨率导出 4800 万像素级照片时会占用较多内存，导出面板提供 4096 / 2048 px 长边选项。
 - **本地化**：简体中文与英文内联双语（`L("中文", "English")`），随系统首选语言切换。
@@ -331,7 +340,7 @@ python Tools/gen_xcodeproj.py --check # 工程文件是否最新
 
 ## 后续可以做的事
 
-- 用 Xcode 真机跑通后补充真实截图；根据 iOS 真机表现微调颗粒 / 光晕强度与默认配方。
+- 补充真机截图；根据真机表现微调颗粒 / 光晕强度与默认配方（当前胶片质感默认关闭，需要在暗房手动开启）。
 - Bayer RAW（非 Pro 机型）拍摄；ProRAW 的手动显影控制（白平衡 / 曝光 / 降噪滑杆）与 48 MP ProRAW 尺寸选项。
 - 自由裁剪框、透视校正；自定义配方二维码分享（SpektraCam 的 Formula Card 思路）。
 - 用 spektrafilm 运行时在设备上直接做「胶片 + 相纸」双 LUT 分离烘焙，提供更强的风格化预设。
