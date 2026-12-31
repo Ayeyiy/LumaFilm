@@ -173,19 +173,17 @@ struct LookSettings: Codable, Hashable {
     /// Nothing applied: the "Original" state.
     static let neutral = LookSettings()
 
-    /// Starting point for the viewfinder: Portra 400 with a gentle grain,
-    /// warm halation and a whisper of vignette so the camera looks like film
-    /// from the very first frame.
+    /// Starting point for the viewfinder: Portra 400 at full strength.
+    ///
+    /// Film texture (grain / halation / vignette) stays OFF by default for
+    /// now: it is opt-in in the editor. These three effects were the only
+    /// difference between "原片" (neutral) and a look at 0 % strength, and a
+    /// look at 0 % still came out dark on device — so drop them from the
+    /// default path until the LUT itself is confirmed correct.
     static let cameraDefault = LookSettings(
         primaryLookID: "portra400",
         primaryIntensity: 1.0,
-        exposure: 0.1,
-        grain: 0.16,
-        grainSize: 0.3,
-        halation: 0.22,
-        halationThreshold: 0.72,
-        halationRadius: 0.4,
-        vignette: 0.08
+        exposure: 0.1
     )
 
     // MARK: - Introspection

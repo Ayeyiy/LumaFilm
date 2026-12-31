@@ -70,6 +70,16 @@ final class AppModel: ObservableObject {
             }
             UserDefaults.standard.set(true, forKey: intensityMigrationKey)
         }
+        // v1.0.20: film texture (grain / halation / vignette) is opt-in again;
+        // clear values persisted by older builds once so the default look is
+        // LUT + exposure only.
+        let textureResetKey = "develop.filmTextureOffV1020"
+        if !UserDefaults.standard.bool(forKey: textureResetKey) {
+            loaded.grain = 0
+            loaded.halation = 0
+            loaded.vignette = 0
+            UserDefaults.standard.set(true, forKey: textureResetKey)
+        }
         cameraSettings = loaded
 
         // Re-publish child model changes through the environment object so that
@@ -132,15 +142,12 @@ final class AppModel: ObservableObject {
     func cameraLook(bySelecting id: String?, from base: LookSettings) -> LookSettings {
         guard let id else { return .neutral }
         var next = base
-        let defaults = LookSettings.cameraDefault
-        if next.grain <= 0.001 && next.halation <= 0.001 && next.vignette <= 0.001 {
-            next.grain = defaults.grain
-            next.grainSize = defaults.grainSize
-            next.halation = defaults.halation
-            next.halationThreshold = defaults.halationThreshold
-            next.halationRadius = defaults.halationRadius
-            next.vignette = defaults.vignette
-        }
+        // Film texture is opt-in: picking a look changes the LUT (and its
+        // default exposure) only. Clearing these also drops values persisted
+        // by older builds, so a look at 0 % equals the plain "原片" image.
+        next.grain = 0
+        next.halation = 0
+        next.vignette = 0
         next.primaryLookID = id
         if let look = library.look(for: id) {
             next.primaryIntensity = look.defaultIntensity
