@@ -547,3 +547,14 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 原片 / DNG 在相册保留且不受 App 操作影响；旧（v1.0.29 及之前）记录仍能显示。
 - 片边默认开启后单张成片画布尺寸增加（135 竖幅约 +9% 宽、+4% 高，上限 6000 长边），48MP ProRAW 冲洗时间略增属预期。
 
+---
+
+## 23. v1.0.31（build 42，`26d64dc`，run `52995891503` success）：修详情缩放初始比例 + 去掉重复片边按钮
+
+真机反馈（v1.0.30）：
+1. **拍摄记录 → 成片详情打开时只显示原图一角、比例不对**：`ZoomScrollView` 初始 `zoomScale = 1`（= 原图像素 1:1），`layoutSubviews` 只处理了 `zoomScale < fit` 的情况（`if zoomScale < fit - 0.001 { zoomScale = fit }`），而 1 > fit，永远不会缩到适配比例 → 大图（如 4000+ px 的带片边成片）按 1:1 像素显示被裁掉。修复：`ZoomScrollView` 记录未变换的 `imageSize`（缩放时 `imageView.frame` 会被 UIScrollView 改掉）、`hasFitted` / `fittedBoundsSize`；每次换图或 bounds 尺寸变化时强制 `zoomScale = fit`（整幅可见），再用 `imageSize * zoomScale` 居中；`setImage` 先重置 `transform`。双指最大 `max(fit*6, 1.0)`（大图可看到 1:1 像素），双击在适配与 2.5× 间切换。
+2. **片边快捷胶囊多余**：胶片条右侧的「片边」小按钮删除（格式面板 / PRORAW 面板已有完整「片边」分区），`controls` 恢复为 `EV → 胶片条 → 快门`。默认开启与格式面板开关保持不变。
+
+产物：v1.0.31 IPA 9,808,184 B，SHA-256 `cf68324644229e40747f546d5fee3fab301bf0a6907412e5a3ae5f6013aa417c`，版本 1.0.31 (42)，`dist/LumaFilm.ipa` 已替换；解包含 `ZoomScrollView` / `fittedBoundsSize` / `FilmEdgeComposer` / `assetIdentifier`、13 LUT、`default.metallib`；`filmEdgeChip` 已不存在。
+
+待真机：拍摄记录点开成片整幅按比例显示、双指可放大到 1:1、双击切换；相机页胶片条右侧不再有片边按钮，格式面板内片边开关/画幅/日期照常。
