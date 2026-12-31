@@ -77,10 +77,9 @@ final class RenderService {
     /// so one render never mixes two settings.
     var spaces: ResolvedColorSpaces { ColorSpaceResolver.current }
 
-    /// Diagnostic: pushes three known grey levels (64 / 128 / 192) through the
-    /// real render pipeline — once with no look, once with Portra 400 at 100 %
-    /// — and reads the resulting red-channel bytes. A correct pipeline gives
-    /// 64·128·192 for "no look" and 101·193·214 for Portra 400.
+    /// Diagnostic: runs known grey values through the real pipeline and reads
+    /// all RGB channels at 0%, 50% and 100% LUT strength. This separates a
+    /// missing cube / ineffective strength from a preview-only GPU issue.
     static let pipelineSelfTestSummary: String = {
         let levels: [UInt8] = [64, 128, 192]
         var pixels: [UInt8] = []
@@ -104,15 +103,22 @@ final class RenderService {
                   let data = out.dataProvider?.data else { return "—" }
             let bytes = [UInt8](data as Data)
             let bpp = max(out.bitsPerPixel / 8, 1)
-            return (0..<3).map { String(Int(bytes[$0 * bpp])) }.joined(separator: "·")
+            return (0..<3).map { index in
+                let offset = index * bpp
+                return "\(bytes[offset]),\(bytes[offset + 1]),\(bytes[offset + 2])"
+            }.joined(separator: " / ")
         }
         let plain = RenderPipeline.process(input, settings: .neutral, cubes: ResolvedCubes())
-        var look = LookSettings.neutral
-        look.primaryLookID = "portra400"
-        look.primaryIntensity = 1.0
-        let cubes = LUTLibrary.shared.resolve(look)
-        let graded = RenderPipeline.process(input, settings: look, cubes: cubes)
-        return "\(read(plain)) / \(read(graded))"
+        var results = ["原片 \(read(plain))"]
+        for strength in [0.0, 0.5, 1.0] {
+            var look = LookSettings.neutral
+            look.primaryLookID = "portra400"
+            look.primaryIntensity = strength
+            let cubes = LUTLibrary.shared.resolve(look)
+            let graded = RenderPipeline.process(input, settings: look, cubes: cubes)
+            results.append("\(Int(strength * 100))% \(read(graded))")
+        }
+        return results.joined(separator: " · ")
     }()
 
     /// Output colour space (sRGB or Display P3) used to encode CGImages / exports.
