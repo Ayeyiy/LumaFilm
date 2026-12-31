@@ -398,3 +398,13 @@ if let rendered = LUTRenderer.shared.apply(...) { return rendered }
 改动：`LookSettings.filmExposureBias = -0.9`；`cameraDefault.exposure` 用它；`cameraLook(bySelecting:)` 选新胶片时 `exposure = look.defaultExposure + filmExposureBias`；一次性迁移 `develop.filmExposureBiasV1022`（仅当持久化 exposure ≥ −0.05，即用户没主动减过曝光时改为 −0.9，并写回磁盘）。自检读数不受影响（自检用 exposure 0）。
 
 产物：v1.0.22 IPA 9638393 B，SHA-256 `63b372d59bff58f1ac6859f81d2856e4438b3612e56da3388cd023706c0732cd`，`dist/LumaFilm.ipa` 已替换。
+
+---
+
+## 16. v1.0.23（build 34，`9e18562`，run `52960973418` success）：曝光偏置移入 LUT 步骤
+
+v1.0.22 把 −0.9 EV 写进 `exposure` 滑块，副作用：强度 0% 时仍带 −0.9 EV，0% 不再等于原片。
+
+v1.0.23 修正：`LookSettings.filmExposureBias = -0.9` 只作用于 `RenderPipeline.applyLUT`（有 LUT 且强度 > 0 时对输入先 `CIExposureAdjust(-0.9)` 再查表）；0% 直接返回未曝光的原图。`cameraDefault.exposure` / `cameraLook` 恢复为 0 / `look.defaultExposure`；一次性迁移 `develop.filmExposureBiasV1023` 把 v1.0.22 写入的 −0.9 EV 撤销回 0（仅当 exposure 仍为 −0.9±0.06）。自检 50%/100% 组自动抵消 −0.9（读数仍 101·193·214），0% 组不变。
+
+产物：IPA 9,639,130 B，SHA-256 `41f09f00186117a529fc0fc835b5c371ccd69e92645d13edaf1933491c1513db`，`dist/LumaFilm.ipa` 已替换并解包含 1.0.23 (34)。
