@@ -123,6 +123,25 @@ RenderService.decode(data:)
 
 ---
 
+## 4b. 外部建议核对（2026-12-31 晚，来自用户转述的一份诊断意见）
+
+对方提了两条：**① 输入与 LUT 预期不匹配（预览流是线性/Log；LUT 可能是 Log 的）**、**② 伽马/线性搞错 + 通道顺序（RGBA/BGRA/RGB 错位）**。在代码里逐条核对的结果：
+
+| 说法 | 核对 | 结论 |
+|---|---|---|
+| 预览流可能是线性/Log | `CameraModel.swift:538`：`videoSettings = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA]`（8-bit BGRA 显示参考帧）；`PreviewRenderer` 用 `CIImage(cvPixelBuffer:, options: [.colorSpace: sRGB])` 打 sRGB 标签 | **不成立** |
+| LUT 可能是给 Log 做的 | `LumaFilm/Resources/LUTs/portra400.cube` 头部：`Input: sRGB (cctf on)` / `Output: sRGB (cctf on)`；`Tools/bake_looks.py` 写死 `input_color_space = "sRGB"` / `output_color_space = "sRGB"` | **不成立** |
+| 预览流与 ProRAW 是两条链路被混用 | 代码里本来就分开：取景 = `CVPixelBuffer` → `processPreview`；成片 = `RenderService.decode` → `photo` | 成立（但两条都黑，不是混淆导致） |
+| 伽马/线性搞错 | **确实踩过**：v1.0.11–v1.0.16 把 `CIContext` 工作空间设成 gamma 编码 `extendedSRGB`；v1.0.17 已改回 `extendedLinearSRGB`，LUT 查表挪进自写 Metal pass（sRGB 字节进 → sRGB 字节出） | 方向对，但**设备是否生效未验证**（缺设置页截图） |
+| 通道顺序错位 | `CubeLUT.rgb` = 3 分量、`index = ((b*n+g)*n+r)*3`（红最快）→ `LUTRenderer.lutTexture` 3D 纹理 `x=r,y=g,z=b` → `lumaLUTFragment` 的 `coord=(rgb*(N-1)+0.5)/N`；源/目标纹理都是 `bgra8Unorm`，CI 与 Metal 各自处理；`sampledMeanRGB` 的 B/G/R 索引也对 | **不成立**（逐行一致） |
+
+**这两条都解释不了的三件事**（所以仍按 §5/§6 走取证据）：
+1. 「强度 0% 也黑」——0% 时 `applyLUT` 直接 `return image`，LUT、通道顺序、纹理域全都不参与。
+2. 「成片 47% 像素为纯 0、max 157」——域错位只会偏色发灰、饱和度爆炸，不会把 47% 像素压成纯 0。
+3. 「8 个版本现象一模一样」——v1.0.17 改了工作空间也无变化。
+
+---
+
 ## 5. 最有力的一条线索：0% 强度也黑
 
 `RenderPipeline.applyLUT` 第一行：
@@ -139,6 +158,13 @@ if let rendered = LUTRenderer.shared.apply(...) { return rendered }
 ---
 
 ## 6. 下一步：先取诊断，再按判定树改
+
+### 6.0 零成本二分（先做这个，一句话就能定方向）
+
+让用户在胶片条里选**「原片」**（`primaryLookID = nil`，或把强度拉到 0% 且**不退出 App**）拍一张、看取景：
+
+- **原片也黑** ⇒ 根因不在 LUT（`applyLUT` 整个不执行），只可能在解码 / 输入输出编码 / 相机 feed / 成片导出 → 直接查 §6.2 的「原片读数」与「取景帧均值」两行。
+- **原片正常、套胶片才黑** ⇒ 根因确实在 LUT 通道 → 查 §6.2 的「胶片 LUT 通道」「Portra 读数」两行。
 
 ### 6.1 请用户提供（可直接照发）
 
