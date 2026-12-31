@@ -101,9 +101,12 @@ enum CPUColorLUT {
                                                 r: min(max(r, 0), maxIndex),
                                                 g: min(max(g, 0), maxIndex),
                                                 b: min(max(b, 0), maxIndex))
-                            let rr = Float(srcPtr[i]) * keep + graded.0 * level + 0.5
-                            let gg = Float(srcPtr[i + 1]) * keep + graded.1 * level + 0.5
-                            let bb = Float(srcPtr[i + 2]) * keep + graded.2 * level + 0.5
+                            // `graded` is 0...1; the source bytes are 0...255.
+                            // Forgetting the *255 here made the 100 % result
+                            // land in 0...1 and quantise to black.
+                            let rr = Float(srcPtr[i]) * keep + graded.0 * level * 255 + 0.5
+                            let gg = Float(srcPtr[i + 1]) * keep + graded.1 * level * 255 + 0.5
+                            let bb = Float(srcPtr[i + 2]) * keep + graded.2 * level * 255 + 0.5
                             dstPtr[i] = UInt8(min(max(rr, 0), 255))
                             dstPtr[i + 1] = UInt8(min(max(gg, 0), 255))
                             dstPtr[i + 2] = UInt8(min(max(bb, 0), 255))
