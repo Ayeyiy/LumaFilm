@@ -93,7 +93,9 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：下载 `LumaFilm.ipa` → 连手机并信任 → 打开 iloader → 登录 Apple ID（密码 + 双重认证）→「导入 IPA」选 `LumaFilm.ipa` → 安装。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布 [`v1.0.27`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.27)（build 38）。
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布 [`v1.0.30`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.30)（build 41）。
+
+**v1.0.30 要点**：**片边**改为新样式并默认开启——黑底片基、橙色边字（右侧顺时针竖排：帧号 + `KODAK` / `PORTRA 400` 两块 + 下一帧号，左侧 28%/70% 两颗三角与 `⊢` 标记），135 / 120 两画幅，胶片条右侧有常驻「片边」开关（格式面板里仍可选画幅与日期戳）；**拍摄记录改为以系统相册为源**：冲洗保存时记录成片资产的 `localIdentifier`，网格小图与详情原图都通过 PhotoKit 从相册读取（禁用联网：iCloud 优化存储时本地是什么版本就读什么），详情支持双指/双击放大；用户在相册删掉成片后记录同步消失，App 自身任何清理都不删除相册资产；不再在沙盒存第二份图或缩略图。
 
 **v1.0.27 要点**：新增「48 MP 模式」——在格式面板选 48 MP ProRAW 时会话输入切到物理主摄（变焦变成主摄数码变焦 1×/2×/4×/8×），选回 12 / 24 MP、标准格式、HDR 或前摄即切回虚拟多摄无缝变焦；拍照提速：12 MP 标准 `.speed`、12 MP ProRAW 与 48 MP 用 `.balanced`、仅 24 MP 融合保留 `.quality`，启用响应式拍摄（前后张重叠）与快速拍摄优先，快门在曝光完成（`didCapturePhotoFor`）即解锁，并预分配下一张的拍摄资源；拍摄记录网格改成显示整幅胶片成片（600 px 全幅预览、3:4 卡片），不再用 150 px 方形缩略图。
 

@@ -514,3 +514,36 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 拍摄记录：网格显示整幅成片（3:4，不再方形裁切），旧记录缩略图会自动重建；点开 1600 px 成片正常。
 - 回归：v1.0.25/26 的米白主题、变焦无缝、玻璃按钮、外观卡、HDR、前后摄切换。
 
+---
+
+## 22. v1.0.28 → v1.0.30：片边（新样式 + 默认开启）与相册为源的拍摄记录
+
+### v1.0.28（build 39，`3c76345`）/ v1.0.29（build 40，`24734d5`）
+初版「片边」：`Core/Render/FilmEdgeComposer.swift`（从公开规格独立实现，无第三方代码/数据）+ `CaptureRequest.filmEdge`，格式面板「片边」分区（开关 / 135·120 / 日期戳）。v1.0.29 收窄了上下留边。
+
+### v1.0.30（build 41，`4596e77`，run `52989443236` attempt 3 success；前两次 attempt 因 macOS runner 排队 15 分钟被取消）
+
+**片边重做（对照清晰参考图）**
+- 近黑片基渐变（`#131314`→`#09090A`），橙色边字 `#E7814B`；无齿孔、无画幅描边、直角画幅；去掉右下角规格标签。
+- 竖幅：右边带顺时针旋转 90°（自上而下读）——帧顶 6.7% 当前帧号；画幅 65% 处两块 `品牌` / `胶片名`（1.75 字高间距，开启日期时上移到 55%、日期 0.85 字号带橙光放在 90%）；帧底边印下一帧号（`46`）。左边带 28% / 70% 两颗向下橙色三角 + 第二颗下方 `⊢` 小标记。
+- 横幅：对等横向条（帧号左上、下一帧号右上、品牌+胶片名居中、底边两颗向右三角 + `⊢`）。
+- 品牌来自 `FilmLook.brand`（`KODAK` / `FUJIFILM`），名称来自 `FilmLook.name`（`PORTRA 400`）；「原片」单块 `LUMAFILM 400`。
+- 片边改为**默认开启**（`capture.filmEdgeEnabled = true`）；胶片条行最右加常驻「片边」小胶囊开关（琥珀 = 开）；画幅 / 日期戳仍在格式面板。
+
+**拍摄记录（roll）改为以系统相册为源**
+- `PhotoExporter.savePairToPhotoLibrary` 返回成片资产的 `localIdentifier`；`CaptureProcessor.Outcome.assetIdentifier` → `RollItem.assetIdentifier` → `roll.json` 只存该 id。
+- 不再往沙盒写第二份图 / 缩略图 / `-thumb.jpg`，也不再使用 NSCache；旧（≤ v1.0.30）记录继续从沙盒文件读取，旧的 `-thumb.jpg` 加载时清理。
+- `RollArchive` 增加 PhotoKit 访问：`requestImage(assetID:targetSize:)`（网格 1000px、快门 300px、详情预览 1600px）、`requestFullImage(assetID:)`（`PHImageManagerMaximumSize` + `resizeMode .none`，失败回退 2400px）、`aliveAssetIDs(_:)`、`canReadLibrary`。全部 `isNetworkAccessAllowed = false`：iCloud 优化存储时本地是什么版本就读什么。
+- 网格 `RollPreviewImage(item:maxPixel:)` 与详情 `CaptureReviewSheet(item:)` 改为从相册读；详情先显示 1600px 预览再换全分辨率原图，`ZoomableImageView`（`UIScrollView`）支持双指缩放至适配尺寸的 6×、平移、双击切换适配 / 2.5×。
+- 相册是唯一事实来源：用户删掉相册里的成片 → 记录同步消失。三处校验：启动 `loadRollFromArchive` 批量 `aliveAssetIDs`；`PHPhotoLibraryChangeObserver`（`CameraModel` 注册，`photoLibraryDidChange` → `pruneDeletedRollAssets`）；`CaptureRollSheet.onAppear`。
+- App 内任何清理都不动相册：全项目无 `PHAssetChangeRequest.deleteAssets`；超出 60 条只丢索引条目（及旧版遗留沙盒文件）；卸载 App 也不影响相册。
+- 移除 `CapturedReview` 与 `CameraModel.review(for:)`，详情直接用 `RollItem` 元数据。
+
+产物：v1.0.30 IPA 9,819,274 B，SHA-256 `933066a2f839095853f849d34f7ec996fb175e939cccefef8e87365e49f96009`，版本 1.0.30 (41)，`dist/LumaFilm.ipa` 已替换；解包含 13 LUT、`default.metallib`、`FilmEdgeComposer` / `filmEdgeChip` / `assetIdentifier` / `pruneDeletedRollAssets` / `ZoomableImageView` / `PHPhotoLibraryChangeObserver` / `requestFullImage`。
+
+真机待验证：
+- 格式面板 / 胶片条右侧「片边」默认亮起；拍一张（ProRAW 12MP 或标准）→ 相册成片与拍摄记录都带新片边（黑底、橙色竖排帧号 + 品牌/胶片名 + 下一帧号、左侧双三角）；关闭「片边」再拍 → 无片边。
+- 拍摄记录网格：小图清晰（来自相册成片原图），点开可双指缩放原图、分享为全分辨率；在系统相册删除某张成片 → 回到 App 拍摄记录该条消失；开启 iCloud 优化存储时本地版本照常显示（不强制下载）。
+- 原片 / DNG 在相册保留且不受 App 操作影响；旧（v1.0.29 及之前）记录仍能显示。
+- 片边默认开启后单张成片画布尺寸增加（135 竖幅约 +9% 宽、+4% 高，上限 6000 长边），48MP ProRAW 冲洗时间略增属预期。
+
