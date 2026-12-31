@@ -33,8 +33,8 @@ CAPTURE_DEPLOYMENT_TARGET = "18.0"
 # built from CameraCaptureIntent metadata in the app binary.
 SHARED_DIR_NAME = "Shared"
 SWIFT_VERSION = "5.0"
-MARKETING_VERSION = "1.0.34"
-BUILD_NUMBER = "45"
+MARKETING_VERSION = "1.0.35"
+BUILD_NUMBER = "46"
 PROJECT_FORMAT_VERSION = 56
 XCODE_COMPAT = "Xcode 14.0"
 TOOLS_VERSION = "1500"
@@ -586,6 +586,10 @@ class Project:
             "INFOPLIST_FILE": f"{APP_DIR_NAME}/Info.plist",
             "IPHONEOS_DEPLOYMENT_TARGET": DEPLOYMENT_TARGET,
             "LD_RUNPATH_SEARCH_PATHS": "(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"@executable_path/Frameworks\",\n\t\t\t\t)",
+            # LockedCameraCapture is iOS 18+ while the app deploys to iOS 17:
+            # weak-link it (all uses are #available(iOS 18) guarded) so dyld
+            # still launches the app on iOS 17 instead of failing to load it.
+            "OTHER_LDFLAGS": "(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"-weak_framework\",\n\t\t\t\t\tLockedCameraCapture,\n\t\t\t\t)",
             "MARKETING_VERSION": MARKETING_VERSION,
             "PRODUCT_BUNDLE_IDENTIFIER": BUNDLE_ID,
             "PRODUCT_NAME": "\"$(TARGET_NAME)\"",

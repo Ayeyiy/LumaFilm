@@ -15,12 +15,12 @@
 
 任选其一：
 
-1. **直接下载**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 tag（当前 [`v1.0.33`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.33)，build 44）中的 `LumaFilm.ipa`，或使用仓库内 `dist/LumaFilm.ipa`。
+1. **直接下载**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 tag（当前 [`v1.0.35`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.35)，build 46）中的 `LumaFilm.ipa`，或使用仓库内 `dist/LumaFilm.ipa`。
 2. **自己出包**：把仓库 push 到你的 GitHub（`main` 上的提交会自动跑 `iOS IPA` 工作流，在 Actions 运行页底部 Artifacts 下载 `LumaFilm-ipa.zip` 解压得到 `LumaFilm.ipa`）；打 `v*` tag 推送后 IPA 会自动挂到 Release：
 
    ```bash
-   git tag v1.0.34
-   git push origin v1.0.34
+   git tag v1.0.35
+   git push origin v1.0.35
    ```
 
 3. **本机构建（仅限有 Mac 的人）**：见 README「方式 B」。
@@ -51,7 +51,7 @@
 | `-20970 Your account information was entered incorrectly` | 旧 Impactor / plumesign 的已知问题（Apple 2026-12-25 登录接口变更），换 iloader v2.4.8 |
 | `-29004`（anisette / 身份被拒） | 再点一次登录 |
 | 卡在 `developerservices2.apple.com` | 换网络 / 稍后重试 |
-| 已装过旧版 LumaFilm | 直接覆盖安装，数据保留；设置 → 关于 可确认版本号（当前应为 `1.0.33 (44)`） |
+| 已装过旧版 LumaFilm | 直接覆盖安装，数据保留；设置 → 关于 可确认版本号（当前应为 `1.0.35 (46)`） |
 | 安装后打不开 / 闪退 | 先确认已「信任」开发者证书并打开开发者模式；仍旧则用 iloader 重装一次 |
 | 设置 → 相机 → 相机控制 → 启动相机 里没有 LumaFilm | 需要 **v1.0.33 及以上**（v1.0.32 只带拍摄扩展、没有 `CameraCaptureIntent`，系统不会把 App 列进启动相机列表）；并确认 LumaFilm 已获相机权限、安装后打开过一次；仍未出现就退出设置重开或重启手机再试 |
 | 免费账号限制 | 同时最多 3 个自签 App；签名 7 天；每周可新建的 App ID 有限 |
