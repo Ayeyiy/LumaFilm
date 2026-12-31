@@ -85,10 +85,19 @@ final class AppModel: ObservableObject {
             loaded.vignette = 0
             loaded.secondaryLookID = nil
         }
+        // v1.0.22: the print LUT lifts mid-grey by ~0.9 EV, so a look starts
+        // at -0.9 EV. Apply once, and only when the stored exposure has not
+        // been pulled down deliberately (>= -0.05 EV).
+        let exposureBiasKey = "develop.filmExposureBiasV1022"
+        let resetExposure = !UserDefaults.standard.bool(forKey: exposureBiasKey)
+        if resetExposure, loaded.primaryLookID != nil, loaded.exposure >= -0.05 {
+            loaded.exposure = LookSettings.filmExposureBias
+        }
         cameraSettings = loaded
-        if resetTexture {
+        if resetTexture || resetExposure {
             persistCameraSettings()
-            UserDefaults.standard.set(true, forKey: textureResetKey)
+            if resetTexture { UserDefaults.standard.set(true, forKey: textureResetKey) }
+            UserDefaults.standard.set(true, forKey: exposureBiasKey)
         }
 
         // Re-publish child model changes through the environment object so that
@@ -167,7 +176,7 @@ final class AppModel: ObservableObject {
         if let look = library.look(for: id) {
             if !sameLook {
                 next.primaryIntensity = look.defaultIntensity
-                next.exposure = look.defaultExposure
+                next.exposure = look.defaultExposure + LookSettings.filmExposureBias
             }
         } else if library.isUserLUT(id), library.cube(for: id) != nil, !sameLook {
             next.primaryIntensity = 1.0

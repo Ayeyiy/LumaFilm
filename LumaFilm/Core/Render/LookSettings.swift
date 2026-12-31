@@ -180,10 +180,19 @@ struct LookSettings: Codable, Hashable {
     /// difference between "原片" (neutral) and a look at 0 % strength, and a
     /// look at 0 % still came out dark on device — so drop them from the
     /// default path until the LUT itself is confirmed correct.
+    /// Exposure trim applied with any film look in the viewfinder.
+    ///
+    /// The spektrafilm print LUTs lift mid-grey noticeably (Portra 400 maps
+    /// sRGB 128 -> about 193), so at 0 EV the frame reads roughly one stop
+    /// hot on device (field test: indoor frames were normal around -0.8 to
+    /// -1.0 EV). Every look therefore starts at -0.9 EV; the exposure slider
+    /// still lets the user nudge it afterwards.
+    static let filmExposureBias: Double = -0.9
+
     static let cameraDefault = LookSettings(
         primaryLookID: "portra400",
         primaryIntensity: 1.0,
-        exposure: 0.1
+        exposure: LookSettings.filmExposureBias
     )
 
     // MARK: - Introspection
