@@ -85,13 +85,14 @@ final class AppModel: ObservableObject {
             loaded.vignette = 0
             loaded.secondaryLookID = nil
         }
-        // v1.0.22: the print LUT lifts mid-grey by ~0.9 EV, so a look starts
-        // at -0.9 EV. Apply once, and only when the stored exposure has not
-        // been pulled down deliberately (>= -0.05 EV).
-        let exposureBiasKey = "develop.filmExposureBiasV1022"
+        // v1.0.23: the -0.9 EV exposure trim now lives inside the LUT step
+        // (`RenderPipeline.applyLUT`), so a look at 0 % strength stays exactly
+        // the untouched original. Undo the -0.9 EV that v1.0.22 wrote into the
+        // exposure slider (only if it still holds that value).
+        let exposureBiasKey = "develop.filmExposureBiasV1023"
         let resetExposure = !UserDefaults.standard.bool(forKey: exposureBiasKey)
-        if resetExposure, loaded.primaryLookID != nil, loaded.exposure >= -0.05 {
-            loaded.exposure = LookSettings.filmExposureBias
+        if resetExposure, abs(loaded.exposure + 0.9) < 0.06 {
+            loaded.exposure = 0
         }
         cameraSettings = loaded
         if resetTexture || resetExposure {
@@ -176,7 +177,7 @@ final class AppModel: ObservableObject {
         if let look = library.look(for: id) {
             if !sameLook {
                 next.primaryIntensity = look.defaultIntensity
-                next.exposure = look.defaultExposure + LookSettings.filmExposureBias
+                next.exposure = look.defaultExposure
             }
         } else if library.isUserLUT(id), library.cube(for: id) != nil, !sameLook {
             next.primaryIntensity = 1.0

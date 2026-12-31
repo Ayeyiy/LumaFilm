@@ -192,7 +192,7 @@ struct LookSettings: Codable, Hashable {
     static let cameraDefault = LookSettings(
         primaryLookID: "portra400",
         primaryIntensity: 1.0,
-        exposure: LookSettings.filmExposureBias
+        exposure: 0
     )
 
     // MARK: - Introspection

@@ -242,8 +242,15 @@ enum RenderPipeline {
     ) -> CIImage {
         let level = CGFloat(min(max(intensity, 0), 1))
         guard level > 0.001 else { return image }
+        // The film print LUTs lift mid-grey by about a stop (Portra 400 maps
+        // sRGB 128 -> ~193), so the LUT step trims -0.9 EV before the lookup.
+        // The trim lives inside the LUT step on purpose: at 0 % the untouched
+        // image is returned and "原片" keeps the original exposure.
+        let biased = image.applyingFilter("CIExposureAdjust", parameters: [
+            "inputEV": LookSettings.filmExposureBias,
+        ])
         if let rendered = CPUColorLUT.apply(
-            image,
+            biased,
             cube: cube,
             intensity: Double(level),
             context: RenderService.shared.srgbContext

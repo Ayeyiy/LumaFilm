@@ -141,6 +141,9 @@ final class RenderService {
             var look = LookSettings.neutral
             look.primaryLookID = "portra400"
             look.primaryIntensity = strength
+            // Cancel the look's -0.9 EV LUT trim for 50 % / 100 % so the
+            // readback stays 101·193·214; 0 % must stay the untouched input.
+            look.exposure = strength > 0.001 ? -LookSettings.filmExposureBias : 0
             let cubes = LUTLibrary.shared.resolve(look)
             let graded = RenderPipeline.process(input, settings: look, cubes: cubes)
             results.append("\(Int(strength * 100))% \(read(graded))")
