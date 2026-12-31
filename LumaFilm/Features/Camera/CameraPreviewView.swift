@@ -50,9 +50,13 @@ final class MetalPreviewView: MTKView {
 /// Draws the processed preview into the MTKView's drawable.
 final class PreviewRenderer: NSObject, MTKViewDelegate {
     private let store: PreviewFrameStore
-    private let context: CIContext
-    private let colorSpace: CGColorSpace
+    private let device: MTLDevice?
+    private let inputColorSpace: CGColorSpace
     private let commandQueue: MTLCommandQueue?
+    /// Contexts cached per colour space (sRGB / Display P3) so switching the
+    /// "色彩空间" setting takes effect without recreating Metal state.
+    private let contextLock = NSLock()
+    private var contexts: [String: CIContext] = [:]
     /// Frames are downscaled to this long edge before the effect pipeline runs
     /// (matches the viewfinder's physical pixels on a 3x display, so the
     /// pipeline never processes more pixels than are actually visible).
@@ -64,11 +68,27 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     init(store: PreviewFrameStore) {
         self.store = store
         let device = MTLCreateSystemDefaultDevice()
-        context = RenderService.makeContext(device: device)
+        self.device = device
         commandQueue = device?.makeCommandQueue()
-        colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        inputColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         super.init()
     }
+
+    private func context(for spaces: ResolvedColorSpaces) -> CIContext {
+        let key = spaces.isWideGamut ? "p3" : "srgb"
+        contextLock.lock()
+        defer { contextLock.unlock() }
+        if let existing = contexts[key] { return existing }
+        let created = RenderService.makeContext(device: device, working: spaces.working, output: spaces.output)
+        contexts[key] = created
+        return created
+    }
+
+    /// The viewfinder drawable is a plain BGRA texture whose layer Core Animation
+    /// treats as sRGB, and the camera video buffers are tagged sRGB, so the live
+    /// preview always renders in sRGB. The wide-gamut / Display P3 setting
+    /// applies to RAW decoding, the darkroom preview, renders and exports.
+    private let previewSpaces = ColorSpaceResolver.resolve(.sRGB)
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
@@ -85,7 +105,8 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         // same way it does for imported photos / captured stills. The video
         // connection stays unrotated, so apply the portrait rotation (and the
         // front-camera mirror) here — deterministic for every lens and side.
-        let source = CIImage(cvPixelBuffer: snapshot.buffer, options: [.colorSpace: colorSpace])
+        let spaces = previewSpaces
+        let source = CIImage(cvPixelBuffer: snapshot.buffer, options: [.colorSpace: inputColorSpace])
             .oriented(snapshot.orientation)
         let output = RenderPipeline.processPreview(
             source,
@@ -116,12 +137,12 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
             .cropped(to: bounds)
         let composed = placed.composited(over: canvas)
 
-        context.render(
+        context(for: spaces).render(
             composed,
             to: drawable.texture,
             commandBuffer: commandBuffer,
             bounds: bounds,
-            colorSpace: colorSpace
+            colorSpace: spaces.output
         )
         // Keep the frame's CVPixelBuffer alive until the GPU has finished with
         // it; otherwise the capture pool can recycle and overwrite the buffer

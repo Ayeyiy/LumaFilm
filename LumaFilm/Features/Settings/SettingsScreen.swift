@@ -9,6 +9,8 @@ struct SettingsScreen: View {
     @AppStorage("capture.outputFormat") private var outputFormatRaw = ExportFormat.jpeg.rawValue
     @AppStorage("capture.keepOriginal") private var keepOriginal = true
     @AppStorage("camera.showGrid") private var showGrid = true
+    @AppStorage(RawDecoderMode.storageKey) private var rawDecoderRaw = RawDecoderMode.auto.rawValue
+    @AppStorage(ColorSpaceMode.storageKey) private var colorSpaceRaw = ColorSpaceMode.auto.rawValue
 
     @State private var showLicenses = false
     @State private var toastText: String?
@@ -27,6 +29,7 @@ struct SettingsScreen: View {
                     )
 
                     shootingSection
+                    developSection
                     cameraSection
                     photoAccessSection
                     aboutSection
@@ -114,6 +117,83 @@ struct SettingsScreen: View {
                     subtitle: L("在取景框中显示三分线。", "Shows rule-of-thirds lines in the viewfinder."),
                     isOn: $showGrid
                 )
+            }
+            .cardBackground(cornerRadius: 18)
+        }
+    }
+
+    // MARK: - Decoding & colour
+
+    private var selectedRawDecoder: RawDecoderMode {
+        RawDecoderMode(rawValue: rawDecoderRaw) ?? .auto
+    }
+
+    private var selectedColorSpace: ColorSpaceMode {
+        ColorSpaceMode(rawValue: colorSpaceRaw) ?? .auto
+    }
+
+    private var developSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle(L("解码与色彩", "Decoding & colour"))
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("RAW 解码器", "RAW decoder"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Palette.textPrimary)
+                    Text(L("用于 RAW / DNG（含 Apple ProRAW DNG 与暗房导入的 RAW）。非 RAW 格式（HEIC / JPEG / PNG / TIFF）始终由系统 ImageIO 解码。",
+                           "Used for RAW / DNG files (including Apple ProRAW DNG and RAW photos imported into the darkroom). Non-RAW formats (HEIC / JPEG / PNG / TIFF) always decode via ImageIO."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        ForEach(RawDecoderMode.allCases) { mode in
+                            PillButton(title: mode.label, isSelected: selectedRawDecoder == mode, compact: true) {
+                                rawDecoderRaw = mode.rawValue
+                                Haptics.selection()
+                            }
+                        }
+                    }
+                    Text(selectedRawDecoder.detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.amber.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                rowDivider
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("色彩空间", "Colour space"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Palette.textPrimary)
+                    Text(L("影响取景、暗房预览、成片与导出的工作 / 输出色彩空间。",
+                           "Sets the working and output colour space for the viewfinder, darkroom preview, renders and exports."))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        ForEach(ColorSpaceMode.allCases) { mode in
+                            PillButton(title: mode.label, isSelected: selectedColorSpace == mode, compact: true) {
+                                colorSpaceRaw = mode.rawValue
+                                Haptics.selection()
+                            }
+                        }
+                    }
+                    Text(selectedColorSpace.detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Palette.amber.opacity(0.9))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(L("当前生效：\(ColorSpaceResolver.current.label)（屏幕\(ColorSpaceResolver.deviceSupportsWideGamut ? "支持" : "不支持")广色域 P3）",
+                           "Active now: \(ColorSpaceResolver.current.label) (display \(ColorSpaceResolver.deviceSupportsWideGamut ? "supports" : "does not support") wide-gamut P3)"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .cardBackground(cornerRadius: 18)
         }

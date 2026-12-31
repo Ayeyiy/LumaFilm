@@ -59,31 +59,54 @@ struct RenderedPhoto {
     let pixelHeight: Int
 }
 
-/// Shared Core Image renderer. One Metal-backed `CIContext` is reused for the
-/// editor preview, LUT thumbnails, exports and saved camera photos; work is
-/// serialised on a dedicated queue so the UI stays responsive.
+/// Shared Core Image renderer. Metal-backed `CIContext`s (one per colour space:
+/// sRGB / Display P3) are reused for the editor preview, LUT thumbnails, exports
+/// and saved camera photos; work is serialised on a dedicated queue so the UI
+/// stays responsive.
 final class RenderService {
     static let shared = RenderService()
 
-    let colorSpace: CGColorSpace
-    private let context: CIContext
+    private let device: MTLDevice? = MTLCreateSystemDefaultDevice()
+    private let contextLock = NSLock()
+    private var contexts: [String: CIContext] = [:]
     private let queue = DispatchQueue(label: "com.lumafilm.render", qos: .userInitiated)
 
-    init() {
-        colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        context = RenderService.makeContext(device: MTLCreateSystemDefaultDevice())
+    init() {}
+
+    /// Colour spaces for the current "色彩空间" setting, resolved once per call
+    /// so one render never mixes two settings.
+    var spaces: ResolvedColorSpaces { ColorSpaceResolver.current }
+
+    /// Output colour space (sRGB or Display P3) used to encode CGImages / exports.
+    var colorSpace: CGColorSpace { spaces.output }
+
+    /// Context for the active colour space (cached per sRGB / Display P3).
+    var context: CIContext { context(for: spaces) }
+
+    func context(for spaces: ResolvedColorSpaces) -> CIContext {
+        let key = spaces.isWideGamut ? "p3" : "srgb"
+        contextLock.lock()
+        defer { contextLock.unlock() }
+        if let existing = contexts[key] { return existing }
+        let created = RenderService.makeContext(device: device, working: spaces.working, output: spaces.output)
+        contexts[key] = created
+        return created
     }
 
-    /// Working space is extended linear sRGB (correct exposure and blending);
-    /// the output is encoded to sRGB, which is also the space the LUTs expect.
-    static func makeContext(device: MTLDevice?) -> CIContext {
-        var options: [CIContextOption: Any] = [:]
-        if let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) {
-            options[.workingColorSpace] = linear
-        }
-        if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) {
-            options[.outputColorSpace] = sRGB
-        }
+    /// Working space is extended linear (sRGB by default, Display P3 in wide
+    /// gamut mode) so exposure and blending stay physically linear; the output
+    /// is encoded to sRGB or Display P3 to match the colour-space setting.
+    /// The LUT lookup always happens in the sRGB domain (see `applyLUT`).
+    static func makeContext(
+        device: MTLDevice?,
+        working: CGColorSpace? = nil,
+        output: CGColorSpace? = nil
+    ) -> CIContext {
+        let resolved = ColorSpaceResolver.current
+        var options: [CIContextOption: Any] = [
+            .workingColorSpace: working ?? resolved.working,
+            .outputColorSpace: output ?? resolved.output,
+        ]
         if let device {
             return CIContext(mtlDevice: device, options: options)
         }
@@ -120,8 +143,9 @@ final class RenderService {
         }
         let output = RenderPipeline.process(input, settings: settings, cubes: cubes)
         let extent = output.extent.integral
+        let active = spaces
         guard extent.width >= 1, extent.height >= 1,
-              let cgImage = context.createCGImage(output, from: extent, format: .RGBA8, colorSpace: colorSpace) else {
+              let cgImage = context(for: active).createCGImage(output, from: extent, format: .RGBA8, colorSpace: active.output) else {
             return nil
         }
         return RenderedPhoto(image: UIImage(cgImage: cgImage), cgImage: cgImage,
@@ -130,8 +154,9 @@ final class RenderService {
 
     func makeUIImage(from output: CIImage) -> UIImage? {
         let extent = output.extent.integral
+        let active = spaces
         guard extent.width >= 1, extent.height >= 1,
-              let cgImage = context.createCGImage(output, from: extent, format: .RGBA8, colorSpace: colorSpace) else {
+              let cgImage = context(for: active).createCGImage(output, from: extent, format: .RGBA8, colorSpace: active.output) else {
             return nil
         }
         return UIImage(cgImage: cgImage)
@@ -179,20 +204,42 @@ final class RenderService {
         }
     }
 
-    /// Decodes JPEG / HEIC / PNG / TIFF data, or develops a RAW / Apple ProRAW DNG
-    /// with `CIRAWFilter` (which applies the DNG's embedded baseline look and
-    /// honours its orientation metadata). The result is always upright and
-    /// normalised to a zero origin.
+    /// Decodes JPEG / HEIC / PNG / TIFF data, or develops a RAW / Apple ProRAW DNG.
+    ///
+    /// RAW files honour the "RAW 解码器" setting: `CIRAWFilter` (Apple's system
+    /// RAW engine, applies the DNG's embedded baseline look) and/or the vendored
+    /// LibRaw bridge. Whichever engine is preferred, the other is used as a
+    /// fallback so a file LibRaw can't parse (or a ProRAW variant) still opens.
+    /// The result is always upright and normalised to a zero origin.
     static func decode(data: Data) -> CIImage? {
         let uti = PhotoExporter.imageUTI(of: data)
         if isRAWType(uti) {
-            guard let filter = CIRAWFilter(imageData: data, identifierHint: uti) else { return nil }
-            filter.isDraftModeEnabled = false
-            guard let output = filter.outputImage else { return nil }
-            return RenderPipeline.normalize(output)
+            let image: CIImage?
+            switch RawDecoderMode.current {
+            case .libraw:
+                image = decodeWithLibRaw(data) ?? decodeWithAppleRAW(data, uti: uti)
+            case .apple, .auto:
+                image = decodeWithAppleRAW(data, uti: uti) ?? decodeWithLibRaw(data)
+            }
+            return image.map(RenderPipeline.normalize)
         }
         guard let image = CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
         return RenderPipeline.normalize(image)
+    }
+
+    /// Apple Core Image RAW decoder (`CIRAWFilter`).
+    static func decodeWithAppleRAW(_ data: Data, uti: String?) -> CIImage? {
+        guard let filter = CIRAWFilter(imageData: data, identifierHint: uti) else { return nil }
+        filter.isDraftModeEnabled = false
+        return filter.outputImage
+    }
+
+    /// LibRaw 0.21.4 decoder (vendored C++ sources behind `LibRawBridge`).
+    /// Outputs a 16-bit sRGB image which Core Image converts into the active
+    /// working space.
+    static func decodeWithLibRaw(_ data: Data) -> CIImage? {
+        guard let image = try? LibRawBridge.decode(data), let ciImage = CIImage(image: image) else { return nil }
+        return ciImage
     }
 
     /// UTIs that Core Image's RAW decoder should handle (DNG, Apple ProRAW, camera RAW).

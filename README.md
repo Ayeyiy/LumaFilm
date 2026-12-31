@@ -22,6 +22,7 @@
 - **机内 HDR（多帧曝光融合）**：顶部格式徽标 → 选择栏里新增 **HDR** 段（v1.0.10 起为单个整行开关：点一下开启、再点一下关闭；也可直接点 ProRAW 一键关 HDR 并切回 RAW）。开启后一次快门经 `AVCapturePhotoBracketSettings` 自动连拍 **−2 / 0 / +2 EV 三帧**（HEVC / JPEG，固定 12 MP 档，跨帧镜头防抖可用时启用），后台在**线性光**域融合：按曝光良好度加权（过曝通道与近黑噪点降权）、归一到基准曝光、Vision 平移配准（校正手持轻微漂移，限幅 5%）、电影感肩部滚降（保留 −2 EV 帧回收的 2 档高光余量）+ 轻微暗部提亮，再交给现有胶片渲染管线套用当前 LUT / 质感。HDR 开启时顶部徽标变为琥珀色 `HDR 12`、闪光按钮置灰为「闪光 关」、24 / 48 MP 置灰（标注 `HDR 固定 12`），ProRAW chip 仍可点（点按即关闭 HDR 并切回 ProRAW）；`同时保存原始文件` 开启时额外保存 0 EV 基准帧。HDR 仅标准格式、不支持闪光与 ProRAW，取景器实时预览仍为单帧画面（合成结果在成片与回看中可见），手持请尽量拿稳。
 - **每张都留下底片与成片**：ProRAW 经 `CIRAWFilter` 解码（保留 DNG 内嵌的默认观感与方向），全分辨率套用当前取景配方后以 **JPEG（quality 1.0）** 写入相册；**默认开启**「同时保存原始文件」，把未经处理的 **原始 ProRAW DNG（无损）** 或相机直出的 HEIC / JPEG 一并存入相册（可在设置里关闭）。成片格式可改为 HEIC 或 PNG（PNG 为严格无损）。左下角缩略图可回看与分享成片，并提示本次是否冲洗了 ProRAW DNG。
 - **取景配方**：暗房里保存的「配方」可以在取景器顶部一键套用；底部胶片条按「收藏优先」列出全部内置胶片与导入的 `.cube`；可选出「原片」直接拍摄——「原片」会同时关闭 LUT 与全部影调 / 质感处理（曝光微调、颗粒、光晕、暗角），取景与成片都是相机直出，切回胶片时自动恢复默认的轻微胶片质感。底部胶片条的每枚风格 chip 显示该胶片的**静态色板缩略图**（用 LUT 采样出的六色渐变，与「胶片」页卡片同一套配色），不再用取景帧实时渲染每枚胶片——实时缩略图与取景器抢 GPU，且在胶片曲线下整排发黑；去掉后取景更流畅、低端机也不掉帧。
+- **RAW 解码器与色彩空间设置**（设置 → 解码与色彩）：**RAW 解码器**可选 `自动` / `LibRAW` / `Apple 解码`——`Apple 解码` 用 Core Image `CIRAWFilter`（系统 RAW 引擎，应用 Apple ProRAW 内嵌观感），`LibRAW` 用随仓库内置编译的 **LibRaw 0.21.4**（与桌面 rawpy 同源的 dcraw 流程：相机白平衡、相机色彩矩阵、去马赛克、16 位 sRGB 输出）；`自动` 为 Apple 优先、失败回退 LibRaw（选 LibRAW 则 LibRaw 优先、失败回退 Apple），只影响 RAW / DNG / ProRAW，HEIC / JPEG 等始终走 ImageIO。**色彩空间**可选 `自动` / `sRGB` / `Display P3`：自动在支持广色域的 P3 屏幕上用 Display P3、否则 sRGB；sRGB 为全链路 sRGB；Display P3 时工作空间为扩展线性 Display P3、成片与导出编码为 Display P3（取景金属层固定 sRGB，解码 / 暗房预览 / 成片 / 导出按所选空间；胶片 LUT 仍在 sRGB 域查表，解码核外先用线性光 3×3 矩阵在 P3 与 sRGB 原色间往返）。更改后立即对下一次解码 / 预览 / 导出生效，并随设置持久化。
 - **强度快捷调节**：取景器左上角的风格徽章（`胶片名 · 百分比`）可点击，弹出 Liquid Glass 强度面板：滑块 0–100%（实时跟手）、`−` / `+` 每次 10% 步进、`0% / 25% / 50% / 75% / 100%` 快捷块与「完成」；0% 为未套 LUT 的原帧效果、100% 为完整胶片风格（0–100% 之间为线性光下的真实线性混合），改动实时叠加到取景并随相机设置持久化。
 - **构图辅助**：三分线网格；画幅比例（如 4:5、1:1）会同步反映到取景框与实际拍摄。
 
@@ -90,7 +91,7 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：建 GitHub 仓库 → `git push` → 下载 `LumaFilm.ipa` → 连手机 → Impactor 或 `plumesign sign --apple-id --register-and-install`。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布为 [`v1.0.9`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.9)（build 19）；仓库版本 **1.0.10（build 20）** 在其上修复：LUT 的 sRGB 编解码改由自定义 `CIColorKernel` 完成（不再依赖会被 Core Image 色彩管理折叠的内置色调曲线滤镜）、强度在解码核内线性混合、关闭胶片条实时预览改为静态色板、HDR 多帧改为单个整行开关并可从格式/ProRAW 一键关闭。已构建好的未签名 IPA 见 [Releases](https://github.com/Ayeyiy/LumaFilm/releases) 页面（`v*` tag 触发的 Actions 构建会自动把 `LumaFilm.ipa` 挂到对应 Release；Actions 中 macOS 26 运行器 / Xcode 26 构建通过，静态检查与编译均无错误）。
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布为 [`v1.0.9`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.9)（build 19）；仓库版本 **1.0.10（build 21）** 在其上修复：LUT 的 sRGB 编解码改由自定义 `CIColorKernel` 完成（不再依赖会被 Core Image 色彩管理折叠的内置色调曲线滤镜）、强度在解码核内线性混合、关闭胶片条实时预览改为静态色板、HDR 多帧改为单个整行开关；并新增设置页「解码与色彩」——RAW 解码器（自动 / LibRAW 0.21.4 / Apple CIRAWFilter）与色彩空间（自动 / sRGB / Display P3）。已构建好的未签名 IPA 见 [Releases](https://github.com/Ayeyiy/LumaFilm/releases) 页面（`v*` tag 触发的 Actions 构建会自动把 `LumaFilm.ipa` 挂到对应 Release；Actions 中 macOS 26 运行器 / Xcode 26 构建通过，静态检查与编译均无错误）。
 
 ### 方式 B：Mac + Xcode 直接构建
 

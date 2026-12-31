@@ -220,20 +220,52 @@ enum RenderPipeline {
         let level = Float(min(max(intensity, 0), 1))
         guard level > 0.001 else { return image }
         guard let encode = LUTKernels.encode,
-              let decodeMix = LUTKernels.decodeMix,
-              let encoded = encode.apply(extent: image.extent, arguments: [image]) else {
+              let decodeMix = LUTKernels.decodeMix else {
             return applyLUTFallback(image, cube: cube, level: level)
         }
-        let graded = encoded.applyingFilter("CIColorCube", parameters: [
+        // Working space is either extended linear sRGB or extended linear
+        // Display P3 ("色彩空间" setting). The cube is sRGB-domain, so in P3
+        // mode convert the working signal to linear sRGB primaries first, run
+        // the lookup there, then convert the graded result back to P3 primaries.
+        let spaces = ColorSpaceResolver.current
+        let base = convertWorkingToSRGB(image, spaces: spaces)
+        guard let encoded = encode.apply(extent: base.extent, arguments: [base]) else {
+            return applyLUTFallback(image, cube: cube, level: level)
+        }
+        let cubed = encoded.applyingFilter("CIColorCube", parameters: [
             "inputCubeDimension": cube.size,
             "inputCubeData": cube.rgbaData,
         ])
-        guard let mixed = decodeMix.apply(extent: graded.extent, arguments: [
-            graded, image, NSNumber(value: level),
+        guard let mixed = decodeMix.apply(extent: cubed.extent, arguments: [
+            cubed, base, NSNumber(value: level),
         ]) else {
             return applyLUTFallback(image, cube: cube, level: level)
         }
-        return mixed
+        return convertSRGBToWorking(mixed, spaces: spaces)
+    }
+
+    /// Linear working-space signal → linear sRGB primaries (identity in sRGB mode).
+    private static func convertWorkingToSRGB(_ image: CIImage, spaces: ResolvedColorSpaces) -> CIImage {
+        guard let matrix = spaces.workingToSRGB else { return image }
+        return applyMatrix(image, matrix)
+    }
+
+    /// Linear sRGB primaries → linear working-space signal (identity in sRGB mode).
+    private static func convertSRGBToWorking(_ image: CIImage, spaces: ResolvedColorSpaces) -> CIImage {
+        guard let matrix = spaces.srgbToWorking else { return image }
+        return applyMatrix(image, matrix)
+    }
+
+    /// 3×3 row-major chroma matrix applied in linear light (alpha preserved).
+    private static func applyMatrix(_ image: CIImage, _ m: [CGFloat]) -> CIImage {
+        guard m.count == 9 else { return image }
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: m[0], y: m[1], z: m[2], w: 0),
+            "inputGVector": CIVector(x: m[3], y: m[4], z: m[5], w: 0),
+            "inputBVector": CIVector(x: m[6], y: m[7], z: m[8], w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+        ])
     }
 
     /// Last-resort path if the custom kernels fail to compile (not expected):

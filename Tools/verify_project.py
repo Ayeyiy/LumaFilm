@@ -34,6 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lut_io import load_cube, swatch_for  # noqa: E402
 
+SOURCE_EXTS = (".swift", ".mm", ".m", ".cpp", ".c")
+
 errors: list[str] = []
 warnings: list[str] = []
 
@@ -386,10 +388,10 @@ def check_pbx_paths(pbx: str) -> None:
                     fail(f"pbxproj: build file {build_id} has no fileRef")
                     continue
                 ref_path = string_field(file_refs.get(ref_match.group(1), ""), "path") or ""
-                if phase_kind == "PBXSourcesBuildPhase" and not ref_path.endswith(".swift"):
-                    fail(f"pbxproj: non-Swift file in Sources phase: {ref_path}")
-                if phase_kind == "PBXResourcesBuildPhase" and ref_path.endswith(".swift"):
-                    fail(f"pbxproj: Swift file in Resources phase: {ref_path}")
+                if phase_kind == "PBXSourcesBuildPhase" and not ref_path.endswith(SOURCE_EXTS):
+                    fail(f"pbxproj: non-source file in Sources phase: {ref_path}")
+                if phase_kind == "PBXResourcesBuildPhase" and ref_path.endswith(SOURCE_EXTS):
+                    fail(f"pbxproj: source file in Resources phase: {ref_path}")
 
 
 def check_project(swift_files: list[Path]) -> None:
@@ -419,7 +421,7 @@ def check_project(swift_files: list[Path]) -> None:
             fail(f"pbxproj: {name} not in Sources build phase")
     for rel in (
         "Assets.xcassets", "LUTManifest.json", "PrivacyInfo.xcprivacy", "LICENSE.txt",
-        "SPEKTRAFILM_LICENSE.txt", "ThirdPartyNotices.txt", "LUTs",
+        "SPEKTRAFILM_LICENSE.txt", "LIBRAW_LICENSE.txt", "ThirdPartyNotices.txt", "LUTs",
     ):
         if f"/* {rel} in Resources */" not in pbx:
             fail(f"pbxproj: {rel} not in Resources build phase")

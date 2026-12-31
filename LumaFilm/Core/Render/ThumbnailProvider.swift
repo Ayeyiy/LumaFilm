@@ -24,7 +24,7 @@ final class ThumbnailProvider {
         maxSide: CGFloat,
         intensity: Double = 1.0
     ) async -> UIImage? {
-        let key = "\(photoToken.uuidString)|\(lookID ?? "original")|\(Int(maxSide))|\(Int(intensity * 100))" as NSString
+        let key = "\(photoToken.uuidString)|\(lookID ?? "original")|\(Int(maxSide))|\(Int(intensity * 100))|\(ColorSpaceResolver.current.label)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
 
         return await withCheckedContinuation { continuation in

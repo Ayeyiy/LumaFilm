@@ -14,6 +14,7 @@
 		C476B562C2BD2763C9065487 /* LUTLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F114B0C8B25B4803C5BCD3 /* LUTLibrary.swift */; };
 		DD4BC6A89501D9DE73C97343 /* LUTModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73B553CCBF496B92F03B827E /* LUTModels.swift */; };
 		0E7C58E5D3EC173AB74095C2 /* Presets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F50750E2BD249501DCEDE562 /* Presets.swift */; };
+		246EDAF4E88AD9DC89A52ECE /* ColorSpaceSetting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EB041381A4435F37062C66A /* ColorSpaceSetting.swift */; };
 		7CF2B2B839A51F98BB0A92BB /* HDRFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */; };
 		C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C58D49C9C785D4F25D34D86 /* LookSettings.swift */; };
 		485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90673D308A57E3C968834AF8 /* PhotoExporter.swift */; };
@@ -36,10 +37,87 @@
 		280805A6657A7FD5B826D79E /* LicensesScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B50621BA3F6E0D6F91E76 /* LicensesScreen.swift */; };
 		75E989B342735982F7A71C08 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6690897D18C9E07381B2798 /* SettingsScreen.swift */; };
 		92250AC27C4CEF179ECB762A /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 747CF011A4D4768902E61EA2 /* Components.swift */; };
+		1B76FDA7978E4C53B943C018 /* LibRawBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 497AB8FA90793781C2C1637A /* LibRawBridge.mm */; };
+		439FDDBE61528824A3B0AA29 /* canon_600.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B6453692BF3600BA047F8F88 /* canon_600.cpp */; };
+		FC8A0EE93FE7A8F015B6681D /* crx.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F4F34EA7B02B9685DD57F5D8 /* crx.cpp */; };
+		7EF45F39C261C0A23EE7E0C9 /* decoders_dcraw.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 274DA686374632A8C69184C3 /* decoders_dcraw.cpp */; };
+		AFC89A310D5948ECE30EA153 /* decoders_libraw.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D538B7649151F4C0BCBD80C1 /* decoders_libraw.cpp */; };
+		917BC4E9365319DFB38E7BD7 /* decoders_libraw_dcrdefs.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4961AACC79135EF4848DAE29 /* decoders_libraw_dcrdefs.cpp */; };
+		3ECB45D31F2BA8361E12A788 /* dng.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A5F2240634B4F2D837AAD3E1 /* dng.cpp */; };
+		6B36FBD49B1F24C5952B7604 /* fp_dng.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 84A1437A18BD9B798C56F97C /* fp_dng.cpp */; };
+		D69128DD23EF43277991F47B /* fuji_compressed.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FF8074D5D557376C88AF2368 /* fuji_compressed.cpp */; };
+		F319B80ABE3B5CF25B9A66DD /* generic.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C55EA1BA4EC9E4AB53A2E1F9 /* generic.cpp */; };
+		3F324AB8CC23D1106C7F9050 /* kodak_decoders.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A4696409ED5AAC684633C466 /* kodak_decoders.cpp */; };
+		0D63CF750C5C99B04E610065 /* load_mfbacks.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 31238F5B73A46D1380818981 /* load_mfbacks.cpp */; };
+		CCAB238289DD71701B6E1E75 /* smal.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 26EF9526A74328FEB98587E1 /* smal.cpp */; };
+		45CC2036C3C52CDE40BF55A3 /* unpack.cpp in Sources */ = {isa = PBXBuildFile; fileRef = D86161AF05546AA2E4F414F0 /* unpack.cpp */; };
+		9AC0DCC959755A1AAEDD3FE2 /* unpack_thumb.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 28CD43EC846AE63A5AC04C72 /* unpack_thumb.cpp */; };
+		6694413F9658A4BB36CBBA0E /* aahd_demosaic.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4C0B53D2CEEF0E5983660BE4 /* aahd_demosaic.cpp */; };
+		AFDD8FBABBF588651252ACE4 /* ahd_demosaic.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 29E5C14C83AB5B820BF2D5C7 /* ahd_demosaic.cpp */; };
+		D0025550D4C12791DA2BCA8F /* dcb_demosaic.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4EB0D1AA936DAD602FBFD910 /* dcb_demosaic.cpp */; };
+		122CEF4E43C19CC49A972994 /* dht_demosaic.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F776DD340DF19CA680919EED /* dht_demosaic.cpp */; };
+		34EF048770378A2005DAF1F2 /* misc_demosaic.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DA62929BE57328A768975DC3 /* misc_demosaic.cpp */; };
+		AD7D2D9FA7159229C9C9EF34 /* xtrans_demosaic.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2B837B5C0E65C8B36AB0F17B /* xtrans_demosaic.cpp */; };
+		9DFFB9EEBFFED88F2A82650F /* dngsdk_glue.cpp in Sources */ = {isa = PBXBuildFile; fileRef = DF8C564A6DC34301F3D6FDF2 /* dngsdk_glue.cpp */; };
+		7BCD6EC223080F09862781C8 /* rawspeed_glue.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2D397DAE2C0B2ED4EC2E630B /* rawspeed_glue.cpp */; };
+		DBFE4DDBF8C6E8E2ED41F84F /* libraw_c_api.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 24CECAF3A0D80BF22C66E913 /* libraw_c_api.cpp */; };
+		B94A648649A67FC972CCB762 /* libraw_datastream.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FDC8E46CBE6FA280171E91FA /* libraw_datastream.cpp */; };
+		BC84AC090D5F9955BC07D4D5 /* adobepano.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7A2422F11D27A0B1DDB7E09E /* adobepano.cpp */; };
+		79325C92215023F79ACDD06E /* canon.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CD1745279785A78F810BA34F /* canon.cpp */; };
+		1ECAE80880A492529354358C /* ciff.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 39A8F5C288E73E738E75CEB0 /* ciff.cpp */; };
+		27DE1D0BBA466F5329A93749 /* cr3_parser.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 3725FAF280EBF2B19675D12E /* cr3_parser.cpp */; };
+		50C13DB863D3FEC8C7779CC2 /* epson.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8C16D5E3328E8D883F61582F /* epson.cpp */; };
+		166A89F57D20BC0ECFF9BC38 /* exif_gps.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8733CA0AFDB04280FA8D30BF /* exif_gps.cpp */; };
+		EA6180A73E7741DC9C5E8775 /* fuji.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F8C7753A62CA2F3963C60851 /* fuji.cpp */; };
+		B172F93AB7AFDD95FB8FF287 /* hasselblad_model.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46ABAD56BAB4603C7B4FADBF /* hasselblad_model.cpp */; };
+		C92FA9C0F8E58EF8277E63C8 /* identify.cpp in Sources */ = {isa = PBXBuildFile; fileRef = ABD9F9F8E29CC2EF9BAFE863 /* identify.cpp */; };
+		85AE80DFE93661CF6F25B7CE /* identify_tools.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 75CBE568695BB31FED7BEB03 /* identify_tools.cpp */; };
+		ED9013504D9875430D9701A6 /* kodak.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F53866D54902A936263571BB /* kodak.cpp */; };
+		1E42DBA55C09449AD7B75D1D /* leica.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2027BF4AA47EED4116966B0A /* leica.cpp */; };
+		4C6A0DDAAED48177A6BF0E35 /* makernotes.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C52A3A65F867FD2EF4FD85C2 /* makernotes.cpp */; };
+		B57C728B70B772AC268AD117 /* mediumformat.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 20B1D9A2A6BB8D2178200C2A /* mediumformat.cpp */; };
+		EEDB8440EA9705F7287E6CD0 /* minolta.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9624DDD161564E7E0B47CC0B /* minolta.cpp */; };
+		782A96F166661419D74CB5A4 /* misc_parsers.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 46BA5274DE48FF6A75016591 /* misc_parsers.cpp */; };
+		8C98360E9B9602631C85D6EB /* nikon.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0AF18A4F3950418407A9383A /* nikon.cpp */; };
+		DAA6523F3C40612C6B5628F0 /* normalize_model.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 3F3B5935823BC058A1927703 /* normalize_model.cpp */; };
+		9EC2A50C2CB900B203FA9820 /* olympus.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 53E2EA529F774188C24187D6 /* olympus.cpp */; };
+		7E3038F6ADC070BB8CC63DEB /* p1.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BC19C19BDD423FFDE0FC39F4 /* p1.cpp */; };
+		6FF75CBB26A8BA1E7751F850 /* pentax.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B50FEF9B68798C074E02BB9C /* pentax.cpp */; };
+		61D62DE99A8ABE4D083DB1C0 /* samsung.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EC2A3969E5BDFF60E9FDC119 /* samsung.cpp */; };
+		9CF4C276EE0764A6557C7C70 /* sony.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 42524CAD15D0048F57E38931 /* sony.cpp */; };
+		20C453302A7E731B48F6EE1C /* tiff.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0B7BD78BB728A4FC5E5A4FCE /* tiff.cpp */; };
+		22C8430DCB80C5E66B06E1BB /* aspect_ratio.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EC804C0C01C333D4E2A84BAC /* aspect_ratio.cpp */; };
+		CA83C91CBBDD8A824F3A7CF7 /* dcraw_process.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 86CAC3F38F375A7C0512A59B /* dcraw_process.cpp */; };
+		4FF8A6DF7A80169D1DF999C0 /* mem_image.cpp in Sources */ = {isa = PBXBuildFile; fileRef = EE9406873F8990C7CC4E5725 /* mem_image.cpp */; };
+		C1CDD3064A505ED312264762 /* postprocessing_aux.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 91C22127D764007CE2624E82 /* postprocessing_aux.cpp */; };
+		D5486AEC0F602E57EFD572B8 /* postprocessing_utils.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BA2F1FBACBBF114867C14150 /* postprocessing_utils.cpp */; };
+		1634FF29532F8432A781193A /* postprocessing_utils_dcrdefs.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 26EBCC1B8FA69C41607F1B16 /* postprocessing_utils_dcrdefs.cpp */; };
+		BCC233E9E78D4229A0790DEE /* ext_preprocess.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 595C3C806E11912C3C481AF9 /* ext_preprocess.cpp */; };
+		0AFCAD13161178B7910728B1 /* raw2image.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0C171D626DBFB242E2A3A495 /* raw2image.cpp */; };
+		2D30B6DBF425B01EEAC3D06C /* subtract_black.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 347627948D6DE584E5E6484A /* subtract_black.cpp */; };
+		F4DEC58BE2A135CA9F183A31 /* cameralist.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 6115C894DD3F11CB850139D1 /* cameralist.cpp */; };
+		8E9A1A86D67F4F9CEE6AF9D7 /* colorconst.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 8B8AFB0BD1433F444715E22E /* colorconst.cpp */; };
+		ED8A31764E00B1E6BCA67CD2 /* colordata.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C20847B250EAD5D39645AC9A /* colordata.cpp */; };
+		F5D67D10175530D33178DA8F /* wblists.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7F92A903A8865DEDE24B5571 /* wblists.cpp */; };
+		9BF3AC5D1C39E88CE7146798 /* curves.cpp in Sources */ = {isa = PBXBuildFile; fileRef = CB58E94192D6AACF6658CA9E /* curves.cpp */; };
+		0A7B7A14B61A260041D4275D /* decoder_info.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 944AD45FDEB1C96688BE3A1D /* decoder_info.cpp */; };
+		EF24067419624577BEF4F6BD /* init_close_utils.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 83ACC8A4A1C454D3952FBB24 /* init_close_utils.cpp */; };
+		E3947681FFC872731C0F99EB /* open.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BB95FF457FC20A388EAB8364 /* open.cpp */; };
+		D2E2652D83884E5C1ADEB31A /* phaseone_processing.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B27CE552AD70DC6109BA50BE /* phaseone_processing.cpp */; };
+		F887CE04AB56F4BCE3EC25C5 /* read_utils.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 9FCEAC6BA9483D3ACD6CC2F8 /* read_utils.cpp */; };
+		258D1EEBEF101782CB5E2DCD /* thumb_utils.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 89EB8CBE79CD5B6879DF5A0D /* thumb_utils.cpp */; };
+		F1888A8DBA32754B534F9340 /* utils_dcraw.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0B98C1F0955AD658242648C0 /* utils_dcraw.cpp */; };
+		513A9E9455FB924823925979 /* utils_libraw.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 648FF29626ED54241EA6FCC2 /* utils_libraw.cpp */; };
+		D1D48DADD8D6A1DD2E55B49C /* apply_profile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C2E998E2E5F1D29F4B7C6147 /* apply_profile.cpp */; };
+		1B318A6FF47B77BCAD807698 /* file_write.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AFFB6CE4BDC345F16808564C /* file_write.cpp */; };
+		7587AED3A77BA0CB9CB9DE3E /* tiff_writer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 73CE7F951C13740BB96AD584 /* tiff_writer.cpp */; };
+		722945DE655D43D51FC6E11D /* x3f_parse_process.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C098BF77A8FDB6DDD4C61914 /* x3f_parse_process.cpp */; };
+		BDAC6F0DD842E648B09DFE25 /* x3f_utils_patched.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 602D17DF394EE05F0C35705A /* x3f_utils_patched.cpp */; };
 		88894F09A289E78A3422FC5A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 916E20BBABFDEEC3E7628E29 /* Assets.xcassets */; };
 		1E0BF19668E1FFFDF8145041 /* LUTManifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 8942E17E65F332C1E4044609 /* LUTManifest.json */; };
 		9EA0C18C59CCED0AD583998A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = F1AB819C471FE37B33ADB3E4 /* PrivacyInfo.xcprivacy */; };
 		947AF06F8E4151F1A094E12F /* LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5A1B8AE8D34DE77344745478 /* LICENSE.txt */; };
+		5662D52C6B9802170FEB06F7 /* LIBRAW_LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A6DFA0072C4DF0FA47914DFB /* LIBRAW_LICENSE.txt */; };
 		CDB14823206A21C710CEEBF4 /* SPEKTRAFILM_LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 197776E0773B3C0CE3068207 /* SPEKTRAFILM_LICENSE.txt */; };
 		CE5E00405B834C153714A429 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = B99508C1C689AE1C38C3480A /* ThirdPartyNotices.txt */; };
 		8A531BB3F02044C4EB0E9EEF /* LUTs in Resources */ = {isa = PBXBuildFile; fileRef = B9177D6F05C7CD973ED5CC5E /* LUTs */; };
@@ -54,6 +132,7 @@
 		71F114B0C8B25B4803C5BCD3 /* LUTLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTLibrary.swift; sourceTree = "<group>"; };
 		73B553CCBF496B92F03B827E /* LUTModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTModels.swift; sourceTree = "<group>"; };
 		F50750E2BD249501DCEDE562 /* Presets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presets.swift; sourceTree = "<group>"; };
+		7EB041381A4435F37062C66A /* ColorSpaceSetting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorSpaceSetting.swift; sourceTree = "<group>"; };
 		E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HDRFusion.swift; sourceTree = "<group>"; };
 		2C58D49C9C785D4F25D34D86 /* LookSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookSettings.swift; sourceTree = "<group>"; };
 		90673D308A57E3C968834AF8 /* PhotoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoExporter.swift; sourceTree = "<group>"; };
@@ -76,10 +155,87 @@
 		E63B50621BA3F6E0D6F91E76 /* LicensesScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicensesScreen.swift; sourceTree = "<group>"; };
 		D6690897D18C9E07381B2798 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		747CF011A4D4768902E61EA2 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		497AB8FA90793781C2C1637A /* LibRawBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = LibRawBridge.mm; sourceTree = "<group>"; };
+		B6453692BF3600BA047F8F88 /* canon_600.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = canon_600.cpp; sourceTree = "<group>"; };
+		F4F34EA7B02B9685DD57F5D8 /* crx.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = crx.cpp; sourceTree = "<group>"; };
+		274DA686374632A8C69184C3 /* decoders_dcraw.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = decoders_dcraw.cpp; sourceTree = "<group>"; };
+		D538B7649151F4C0BCBD80C1 /* decoders_libraw.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = decoders_libraw.cpp; sourceTree = "<group>"; };
+		4961AACC79135EF4848DAE29 /* decoders_libraw_dcrdefs.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = decoders_libraw_dcrdefs.cpp; sourceTree = "<group>"; };
+		A5F2240634B4F2D837AAD3E1 /* dng.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = dng.cpp; sourceTree = "<group>"; };
+		84A1437A18BD9B798C56F97C /* fp_dng.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = fp_dng.cpp; sourceTree = "<group>"; };
+		FF8074D5D557376C88AF2368 /* fuji_compressed.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = fuji_compressed.cpp; sourceTree = "<group>"; };
+		C55EA1BA4EC9E4AB53A2E1F9 /* generic.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = generic.cpp; sourceTree = "<group>"; };
+		A4696409ED5AAC684633C466 /* kodak_decoders.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = kodak_decoders.cpp; sourceTree = "<group>"; };
+		31238F5B73A46D1380818981 /* load_mfbacks.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = load_mfbacks.cpp; sourceTree = "<group>"; };
+		26EF9526A74328FEB98587E1 /* smal.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = smal.cpp; sourceTree = "<group>"; };
+		D86161AF05546AA2E4F414F0 /* unpack.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = unpack.cpp; sourceTree = "<group>"; };
+		28CD43EC846AE63A5AC04C72 /* unpack_thumb.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = unpack_thumb.cpp; sourceTree = "<group>"; };
+		4C0B53D2CEEF0E5983660BE4 /* aahd_demosaic.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = aahd_demosaic.cpp; sourceTree = "<group>"; };
+		29E5C14C83AB5B820BF2D5C7 /* ahd_demosaic.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ahd_demosaic.cpp; sourceTree = "<group>"; };
+		4EB0D1AA936DAD602FBFD910 /* dcb_demosaic.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = dcb_demosaic.cpp; sourceTree = "<group>"; };
+		F776DD340DF19CA680919EED /* dht_demosaic.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = dht_demosaic.cpp; sourceTree = "<group>"; };
+		DA62929BE57328A768975DC3 /* misc_demosaic.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = misc_demosaic.cpp; sourceTree = "<group>"; };
+		2B837B5C0E65C8B36AB0F17B /* xtrans_demosaic.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = xtrans_demosaic.cpp; sourceTree = "<group>"; };
+		DF8C564A6DC34301F3D6FDF2 /* dngsdk_glue.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = dngsdk_glue.cpp; sourceTree = "<group>"; };
+		2D397DAE2C0B2ED4EC2E630B /* rawspeed_glue.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = rawspeed_glue.cpp; sourceTree = "<group>"; };
+		24CECAF3A0D80BF22C66E913 /* libraw_c_api.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = libraw_c_api.cpp; sourceTree = "<group>"; };
+		FDC8E46CBE6FA280171E91FA /* libraw_datastream.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = libraw_datastream.cpp; sourceTree = "<group>"; };
+		7A2422F11D27A0B1DDB7E09E /* adobepano.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = adobepano.cpp; sourceTree = "<group>"; };
+		CD1745279785A78F810BA34F /* canon.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = canon.cpp; sourceTree = "<group>"; };
+		39A8F5C288E73E738E75CEB0 /* ciff.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ciff.cpp; sourceTree = "<group>"; };
+		3725FAF280EBF2B19675D12E /* cr3_parser.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = cr3_parser.cpp; sourceTree = "<group>"; };
+		8C16D5E3328E8D883F61582F /* epson.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = epson.cpp; sourceTree = "<group>"; };
+		8733CA0AFDB04280FA8D30BF /* exif_gps.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = exif_gps.cpp; sourceTree = "<group>"; };
+		F8C7753A62CA2F3963C60851 /* fuji.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = fuji.cpp; sourceTree = "<group>"; };
+		46ABAD56BAB4603C7B4FADBF /* hasselblad_model.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = hasselblad_model.cpp; sourceTree = "<group>"; };
+		ABD9F9F8E29CC2EF9BAFE863 /* identify.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = identify.cpp; sourceTree = "<group>"; };
+		75CBE568695BB31FED7BEB03 /* identify_tools.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = identify_tools.cpp; sourceTree = "<group>"; };
+		F53866D54902A936263571BB /* kodak.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = kodak.cpp; sourceTree = "<group>"; };
+		2027BF4AA47EED4116966B0A /* leica.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = leica.cpp; sourceTree = "<group>"; };
+		C52A3A65F867FD2EF4FD85C2 /* makernotes.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = makernotes.cpp; sourceTree = "<group>"; };
+		20B1D9A2A6BB8D2178200C2A /* mediumformat.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = mediumformat.cpp; sourceTree = "<group>"; };
+		9624DDD161564E7E0B47CC0B /* minolta.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = minolta.cpp; sourceTree = "<group>"; };
+		46BA5274DE48FF6A75016591 /* misc_parsers.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = misc_parsers.cpp; sourceTree = "<group>"; };
+		0AF18A4F3950418407A9383A /* nikon.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = nikon.cpp; sourceTree = "<group>"; };
+		3F3B5935823BC058A1927703 /* normalize_model.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = normalize_model.cpp; sourceTree = "<group>"; };
+		53E2EA529F774188C24187D6 /* olympus.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = olympus.cpp; sourceTree = "<group>"; };
+		BC19C19BDD423FFDE0FC39F4 /* p1.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = p1.cpp; sourceTree = "<group>"; };
+		B50FEF9B68798C074E02BB9C /* pentax.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = pentax.cpp; sourceTree = "<group>"; };
+		EC2A3969E5BDFF60E9FDC119 /* samsung.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = samsung.cpp; sourceTree = "<group>"; };
+		42524CAD15D0048F57E38931 /* sony.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = sony.cpp; sourceTree = "<group>"; };
+		0B7BD78BB728A4FC5E5A4FCE /* tiff.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = tiff.cpp; sourceTree = "<group>"; };
+		EC804C0C01C333D4E2A84BAC /* aspect_ratio.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = aspect_ratio.cpp; sourceTree = "<group>"; };
+		86CAC3F38F375A7C0512A59B /* dcraw_process.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = dcraw_process.cpp; sourceTree = "<group>"; };
+		EE9406873F8990C7CC4E5725 /* mem_image.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = mem_image.cpp; sourceTree = "<group>"; };
+		91C22127D764007CE2624E82 /* postprocessing_aux.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = postprocessing_aux.cpp; sourceTree = "<group>"; };
+		BA2F1FBACBBF114867C14150 /* postprocessing_utils.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = postprocessing_utils.cpp; sourceTree = "<group>"; };
+		26EBCC1B8FA69C41607F1B16 /* postprocessing_utils_dcrdefs.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = postprocessing_utils_dcrdefs.cpp; sourceTree = "<group>"; };
+		595C3C806E11912C3C481AF9 /* ext_preprocess.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ext_preprocess.cpp; sourceTree = "<group>"; };
+		0C171D626DBFB242E2A3A495 /* raw2image.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = raw2image.cpp; sourceTree = "<group>"; };
+		347627948D6DE584E5E6484A /* subtract_black.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = subtract_black.cpp; sourceTree = "<group>"; };
+		6115C894DD3F11CB850139D1 /* cameralist.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = cameralist.cpp; sourceTree = "<group>"; };
+		8B8AFB0BD1433F444715E22E /* colorconst.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = colorconst.cpp; sourceTree = "<group>"; };
+		C20847B250EAD5D39645AC9A /* colordata.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = colordata.cpp; sourceTree = "<group>"; };
+		7F92A903A8865DEDE24B5571 /* wblists.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = wblists.cpp; sourceTree = "<group>"; };
+		CB58E94192D6AACF6658CA9E /* curves.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = curves.cpp; sourceTree = "<group>"; };
+		944AD45FDEB1C96688BE3A1D /* decoder_info.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = decoder_info.cpp; sourceTree = "<group>"; };
+		83ACC8A4A1C454D3952FBB24 /* init_close_utils.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = init_close_utils.cpp; sourceTree = "<group>"; };
+		BB95FF457FC20A388EAB8364 /* open.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = open.cpp; sourceTree = "<group>"; };
+		B27CE552AD70DC6109BA50BE /* phaseone_processing.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = phaseone_processing.cpp; sourceTree = "<group>"; };
+		9FCEAC6BA9483D3ACD6CC2F8 /* read_utils.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = read_utils.cpp; sourceTree = "<group>"; };
+		89EB8CBE79CD5B6879DF5A0D /* thumb_utils.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = thumb_utils.cpp; sourceTree = "<group>"; };
+		0B98C1F0955AD658242648C0 /* utils_dcraw.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = utils_dcraw.cpp; sourceTree = "<group>"; };
+		648FF29626ED54241EA6FCC2 /* utils_libraw.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = utils_libraw.cpp; sourceTree = "<group>"; };
+		C2E998E2E5F1D29F4B7C6147 /* apply_profile.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = apply_profile.cpp; sourceTree = "<group>"; };
+		AFFB6CE4BDC345F16808564C /* file_write.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = file_write.cpp; sourceTree = "<group>"; };
+		73CE7F951C13740BB96AD584 /* tiff_writer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = tiff_writer.cpp; sourceTree = "<group>"; };
+		C098BF77A8FDB6DDD4C61914 /* x3f_parse_process.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = x3f_parse_process.cpp; sourceTree = "<group>"; };
+		602D17DF394EE05F0C35705A /* x3f_utils_patched.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = x3f_utils_patched.cpp; sourceTree = "<group>"; };
 		916E20BBABFDEEC3E7628E29 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		8942E17E65F332C1E4044609 /* LUTManifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LUTManifest.json; sourceTree = "<group>"; };
 		F1AB819C471FE37B33ADB3E4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5A1B8AE8D34DE77344745478 /* LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE.txt; sourceTree = "<group>"; };
+		A6DFA0072C4DF0FA47914DFB /* LIBRAW_LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = LIBRAW_LICENSE.txt; sourceTree = "<group>"; };
 		197776E0773B3C0CE3068207 /* SPEKTRAFILM_LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SPEKTRAFILM_LICENSE.txt; sourceTree = "<group>"; };
 		B99508C1C689AE1C38C3480A /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		B9177D6F05C7CD973ED5CC5E /* LUTs */ = {isa = PBXFileReference; lastKnownFileType = folder; path = LUTs; sourceTree = "<group>"; };
@@ -121,6 +277,7 @@
 				2E50D69C8052B9944A189A26 /* Features */,
 				CC637901ACFE841FF5877B6C /* Info.plist */,
 				D7836E24B5D1D972A77E37FB /* Resources */,
+				BEAC819FC35145ED1040874D /* ThirdParty */,
 			);
 			name = LumaFilm;
 			path = LumaFilm;
@@ -141,6 +298,7 @@
 			children = (
 				D21A497CC3B8EC5E1ABFA7D1 /* LUT */,
 				0635269F352608454904858E /* Presets */,
+				19DE8EC1C066BD5AD0A12380 /* Raw */,
 				68458F18F7A893D297E439F7 /* Render */,
 				64D9551F383395B20D6E5121 /* Support */,
 			);
@@ -165,9 +323,18 @@
 			path = Presets;
 			sourceTree = "<group>";
 		};
+		19DE8EC1C066BD5AD0A12380 /* Raw */ = {
+			isa = PBXGroup;
+			children = (
+				497AB8FA90793781C2C1637A /* LibRawBridge.mm */,
+			);
+			path = Raw;
+			sourceTree = "<group>";
+		};
 		68458F18F7A893D297E439F7 /* Render */ = {
 			isa = PBXGroup;
 			children = (
+				7EB041381A4435F37062C66A /* ColorSpaceSetting.swift */,
 				E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */,
 				2C58D49C9C785D4F25D34D86 /* LookSettings.swift */,
 				90673D308A57E3C968834AF8 /* PhotoExporter.swift */,
@@ -263,11 +430,190 @@
 		118BBB152A4DF4BC81F8903A /* Licenses */ = {
 			isa = PBXGroup;
 			children = (
+				A6DFA0072C4DF0FA47914DFB /* LIBRAW_LICENSE.txt */,
 				5A1B8AE8D34DE77344745478 /* LICENSE.txt */,
 				197776E0773B3C0CE3068207 /* SPEKTRAFILM_LICENSE.txt */,
 				B99508C1C689AE1C38C3480A /* ThirdPartyNotices.txt */,
 			);
 			path = Licenses;
+			sourceTree = "<group>";
+		};
+		BEAC819FC35145ED1040874D /* ThirdParty */ = {
+			isa = PBXGroup;
+			children = (
+				6AA4739A3A2DD593D8B3025F /* LibRaw */,
+			);
+			path = ThirdParty;
+			sourceTree = "<group>";
+		};
+		6AA4739A3A2DD593D8B3025F /* LibRaw */ = {
+			isa = PBXGroup;
+			children = (
+				0B866217729984DADD7B4678 /* src */,
+			);
+			path = LibRaw;
+			sourceTree = "<group>";
+		};
+		0B866217729984DADD7B4678 /* src */ = {
+			isa = PBXGroup;
+			children = (
+				E51FA2394372B3C3E791ABED /* decoders */,
+				C37C4B6D041CAD8D6E5F2851 /* demosaic */,
+				157AB0DDB8856E53A5095395 /* integration */,
+				24CECAF3A0D80BF22C66E913 /* libraw_c_api.cpp */,
+				FDC8E46CBE6FA280171E91FA /* libraw_datastream.cpp */,
+				6008A7D4A41CE26B0BA3AC99 /* metadata */,
+				7D6B23F6F6D285EDE1A2F6F5 /* postprocessing */,
+				6509EF48BB20CD170A929140 /* preprocessing */,
+				A12E9CB78377A8D91ED6E350 /* tables */,
+				16421304DE6A09E2EE326B61 /* utils */,
+				CAFAAFE0EA0EBEBF1F700C47 /* write */,
+				16B101E1B417B9DAA42C2F25 /* x3f */,
+			);
+			path = src;
+			sourceTree = "<group>";
+		};
+		E51FA2394372B3C3E791ABED /* decoders */ = {
+			isa = PBXGroup;
+			children = (
+				B6453692BF3600BA047F8F88 /* canon_600.cpp */,
+				F4F34EA7B02B9685DD57F5D8 /* crx.cpp */,
+				274DA686374632A8C69184C3 /* decoders_dcraw.cpp */,
+				D538B7649151F4C0BCBD80C1 /* decoders_libraw.cpp */,
+				4961AACC79135EF4848DAE29 /* decoders_libraw_dcrdefs.cpp */,
+				A5F2240634B4F2D837AAD3E1 /* dng.cpp */,
+				84A1437A18BD9B798C56F97C /* fp_dng.cpp */,
+				FF8074D5D557376C88AF2368 /* fuji_compressed.cpp */,
+				C55EA1BA4EC9E4AB53A2E1F9 /* generic.cpp */,
+				A4696409ED5AAC684633C466 /* kodak_decoders.cpp */,
+				31238F5B73A46D1380818981 /* load_mfbacks.cpp */,
+				26EF9526A74328FEB98587E1 /* smal.cpp */,
+				D86161AF05546AA2E4F414F0 /* unpack.cpp */,
+				28CD43EC846AE63A5AC04C72 /* unpack_thumb.cpp */,
+			);
+			path = decoders;
+			sourceTree = "<group>";
+		};
+		C37C4B6D041CAD8D6E5F2851 /* demosaic */ = {
+			isa = PBXGroup;
+			children = (
+				4C0B53D2CEEF0E5983660BE4 /* aahd_demosaic.cpp */,
+				29E5C14C83AB5B820BF2D5C7 /* ahd_demosaic.cpp */,
+				4EB0D1AA936DAD602FBFD910 /* dcb_demosaic.cpp */,
+				F776DD340DF19CA680919EED /* dht_demosaic.cpp */,
+				DA62929BE57328A768975DC3 /* misc_demosaic.cpp */,
+				2B837B5C0E65C8B36AB0F17B /* xtrans_demosaic.cpp */,
+			);
+			path = demosaic;
+			sourceTree = "<group>";
+		};
+		157AB0DDB8856E53A5095395 /* integration */ = {
+			isa = PBXGroup;
+			children = (
+				DF8C564A6DC34301F3D6FDF2 /* dngsdk_glue.cpp */,
+				2D397DAE2C0B2ED4EC2E630B /* rawspeed_glue.cpp */,
+			);
+			path = integration;
+			sourceTree = "<group>";
+		};
+		6008A7D4A41CE26B0BA3AC99 /* metadata */ = {
+			isa = PBXGroup;
+			children = (
+				7A2422F11D27A0B1DDB7E09E /* adobepano.cpp */,
+				CD1745279785A78F810BA34F /* canon.cpp */,
+				39A8F5C288E73E738E75CEB0 /* ciff.cpp */,
+				3725FAF280EBF2B19675D12E /* cr3_parser.cpp */,
+				8C16D5E3328E8D883F61582F /* epson.cpp */,
+				8733CA0AFDB04280FA8D30BF /* exif_gps.cpp */,
+				F8C7753A62CA2F3963C60851 /* fuji.cpp */,
+				46ABAD56BAB4603C7B4FADBF /* hasselblad_model.cpp */,
+				ABD9F9F8E29CC2EF9BAFE863 /* identify.cpp */,
+				75CBE568695BB31FED7BEB03 /* identify_tools.cpp */,
+				F53866D54902A936263571BB /* kodak.cpp */,
+				2027BF4AA47EED4116966B0A /* leica.cpp */,
+				C52A3A65F867FD2EF4FD85C2 /* makernotes.cpp */,
+				20B1D9A2A6BB8D2178200C2A /* mediumformat.cpp */,
+				9624DDD161564E7E0B47CC0B /* minolta.cpp */,
+				46BA5274DE48FF6A75016591 /* misc_parsers.cpp */,
+				0AF18A4F3950418407A9383A /* nikon.cpp */,
+				3F3B5935823BC058A1927703 /* normalize_model.cpp */,
+				53E2EA529F774188C24187D6 /* olympus.cpp */,
+				BC19C19BDD423FFDE0FC39F4 /* p1.cpp */,
+				B50FEF9B68798C074E02BB9C /* pentax.cpp */,
+				EC2A3969E5BDFF60E9FDC119 /* samsung.cpp */,
+				42524CAD15D0048F57E38931 /* sony.cpp */,
+				0B7BD78BB728A4FC5E5A4FCE /* tiff.cpp */,
+			);
+			path = metadata;
+			sourceTree = "<group>";
+		};
+		7D6B23F6F6D285EDE1A2F6F5 /* postprocessing */ = {
+			isa = PBXGroup;
+			children = (
+				EC804C0C01C333D4E2A84BAC /* aspect_ratio.cpp */,
+				86CAC3F38F375A7C0512A59B /* dcraw_process.cpp */,
+				EE9406873F8990C7CC4E5725 /* mem_image.cpp */,
+				91C22127D764007CE2624E82 /* postprocessing_aux.cpp */,
+				BA2F1FBACBBF114867C14150 /* postprocessing_utils.cpp */,
+				26EBCC1B8FA69C41607F1B16 /* postprocessing_utils_dcrdefs.cpp */,
+			);
+			path = postprocessing;
+			sourceTree = "<group>";
+		};
+		6509EF48BB20CD170A929140 /* preprocessing */ = {
+			isa = PBXGroup;
+			children = (
+				595C3C806E11912C3C481AF9 /* ext_preprocess.cpp */,
+				0C171D626DBFB242E2A3A495 /* raw2image.cpp */,
+				347627948D6DE584E5E6484A /* subtract_black.cpp */,
+			);
+			path = preprocessing;
+			sourceTree = "<group>";
+		};
+		A12E9CB78377A8D91ED6E350 /* tables */ = {
+			isa = PBXGroup;
+			children = (
+				6115C894DD3F11CB850139D1 /* cameralist.cpp */,
+				8B8AFB0BD1433F444715E22E /* colorconst.cpp */,
+				C20847B250EAD5D39645AC9A /* colordata.cpp */,
+				7F92A903A8865DEDE24B5571 /* wblists.cpp */,
+			);
+			path = tables;
+			sourceTree = "<group>";
+		};
+		16421304DE6A09E2EE326B61 /* utils */ = {
+			isa = PBXGroup;
+			children = (
+				CB58E94192D6AACF6658CA9E /* curves.cpp */,
+				944AD45FDEB1C96688BE3A1D /* decoder_info.cpp */,
+				83ACC8A4A1C454D3952FBB24 /* init_close_utils.cpp */,
+				BB95FF457FC20A388EAB8364 /* open.cpp */,
+				B27CE552AD70DC6109BA50BE /* phaseone_processing.cpp */,
+				9FCEAC6BA9483D3ACD6CC2F8 /* read_utils.cpp */,
+				89EB8CBE79CD5B6879DF5A0D /* thumb_utils.cpp */,
+				0B98C1F0955AD658242648C0 /* utils_dcraw.cpp */,
+				648FF29626ED54241EA6FCC2 /* utils_libraw.cpp */,
+			);
+			path = utils;
+			sourceTree = "<group>";
+		};
+		CAFAAFE0EA0EBEBF1F700C47 /* write */ = {
+			isa = PBXGroup;
+			children = (
+				C2E998E2E5F1D29F4B7C6147 /* apply_profile.cpp */,
+				AFFB6CE4BDC345F16808564C /* file_write.cpp */,
+				73CE7F951C13740BB96AD584 /* tiff_writer.cpp */,
+			);
+			path = write;
+			sourceTree = "<group>";
+		};
+		16B101E1B417B9DAA42C2F25 /* x3f */ = {
+			isa = PBXGroup;
+			children = (
+				C098BF77A8FDB6DDD4C61914 /* x3f_parse_process.cpp */,
+				602D17DF394EE05F0C35705A /* x3f_utils_patched.cpp */,
+			);
+			path = x3f;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -333,6 +679,7 @@
 				1E0BF19668E1FFFDF8145041 /* LUTManifest.json in Resources */,
 				9EA0C18C59CCED0AD583998A /* PrivacyInfo.xcprivacy in Resources */,
 				947AF06F8E4151F1A094E12F /* LICENSE.txt in Resources */,
+				5662D52C6B9802170FEB06F7 /* LIBRAW_LICENSE.txt in Resources */,
 				CDB14823206A21C710CEEBF4 /* SPEKTRAFILM_LICENSE.txt in Resources */,
 				CE5E00405B834C153714A429 /* ThirdPartyNotices.txt in Resources */,
 				8A531BB3F02044C4EB0E9EEF /* LUTs in Resources */,
@@ -353,6 +700,7 @@
 				C476B562C2BD2763C9065487 /* LUTLibrary.swift in Sources */,
 				DD4BC6A89501D9DE73C97343 /* LUTModels.swift in Sources */,
 				0E7C58E5D3EC173AB74095C2 /* Presets.swift in Sources */,
+				246EDAF4E88AD9DC89A52ECE /* ColorSpaceSetting.swift in Sources */,
 				7CF2B2B839A51F98BB0A92BB /* HDRFusion.swift in Sources */,
 				C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */,
 				485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */,
@@ -375,6 +723,82 @@
 				280805A6657A7FD5B826D79E /* LicensesScreen.swift in Sources */,
 				75E989B342735982F7A71C08 /* SettingsScreen.swift in Sources */,
 				92250AC27C4CEF179ECB762A /* Components.swift in Sources */,
+				1B76FDA7978E4C53B943C018 /* LibRawBridge.mm in Sources */,
+				439FDDBE61528824A3B0AA29 /* canon_600.cpp in Sources */,
+				FC8A0EE93FE7A8F015B6681D /* crx.cpp in Sources */,
+				7EF45F39C261C0A23EE7E0C9 /* decoders_dcraw.cpp in Sources */,
+				AFC89A310D5948ECE30EA153 /* decoders_libraw.cpp in Sources */,
+				917BC4E9365319DFB38E7BD7 /* decoders_libraw_dcrdefs.cpp in Sources */,
+				3ECB45D31F2BA8361E12A788 /* dng.cpp in Sources */,
+				6B36FBD49B1F24C5952B7604 /* fp_dng.cpp in Sources */,
+				D69128DD23EF43277991F47B /* fuji_compressed.cpp in Sources */,
+				F319B80ABE3B5CF25B9A66DD /* generic.cpp in Sources */,
+				3F324AB8CC23D1106C7F9050 /* kodak_decoders.cpp in Sources */,
+				0D63CF750C5C99B04E610065 /* load_mfbacks.cpp in Sources */,
+				CCAB238289DD71701B6E1E75 /* smal.cpp in Sources */,
+				45CC2036C3C52CDE40BF55A3 /* unpack.cpp in Sources */,
+				9AC0DCC959755A1AAEDD3FE2 /* unpack_thumb.cpp in Sources */,
+				6694413F9658A4BB36CBBA0E /* aahd_demosaic.cpp in Sources */,
+				AFDD8FBABBF588651252ACE4 /* ahd_demosaic.cpp in Sources */,
+				D0025550D4C12791DA2BCA8F /* dcb_demosaic.cpp in Sources */,
+				122CEF4E43C19CC49A972994 /* dht_demosaic.cpp in Sources */,
+				34EF048770378A2005DAF1F2 /* misc_demosaic.cpp in Sources */,
+				AD7D2D9FA7159229C9C9EF34 /* xtrans_demosaic.cpp in Sources */,
+				9DFFB9EEBFFED88F2A82650F /* dngsdk_glue.cpp in Sources */,
+				7BCD6EC223080F09862781C8 /* rawspeed_glue.cpp in Sources */,
+				DBFE4DDBF8C6E8E2ED41F84F /* libraw_c_api.cpp in Sources */,
+				B94A648649A67FC972CCB762 /* libraw_datastream.cpp in Sources */,
+				BC84AC090D5F9955BC07D4D5 /* adobepano.cpp in Sources */,
+				79325C92215023F79ACDD06E /* canon.cpp in Sources */,
+				1ECAE80880A492529354358C /* ciff.cpp in Sources */,
+				27DE1D0BBA466F5329A93749 /* cr3_parser.cpp in Sources */,
+				50C13DB863D3FEC8C7779CC2 /* epson.cpp in Sources */,
+				166A89F57D20BC0ECFF9BC38 /* exif_gps.cpp in Sources */,
+				EA6180A73E7741DC9C5E8775 /* fuji.cpp in Sources */,
+				B172F93AB7AFDD95FB8FF287 /* hasselblad_model.cpp in Sources */,
+				C92FA9C0F8E58EF8277E63C8 /* identify.cpp in Sources */,
+				85AE80DFE93661CF6F25B7CE /* identify_tools.cpp in Sources */,
+				ED9013504D9875430D9701A6 /* kodak.cpp in Sources */,
+				1E42DBA55C09449AD7B75D1D /* leica.cpp in Sources */,
+				4C6A0DDAAED48177A6BF0E35 /* makernotes.cpp in Sources */,
+				B57C728B70B772AC268AD117 /* mediumformat.cpp in Sources */,
+				EEDB8440EA9705F7287E6CD0 /* minolta.cpp in Sources */,
+				782A96F166661419D74CB5A4 /* misc_parsers.cpp in Sources */,
+				8C98360E9B9602631C85D6EB /* nikon.cpp in Sources */,
+				DAA6523F3C40612C6B5628F0 /* normalize_model.cpp in Sources */,
+				9EC2A50C2CB900B203FA9820 /* olympus.cpp in Sources */,
+				7E3038F6ADC070BB8CC63DEB /* p1.cpp in Sources */,
+				6FF75CBB26A8BA1E7751F850 /* pentax.cpp in Sources */,
+				61D62DE99A8ABE4D083DB1C0 /* samsung.cpp in Sources */,
+				9CF4C276EE0764A6557C7C70 /* sony.cpp in Sources */,
+				20C453302A7E731B48F6EE1C /* tiff.cpp in Sources */,
+				22C8430DCB80C5E66B06E1BB /* aspect_ratio.cpp in Sources */,
+				CA83C91CBBDD8A824F3A7CF7 /* dcraw_process.cpp in Sources */,
+				4FF8A6DF7A80169D1DF999C0 /* mem_image.cpp in Sources */,
+				C1CDD3064A505ED312264762 /* postprocessing_aux.cpp in Sources */,
+				D5486AEC0F602E57EFD572B8 /* postprocessing_utils.cpp in Sources */,
+				1634FF29532F8432A781193A /* postprocessing_utils_dcrdefs.cpp in Sources */,
+				BCC233E9E78D4229A0790DEE /* ext_preprocess.cpp in Sources */,
+				0AFCAD13161178B7910728B1 /* raw2image.cpp in Sources */,
+				2D30B6DBF425B01EEAC3D06C /* subtract_black.cpp in Sources */,
+				F4DEC58BE2A135CA9F183A31 /* cameralist.cpp in Sources */,
+				8E9A1A86D67F4F9CEE6AF9D7 /* colorconst.cpp in Sources */,
+				ED8A31764E00B1E6BCA67CD2 /* colordata.cpp in Sources */,
+				F5D67D10175530D33178DA8F /* wblists.cpp in Sources */,
+				9BF3AC5D1C39E88CE7146798 /* curves.cpp in Sources */,
+				0A7B7A14B61A260041D4275D /* decoder_info.cpp in Sources */,
+				EF24067419624577BEF4F6BD /* init_close_utils.cpp in Sources */,
+				E3947681FFC872731C0F99EB /* open.cpp in Sources */,
+				D2E2652D83884E5C1ADEB31A /* phaseone_processing.cpp in Sources */,
+				F887CE04AB56F4BCE3EC25C5 /* read_utils.cpp in Sources */,
+				258D1EEBEF101782CB5E2DCD /* thumb_utils.cpp in Sources */,
+				F1888A8DBA32754B534F9340 /* utils_dcraw.cpp in Sources */,
+				513A9E9455FB924823925979 /* utils_libraw.cpp in Sources */,
+				D1D48DADD8D6A1DD2E55B49C /* apply_profile.cpp in Sources */,
+				1B318A6FF47B77BCAD807698 /* file_write.cpp in Sources */,
+				7587AED3A77BA0CB9CB9DE3E /* tiff_writer.cpp in Sources */,
+				722945DE655D43D51FC6E11D /* x3f_parse_process.cpp in Sources */,
+				BDAC6F0DD842E648B09DFE25 /* x3f_utils_patched.cpp in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -450,10 +874,19 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"LIBRAW_NOTHREADS=1",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/LumaFilm/ThirdParty/LibRaw",
+				);
 				INFOPLIST_FILE = LumaFilm/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -467,6 +900,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "LumaFilm/LumaFilm-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -478,10 +912,19 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 20;
+				CURRENT_PROJECT_VERSION = 21;
 				ENABLE_PREVIEWS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"LIBRAW_NOTHREADS=1",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/LumaFilm/ThirdParty/LibRaw",
+				);
 				INFOPLIST_FILE = LumaFilm/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -495,6 +938,7 @@
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = "LumaFilm/LumaFilm-Bridging-Header.h";
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";

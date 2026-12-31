@@ -31,6 +31,9 @@ final class AppModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
 
     init(library: LUTLibrary = .shared, presets: PresetStore = .shared) {
+        // Resolve display gamut support once on the main thread; render queues
+        // only read the cached flag afterwards.
+        ColorSpaceResolver.prepareOnMain()
         self.library = library
         self.presets = presets
         self.camera = CameraModel()

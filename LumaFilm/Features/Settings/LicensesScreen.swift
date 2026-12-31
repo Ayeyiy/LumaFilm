@@ -17,7 +17,8 @@ struct LicensesScreen: View {
         [
             Document(id: 0, title: "GPLv3", resource: "LICENSE", fileExtension: "txt"),
             Document(id: 1, title: L("胶片 LUT 许可", "Film LUT licence"), resource: "SPEKTRAFILM_LICENSE", fileExtension: "txt"),
-            Document(id: 2, title: L("第三方声明", "Third-party notices"), resource: "ThirdPartyNotices", fileExtension: "txt"),
+            Document(id: 2, title: L("LibRaw (LGPL 2.1)", "LibRaw (LGPL 2.1)"), resource: "LIBRAW_LICENSE", fileExtension: "txt"),
+            Document(id: 3, title: L("第三方声明", "Third-party notices"), resource: "ThirdPartyNotices", fileExtension: "txt"),
         ]
     }
 

@@ -49,14 +49,30 @@ If you redistribute a derivative that incorporates SpektraCam code or assets,
 you must comply with GPLv3 and CC BY-SA 4.0 and keep runzeni's attribution.
 
 
-3. Apple frameworks
+3. LibRaw 0.21.4 — RAW image decoding library (optional decoder)
+----------------------------------------------------------------
+Project : https://www.libraw.org / https://github.com/LibRaw/LibRaw
+Version : 0.21.4 (vendored C++ sources under LumaFilm/ThirdParty/LibRaw)
+Licence : dual-licensed under GNU LGPL v2.1 or CDDL v1.0 (at your option)
+
+The Settings › RAW 解码器 › LibRAW option decodes RAW / DNG / ProRAW files with
+LibRaw's dcraw-style pipeline (camera white balance, camera colour matrix,
+demosaic, 16-bit sRGB output). LibRaw is built from the unmodified upstream
+0.21.4 sources; see LIBRAW_LICENSE.txt for the full LGPL v2.1 text and the
+LibRaw copyright notice. LibRaw itself incorporates code from dcraw.c by Dave
+Coffin, the DCB / FBDD demosaic code by Jacek Gozdz, the X3F library by Roland
+Karlsson and pieces of the Adobe DNG SDK (see the header of LIBRAW_LICENSE.txt).
+
+
+4. Apple frameworks
 -------------------
-LumaFilm uses only system frameworks shipped with iOS: SwiftUI, AVFoundation,
+LumaFilm uses system frameworks shipped with iOS: SwiftUI, AVFoundation,
 Core Image, Metal / MetalKit, Photos / PhotosUI, ImageIO, UniformTypeIdentifiers
-and CoreVideo. No third-party binary dependencies are linked.
+and CoreVideo. The only vendored third-party source is LibRaw (above); it is
+compiled into the app and no third-party binary dependencies are linked.
 
 
-4. Sample photographs used in documentation
+5. Sample photographs used in documentation
 -------------------------------------------
 The contact sheets and screenshots in docs/ and README.md were rendered from
 photographs served by Lorem Picsum (https://picsum.photos), which distributes

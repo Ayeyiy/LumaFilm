@@ -23,7 +23,7 @@ BUNDLE_ID = "com.lumafilm.app"
 DEPLOYMENT_TARGET = "17.0"
 SWIFT_VERSION = "5.0"
 MARKETING_VERSION = "1.0.10"
-BUILD_NUMBER = "20"
+BUILD_NUMBER = "21"
 PROJECT_FORMAT_VERSION = 56
 XCODE_COMPAT = "Xcode 14.0"
 TOOLS_VERSION = "1500"
@@ -40,6 +40,7 @@ ROOT_RESOURCE_FILES = [
     "Resources/LUTManifest.json",
     "Resources/PrivacyInfo.xcprivacy",
     "Resources/Licenses/LICENSE.txt",
+    "Resources/Licenses/LIBRAW_LICENSE.txt",
     "Resources/Licenses/SPEKTRAFILM_LICENSE.txt",
     "Resources/Licenses/ThirdPartyNotices.txt",
 ]
@@ -55,6 +56,14 @@ def file_type(path: str) -> str:
     name = path.rsplit("/", 1)[-1]
     if name.endswith(".swift"):
         return "sourcecode.swift"
+    if name.endswith(".mm"):
+        return "sourcecode.cpp.objcpp"
+    if name.endswith(".m"):
+        return "sourcecode.c.objc"
+    if name.endswith(".cpp"):
+        return "sourcecode.cpp.cpp"
+    if name.endswith(".c"):
+        return "sourcecode.c.c"
     if name.endswith(".json"):
         return "text.json"
     if name.endswith(".txt"):
@@ -80,6 +89,8 @@ def quote(value: str) -> str:
 class Project:
     def __init__(self) -> None:
         self.swift_files: list[str] = []
+        # Objective-C / Objective-C++ / C / C++ sources (vendored LibRaw + bridge).
+        self.other_sources: list[str] = []
         self.resource_files: list[str] = []   # relative to LumaFilm/
         self.folder_resources: list[str] = []
         self.other_files: list[str] = []      # shown in navigator, not built (Info.plist)
@@ -104,6 +115,8 @@ class Project:
                 if rel.startswith("Resources/"):
                     continue
                 self.swift_files.append(rel)
+            elif rel.endswith((".mm", ".m", ".cpp", ".c")):
+                self.other_sources.append(rel)
         for rel in ROOT_RESOURCE_FILES + FOLDER_RESOURCES:
             if not (app / rel).exists():
                 raise SystemExit(f"missing resource {app / rel}")
@@ -111,7 +124,7 @@ class Project:
         self.resource_files += [f for f in self.other_files if f != "Info.plist"]
 
         # Build directory tree for groups.
-        all_files = self.swift_files + self.resource_files + self.folder_resources
+        all_files = self.swift_files + self.other_sources + self.resource_files + self.folder_resources
         self.groups = {}
         self.group_files = {}
         for rel in all_files:
@@ -168,7 +181,7 @@ class Project:
 
         # PBXBuildFile
         a("/* Begin PBXBuildFile section */")
-        for rel in self.swift_files:
+        for rel in self.swift_files + self.other_sources:
             a(f"\t\t{self.build_id(rel)} /* {rel.rsplit('/', 1)[-1]} in Sources */ = {{isa = PBXBuildFile; fileRef = {self.file_id(rel)} /* {rel.rsplit('/', 1)[-1]} */; }};")
         for rel in self.resource_files + self.folder_resources:
             name = rel.rsplit("/", 1)[-1]
@@ -179,7 +192,7 @@ class Project:
         # PBXFileReference
         a("/* Begin PBXFileReference section */")
         a(f"\t\t{product_id} /* {PROJECT_NAME}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {PROJECT_NAME}.app; sourceTree = BUILT_PRODUCTS_DIR; }};")
-        for rel in self.swift_files + self.resource_files + self.folder_resources + self.other_files:
+        for rel in self.swift_files + self.other_sources + self.resource_files + self.folder_resources + self.other_files:
             name = rel.rsplit("/", 1)[-1]
             if rel in self.folder_resources:
                 a(f"\t\t{self.file_id(rel)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = folder; path = {quote(name)}; sourceTree = \"<group>\"; }};")
@@ -327,7 +340,7 @@ class Project:
         a("\t\t\tisa = PBXSourcesBuildPhase;")
         a("\t\t\tbuildActionMask = 2147483647;")
         a("\t\t\tfiles = (")
-        for rel in self.swift_files:
+        for rel in self.swift_files + self.other_sources:
             name = rel.rsplit("/", 1)[-1]
             a(f"\t\t\t\t{self.build_id(rel)} /* {name} in Sources */,")
         a("\t\t\t);")
@@ -390,6 +403,11 @@ class Project:
             "PRODUCT_NAME": "\"$(TARGET_NAME)\"",
             "SUPPORTED_PLATFORMS": "\"iphoneos iphonesimulator\"",
             "SUPPORTS_MACCATALYST": "NO",
+            # Bridging header + vendored LibRaw (C++) build settings.
+            "SWIFT_OBJC_BRIDGING_HEADER": "\"LumaFilm/LumaFilm-Bridging-Header.h\"",
+            "HEADER_SEARCH_PATHS": "(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"$(SRCROOT)/LumaFilm/ThirdParty/LibRaw\",\n\t\t\t\t)",
+            "GCC_PREPROCESSOR_DEFINITIONS": "(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"LIBRAW_NOTHREADS=1\",\n\t\t\t\t)",
+            "CLANG_CXX_LANGUAGE_STANDARD": "\"gnu++17\"",
             "SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD": "NO",
             "SWIFT_EMIT_LOC_STRINGS": "NO",
             "SWIFT_STRICT_CONCURRENCY": "minimal",
@@ -547,6 +565,7 @@ def main() -> int:
             print("out of date: " + ", ".join(stale))
             return 1
         print(f"Xcode project is up to date ({len(project.swift_files)} Swift files, "
+              f"{len(project.other_sources)} ObjC/C++ files, "
               f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder refs).")
         return 0
 
@@ -554,8 +573,8 @@ def main() -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
         print(f"wrote {path.relative_to(ROOT)}")
-    print(f"{len(project.swift_files)} Swift files, {len(project.resource_files)} resources, "
-          f"{len(project.folder_resources)} folder references")
+    print(f"{len(project.swift_files)} Swift files, {len(project.other_sources)} ObjC/C++ files, "
+          f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder references")
     return 0
 
 
