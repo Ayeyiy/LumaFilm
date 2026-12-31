@@ -57,10 +57,13 @@ enum FilmEdgeComposer {
     private static func layout(for gauge: FilmEdgeSettings.Gauge) -> Layout {
         switch gauge {
         case .film135:
-            return Layout(filmWidth: 35, frameShort: 24, frameLong: 36, sideMargin: 6, hasSprockets: true)
+            // 36 mm frame on a 38 mm pitch: only ~1 mm of film base beyond the
+            // frame on each side, as on a real strip.
+            return Layout(filmWidth: 35, frameShort: 24, frameLong: 36, sideMargin: 1.6, hasSprockets: true)
         case .film120:
-            // 120 roll film, 6 × 7 frame (~56 × 70 mm); no perforations.
-            return Layout(filmWidth: 68, frameShort: 56, frameLong: 70, sideMargin: 9, hasSprockets: false)
+            // 120 roll film, 6 × 7 frame (~56 × 70 mm); no perforations, a thin
+            // gap between frames.
+            return Layout(filmWidth: 68, frameShort: 56, frameLong: 70, sideMargin: 2.8, hasSprockets: false)
         }
     }
 
