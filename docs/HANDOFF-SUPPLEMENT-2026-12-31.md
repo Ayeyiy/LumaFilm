@@ -308,3 +308,48 @@ if let rendered = LUTRenderer.shared.apply(...) { return rendered }
 - §7 中「共享 command buffer 是第一嫌疑」已由真机 A/B 否定并撤回。
 - §8 的「先修 0% 强度持久化迁移」与本次 LUT 未解析根因无关；不要把它当当前阻塞优先项。
 - 当前活跃阻塞不是配色推测，而是取景 / 自检解析 cube 失败；必须先拿 `lastCubeLoadDiagnostic` 的真机原文。
+
+
+---
+
+## 13. v1.0.18：根因确认 —— `.cube` 数据行解析把 3 列当 4 列（2026-12-31 19:30）
+
+### 真凶
+
+`CubeLUT.swift` 的 `default:` 分支解析数据行时调用了 `Self.vector(tokens, line:)` —— 这个函数是给 `DOMAIN_MIN 0 0 0` / `DOMAIN_MAX 1 1 1` 这类「关键字 + 3 个数」的 4-token 行写的：`guard tokens.count >= 4`，然后读 `tokens[1] / tokens[2] / tokens[3]`。
+而 `.cube` 的数据行是 `R G B` **3 个 token**（`"0.000000 0.000000 0.000000".split()` → 3 个）。于是**第一行数据就 `throw invalidRow(1)`** → `CubeLUT(contentsOf:)` 抛错 → `LUTLibrary.cube(for:)` 返回 nil → **从 v1.0.2 到 v1.0.17，所有胶片 LUT 从未被应用过**。
+
+这解释了全部「诡异」现象：
+
+| 现象 | 解释 |
+|---|---|
+| v1.0.10→v1.0.17 连续 8 版「没有任何变化」 | LUT 一直加载失败，改的 LUT 域 / 工作空间 / Metal 通道全是没被执行到的代码 |
+| 诊断版 IMG_0750 `cube=未解析`、0/50/100% 都等于原片 | 同上 |
+| 「各胶片几乎无差别」（v1.0.7 起） | 同上，只剩 grain / halation / vignette 起作用 |
+| 暗房「一直是原图没有 LUT 效果」 | 同上 |
+| IPA 里确实有 `Payload/LumaFilm.app/LUTs/portra400.cube`（1,428,502 B） | 资源没问题，是解析器的问题 |
+| 离线 Python 参考一直正确 | Python 走的是 `Tools/lut_io.py`，不是 Swift 的 `CubeLUT` |
+
+（v1.0.17 版本里「线性工作空间被 gamma 解码」的推断、以及「Metal 通道回退」的推断，都不是这个问题的根因；它们只是在从未被执行的路径上折腾。）
+
+### 改动（`9ba1ca7`，**v1.0.18 / build 29**；CI run `52955233002` success；IPA 9,637,500 B，SHA-256 `7e76ee252d5c0f238cdd165b32f7d25d2305c93f856d30cefe32dba29a4f5baf`）
+
+1. `CubeLUT` 数据行按 3 列解析：`tokens[0..2]` 为 R/G/B（`DOMAIN_MIN/MAX` 仍用 `vector`）。
+2. `RenderPipeline.applyLUT` 改为 **CPU 三线性查表**（新增 `Core/Render/CPUColorLUT.swift`）：
+   `createCGImage(…, colorSpace: sRGB)` 取 8-bit sRGB 字节 → 逐像素三线性（红最快，与 `.cube` 定义 / `CubeLUT.sampleTable` / Python 参考同算法）→ 按强度 mix → sRGB 标记的 `CGImage` → `CIImage`。
+   不再走 `CIColorCube`、不再走 Metal 3D 纹理、不用 commandBuffer；查表失败时返回**原图**（绝不回退到线性域喂 cube 的旧路径）。多核 `concurrentPerform`。
+3. `RenderService.srgbContext`（CPU 查表用的 sRGB 输出 context）。
+4. `AppModel`：0% 强度迁移改为只做一次（`develop.intensityMigrationDone`）。
+5. 设置页：`胶片 LUT 通道：CPU sRGB 三线性查表（Metal 备用：…）` + 新增 `LUT 加载：…`（`LUTLibrary.lastCubeLoadDiagnostic`）。
+6. 过时注释修正（`RenderPipeline` 顶部、`ResolvedColorSpaces`、`makeContext`、`PreviewRenderer`）。
+
+### 离线复核
+
+按修正后的解析算法（3 列）+ 三线性在 `portra400.cube` 上复算灰阶 64/128/192 的红通道：**101 · 193 · 214** ✓，与自检期望一致。
+
+### 待真机验证（v1.0.18 / 29）
+
+- 设置 → 关于：`1.0.18 (29)`。
+- 设置 → 解码与色彩 → `LUT 加载：portra400.cube: loaded 33³`；自检 `cube=33³ 表红值 101·193·214`；`0%` = 原片、`50%` 介于、`100%` 提亮发灰。
+- 取景：套 Portra 400 后画面明显提亮、暗部发灰（不再压黑发红）；强度 0/25/50/75/100% 逐级变化；暗房点胶片即时生效。
+- 风险提示：CPU 查表在取景路径每帧要做一次 `createCGImage` 读回 + 全幅三线性（1280 长边），可能掉帧；先保正确性，若确认画面正确再考虑把 Metal 通道加回来。
