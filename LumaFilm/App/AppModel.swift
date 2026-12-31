@@ -58,6 +58,14 @@ final class AppModel: ObservableObject {
         if loaded.primaryLookID == nil, loaded.secondaryLookID == nil {
             loaded = .neutral
         }
+        // A persisted 0 % strength is almost always left over from testing the
+        // strength slider. Launching with the film look silently disabled
+        // looks like "the film effect does nothing / went black", so restore
+        // the look's default strength on launch (0 % still applies for the
+        // current session when set from the strength panel).
+        if let id = loaded.primaryLookID, loaded.primaryIntensity < 0.02 {
+            loaded.primaryIntensity = library.look(for: id)?.defaultIntensity ?? 1.0
+        }
         cameraSettings = loaded
 
         // Re-publish child model changes through the environment object so that

@@ -119,6 +119,23 @@ final class RenderService {
         return CIContext(options: options)
     }
 
+    /// Dedicated linear-light context used to bring RAW decoder output
+    /// (scene-referred linear values) to display-referred sRGB through the
+    /// standard linear → sRGB output encode.
+    private static let rawDisplayContext: CIContext = {
+        var options: [CIContextOption: Any] = [:]
+        if let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) {
+            options[.workingColorSpace] = linear
+        }
+        if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) {
+            options[.outputColorSpace] = sRGB
+        }
+        if let device = MTLCreateSystemDefaultDevice() {
+            return CIContext(mtlDevice: device, options: options)
+        }
+        return CIContext(options: options)
+    }()
+
     /// Dedicated linear-light context for `HDRFusion`, whose fuse kernel is
     /// written against linear scene radiance (`-2 EV × 4`, `+2 EV × 0.25`).
     private let hdrContext: CIContext = {
@@ -265,10 +282,41 @@ final class RenderService {
     }
 
     /// Apple Core Image RAW decoder (`CIRAWFilter`).
+    ///
+    /// Two things need care when the decoded image feeds the film pipeline:
+    ///
+    /// 1. `CIRAWFilter.outputImage` is **scene-referred linear light** (scene
+    ///    highlights can exceed 1.0), while the film pipeline runs in
+    ///    gamma-encoded sRGB and the `.cube` LUTs are baked sRGB → sRGB. The
+    ///    linear RAW output is therefore encoded to a display-referred sRGB
+    ///    image through a dedicated linear-light context. Without this step
+    ///    linear values would be interpreted as already sRGB-encoded — a very
+    ///    dark, red-shifted photo (the v1.0.11 device capture regression).
+    ///
+    /// 2. For Apple ProRAW (linear DNG with a `ProfileGainTableMap`,
+    ///    `isLocalToneMapSupported == true`) the default decode bakes a full
+    ///    display S-curve (`boostAmount = 1`) and the Smart-HDR local gain
+    ///    (`localToneMapAmount = 1`) into the image. A film print LUT then
+    ///    applies a *second* compression and shadows collapse to dead black.
+    ///    Calibrated for film-emulation LUTs: boost 0.35, local tone map 0.50,
+    ///    +0.35 EV linear exposure (cf. ProRAW film-LUT calibration: default
+    ///    1.0 / 1.0 raises deep-shadow clipping by ~75% before the LUT).
     static func decodeWithAppleRAW(_ data: Data, uti: String?) -> CIImage? {
         guard let filter = CIRAWFilter(imageData: data, identifierHint: uti) else { return nil }
         filter.isDraftModeEnabled = false
-        return filter.outputImage
+        if filter.isLocalToneMapSupported {
+            filter.boostAmount = 0.35
+            filter.localToneMapAmount = 0.5
+            filter.exposure = 0.35
+        }
+        guard let raw = filter.outputImage else { return nil }
+        let extent = raw.extent.integral
+        let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? ColorSpaceResolver.workingSpace
+        guard extent.width >= 1, extent.height >= 1,
+              let cg = rawDisplayContext.createCGImage(raw, from: extent, format: .RGBA8, colorSpace: sRGB) else {
+            return raw
+        }
+        return CIImage(cgImage: cg)
     }
 
     /// LibRaw 0.21.4 decoder (vendored C++ sources behind `LibRawBridge`).

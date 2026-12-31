@@ -325,7 +325,7 @@ struct CameraScreen: View {
                             Circle()
                                 .fill(Palette.amber)
                                 .frame(width: 6, height: 6)
-                            Text("\(library.title(for: id)) · \(Fmt.percent(settings.primaryIntensity))")
+                            Text(lookBadgeText(for: id))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(Palette.textPrimary)
                                 .lineLimit(1)
@@ -345,6 +345,17 @@ struct CameraScreen: View {
             Spacer()
         }
         .padding(12)
+    }
+
+    /// Badge in the viewfinder: "Film · 37%", or "Film · 0%（原片）" when the
+    /// strength is fully down, so a persisted 0 % is never mistaken for a
+    /// broken film look.
+    private func lookBadgeText(for id: String) -> String {
+        let title = library.title(for: id)
+        if settings.primaryIntensity <= 0.001 {
+            return "\(title) · 0% \(L("（原片）", "(original)"))"
+        }
+        return "\(title) · \(Fmt.percent(settings.primaryIntensity))"
     }
 
     // MARK: - Look strength
