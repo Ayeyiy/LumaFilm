@@ -21,6 +21,7 @@ final class LUTLibrary: ObservableObject, @unchecked Sendable {
     @Published private(set) var revision: Int = 0
     /// Non-nil when the bundled manifest failed to load.
     @Published private(set) var loadError: String?
+    private(set) var lastCubeLoadDiagnostic: String = ""
 
     private final class CubeBox {
         let lut: CubeLUT
@@ -182,7 +183,18 @@ final class LUTLibrary: ObservableObject, @unchecked Sendable {
     func cube(for id: String?) -> CubeLUT? {
         guard let id, !id.isEmpty else { return nil }
         if let cached = cache.object(forKey: id as NSString) { return cached.lut }
-        guard let url = fileURL(forLUTID: id), let parsed = try? CubeLUT(contentsOf: url) else { return nil }
+        guard let url = fileURL(forLUTID: id) else {
+            lastCubeLoadDiagnostic = "\(id): Bundle URL missing"
+            return nil
+        }
+        let parsed: CubeLUT
+        do {
+            parsed = try CubeLUT(contentsOf: url)
+        } catch {
+            lastCubeLoadDiagnostic = "\(url.lastPathComponent): \(error.localizedDescription)"
+            return nil
+        }
+        lastCubeLoadDiagnostic = "\(url.lastPathComponent): loaded \(parsed.size)³"
         cache.setObject(CubeBox(parsed), forKey: id as NSString, cost: parsed.rgbaData.count + parsed.rgb.count * 4)
         return parsed
     }

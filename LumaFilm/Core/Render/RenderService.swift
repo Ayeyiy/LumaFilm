@@ -121,7 +121,7 @@ final class RenderService {
             }.joined(separator: "·")
             results.append("cube=\(cube.size)³ 表红值 \(samples)")
         } else {
-            results.append("cube=未解析")
+            results.append("cube=未解析（\(LUTLibrary.shared.lastCubeLoadDiagnostic)）")
         }
         for strength in [0.0, 0.5, 1.0] {
             var look = LookSettings.neutral
