@@ -437,3 +437,28 @@ v1.0.23 修正：`LookSettings.filmExposureBias = -0.9` 只作用于 `RenderPipe
 产物：v1.0.24 IPA 9,644,001 B，SHA-256 `851ce38771317cd6769e959936fc2cd4d3f658cfa6b51f983433fe3da7bbd50b`，版本 1.0.24 (35)，`dist/LumaFilm.ipa` 已替换。
 
 真机待验证：虚拟多摄下的 0.5×–长焦无缝变焦、ProRAW/48MP/闪光/HDR、对焦、EV、前后摄切换；HDR 运动场景重影改善；取景帧率。若虚拟多摄有异常可回滚到 `1c23165`（独立物理镜头 + 单次 session 重配）。
+
+---
+
+## 19. v1.0.25（build 36，`7b38d9a`，run `52971616245` success）：主题 / 拍摄记录 / 拍照提速 / 48MP
+
+`v1.0.24` 真机反馈「变焦可用目前没发现问题」，另报「按钮点击失效要多点几次」「ProRAW 下 48MP 是灰的」。本轮一次性打包：
+
+| 项 | 改动 |
+|---|---|
+| 玻璃按钮点击 | `makeGlass` 不再调用 `Glass.interactive()`（iOS 26 的交互式玻璃会抢触摸，叠在其上的 SwiftUI Button 偶发吞点击）；`glassPill/Circle/RoundedRect` 三个分支加整块 `contentShape(Rectangle())`；EV ± 与强度 ± 的点击区 38 pt；`setPrimaryIntensity` 严格比较 |
+| ProRAW 48 MP | 虚拟多摄的 `activeFormat.supportedMaxPhotoDimensions` 只报 24 MP → `captureSpec()` 改为读物理主摄（`.builtInWideAngleCamera`）的 supported 列表，12/24/48 选项回来；`usableDimension()` 按 `currentPhysicalDevice()`（<0.95× 超广 / ≥ 长焦挡 长焦 / 其余主摄）各自 `supportedMaxPhotoDimensions` 校验，不支持则降级到该镜头最大档；新增 `physicalBackDevices()` 缓存 |
+| 拍照等待 | `isCapturing` 只在「按下快门 → 帧到位」为 true；冲洗（RAW 解码 → 全幅渲染 → 编码 → 相册）进后台**串行链** `enqueueDevelop`，新状态 `isDeveloping`（缩略图上小转圈）；`PhotoExporter.savePairToPhotoLibrary` 把成片 + 原片放进同一次 `performChanges` 提交；`CaptureProcessor.develop/developBracket` 增加 `rollID` 并在保存前 `RollArchive.write` |
+| 拍摄记录 roll | 新增 `Features/Camera/RollArchive.swift`：`Application Support/LumaFilm/Roll/` 存 `<id>.jpg`（成片缩到长边 1600）、`<id>-thumb.jpg`（150 px）、`roll.json`，上限 60 条（超出删最旧）；`CameraModel.roll: [RollItem]`（`developing/ready/failed`），`review(for:)` 按需读盘；`CameraScreen` 的快门左下角改为打开 `CaptureRollSheet`（两列 `LazyVGrid`，冲洗中显示「正在冲洗」占位、失败显示「冲洗失败」，点开成片详情 `CaptureReviewSheet` 标题改「成片」）；**只收录成片，原片/DNG 只在系统相册** |
+| 胶片条 | 只显示文字、去掉色块 swatch；按用户要求恢复液态玻璃（`glassPill`，选中 = 琥珀着色玻璃 + `onAccent` 字，未选 = 普通玻璃），条高 40；`LookSwatch` 仍用于暗房/胶片页 |
+| 米白主题 | `AppTheme`（`.dark` 暗房 / `.cream` 米白，`colorScheme`）+ `ThemeColors` 动态 `UIColor`；`Palette` 全部 token 改为动态色，新增 `onAccent`（强调色上的文字：暗房近黑 / 米白暖白）、`canvas`、`finderText/finderSecondary/finderFill/finderStroke`（取景器/照片上浮层固定浅字）；`ThemeChrome.apply()` 设置 `UITabBarAppearance`；`AppModel.theme` 持久化 `ui.theme`；`LumaFilmApp` 用 `app.theme.colorScheme` 设 `preferredColorScheme`；`RootView` 去掉固定 `.dark`；`Info.plist` 移除 `UIUserInterfaceStyle=Dark` 与 `UIStatusBarStyle`；`LaunchBackground` 加 light 变体（米白 `#F1E9D8`）；设置页新增「外观」卡（`themeCard` 带 `previewHexes` 色板预览）；全局把琥珀底上的 `Palette.ink` 前景换成 `Palette.onAccent`，取景器浮层文字换 `finderText/Secondary`，暗房画布用 `Palette.canvas` |
+
+**米白色值（取自 logo 截图采样）**：底 `#F1E9D8`、卡片 `#FAF5E9`、raised `#EAE1CD`、raisedHigh `#DFD4BD`、主文字 `#101519`、次文字 `#5B5448`、三级 `#8A8172`、强调（陶土橙）`#B9663F`、深强调 `#97502F`、点缀（雾蓝）`#6C99AC`、danger `#C0492F`、onAccent `#FBF6EC`；logo 原色：近黑 `#101519`、紫 `#4A4360`、陶土 `#B9663F`、桃 `#E8BA8A`、雾蓝 `#7AA3B5`、米白 `#ECE4D6`。
+
+产物：v1.0.25 IPA 9,730,940 B，SHA-256 `fca201b9f27635ca5bf3bd9116c2adf86388fd39c8b057abd209ad54bad1d2e0`，版本 1.0.25 (36)，`dist/LumaFilm.ipa` 已替换；解包含 13 枚 LUT、`default.metallib`、`RollArchive` / `CaptureRollSheet` / `AppTheme` / `正在冲洗` / `米白` / `onAccent` / `virtualLenses` / `CPUColorLUT`。
+
+真机待验证：
+- 设置 → 关于 `1.0.25 (36)`；设置 → 外观切「米白」→ 全部页面 + 底栏 + 状态栏变米白，切回「暗房」恢复，重启保持；玻璃按钮（格式面板 / 强度 chips / EV ± / 胶片条 / 外观卡）外观不变且一击即中。
+- 相机：ProRAW 48 MP 在 1× / 0.5× / 长焦位可选并出 48 MP（若某镜头不行会降级到其最大档；若 `AVCapturePhotoSettings` 在虚拟设备下直接报错，把报错文字发来，预案是「虚拟设备以自身 activeFormat 最大档为准」）；连按快门不再等冲洗；缩略图小转圈 → 冲洗完成更新；拍摄记录两列网格、冲洗中「正在冲洗」、点开成片 / 分享、不出现原片、重启保留（上限 60）。
+- 已知风险：`UIUserInterfaceStyle` 移除后深色主题由 `preferredColorScheme` 驱动；若个别系统控件/键盘在暗房主题下色彩不对再调。取景器内浮层（徽章、变焦圆、缩略图转圈）刻意固定浅字，不随米白主题变深。
+

@@ -93,7 +93,9 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：下载 `LumaFilm.ipa` → 连手机并信任 → 打开 iloader → 登录 Apple ID（密码 + 双重认证）→「导入 IPA」选 `LumaFilm.ipa` → 安装。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布 [`v1.0.23`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.23)（build 34）。
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布 [`v1.0.25`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.25)（build 36）。
+
+**v1.0.25 要点**：新增**米白主题**（设置 → 外观，配色取自 LumaFilm 标志：米白底 `#F1E9D8` + 陶土橙 `#B9663F` + 雾蓝 `#6C99AC`，可切回「暗房」深色）；快门左下角改为**拍摄记录**（只收录冲洗后的成片，两列网格，冲洗中显示「正在冲洗」，原片只在系统相册）；拍照等待大幅缩短（传感器出帧后快门即解锁，冲洗在后台串行执行，成片与原片一次写入相册）；虚拟多摄下恢复 ProRAW **48 MP** 选项（按当前物理镜头自动降级到其支持的最大档）；玻璃按钮去掉系统交互抢占（点击不再时灵时不灵）；胶片条改为纯文字液态玻璃胶囊。
 
 **v1.0.23 要点**：修复 `.cube` 解析——数据行 `R G B` 只有 3 列，解析器却按 4 列（`DOMAIN_MIN 0 0 0` 的写法）去读，导致从 v1.0.2 到 v1.0.17 所有胶片 LUT 其实**从未被加载**（这也是那段时间反复改 LUT 色彩空间 / Metal 通道却「没有任何变化」的原因）。现在 LUT 查表由 `Core/Render/CPUColorLUT.swift` 在 **sRGB 编码域**用 CPU 三线性完成（与 `.cube` 定义、离线 Python 参考逐值一致，不经过 Core Image 的色彩管理）；印相 LUT 会把中间灰提亮约 1 档（Portra 400：sRGB 128 → ≈193），所以套胶片时默认带 **−0.9 EV** 曝光补偿（只作用于有 LUT 且强度 > 0 的路径，0% 仍是原片）；胶片质感（颗粒 / 光晕 / 暗角）改为暗房手动开启。同时包含：ProRAW 线性→sRGB 解码、强度逐级混合、色板胶片条、HDR 开关、RAW 解码器（自动 / LibRaw / Apple）与色彩空间（自动 / sRGB / Display P3）设置。
 
