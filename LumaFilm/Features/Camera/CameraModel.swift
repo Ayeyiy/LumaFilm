@@ -291,7 +291,7 @@ final class CameraModel: NSObject, ObservableObject {
         let spec = captureSpec()
         return LensState(
             lenses: list,
-            selectedID: activeDevice?.uniqueID,
+            selectedID: activeLens?.id ?? activeDevice?.uniqueID,
             position: position,
             maxZoom: stops.last ?? 1.0,
             zoomStops: stops,
@@ -437,12 +437,24 @@ final class CameraModel: NSObject, ObservableObject {
     /// run on `sessionQueue` outside a configuration block; the device's
     /// `activeFormat` settles when a configuration is committed, so this is
     /// called after every commit and only reconfigures when the value changed.
+    /// Applies the active format's largest RAW bucket to the photo output.
+    /// The caller must already be inside a `beginConfiguration()` /
+    /// `commitConfiguration()` block — used by the lens swap and the ProRAW
+    /// re-enable so a switch costs a single session reconfiguration instead
+    /// of one per settings change.
+    private func applyPhotoOutputMaxDimensions() {
+        guard let desired = captureSpec().raw else { return }
+        let current = photoOutput.maxPhotoDimensions
+        if current.width == desired.width, current.height == desired.height { return }
+        photoOutput.maxPhotoDimensions = desired
+    }
+
     private func syncPhotoOutputMaxDimensions() {
         guard let desired = captureSpec().raw else { return }
         let current = photoOutput.maxPhotoDimensions
         if current.width == desired.width, current.height == desired.height { return }
         session.beginConfiguration()
-        photoOutput.maxPhotoDimensions = desired
+        applyPhotoOutputMaxDimensions()
         configureVideoConnection()
         configurePhotoConnection()
         session.commitConfiguration()
@@ -480,8 +492,11 @@ final class CameraModel: NSObject, ObservableObject {
         sessionQueue.asyncAfter(deadline: .now() + (retries == 2 ? 0.25 : 0.75)) { [weak self] in
             guard let self else { return }
             if !self.photoOutput.isAppleProRAWEnabled, self.photoOutput.isAppleProRAWSupported {
+                // One configuration block for both changes: enable ProRAW and
+                // raise the photo output's resolution ceiling together.
                 self.session.beginConfiguration()
                 self.photoOutput.isAppleProRAWEnabled = true
+                self.applyPhotoOutputMaxDimensions()
                 self.configureVideoConnection()
                 self.configurePhotoConnection()
                 self.session.commitConfiguration()
@@ -524,7 +539,7 @@ final class CameraModel: NSObject, ObservableObject {
             chosen = lens
             activeLens = lens
             availableLenses = candidates
-            availableStops = Self.zoomStops(for: candidates, position: chosen.position)
+            availableStops = Self.cappedStops(Self.zoomStops(for: candidates, position: chosen.position), for: chosen)
 
             videoOutput.alwaysDiscardsLateVideoFrames = true
             // Ask AVFoundation for preview-sized buffers (about screen size)
@@ -573,7 +588,7 @@ final class CameraModel: NSObject, ObservableObject {
 
         // Everything below runs after the configuration is committed.
         configureConnections(position: chosen.position)
-        applyDeviceDefaults(chosen.device, zoom: 1.0)
+        applyDeviceDefaults(chosen.device, zoom: Self.rawZoom(forDisplay: 1.0, lens: chosen))
         syncPhotoOutputMaxDimensions()
         let state = currentStateSnapshot()
         DispatchQueue.main.async { [weak self] in
@@ -693,6 +708,18 @@ final class CameraModel: NSObject, ObservableObject {
     // MARK: - Lens discovery
 
     static func discoverLenses(position: AVCaptureDevice.Position) -> [CameraLens] {
+        // Back camera: prefer ONE virtual multi-camera device (triple / dual-wide
+        // / dual). Its `videoZoomFactor` spans 0.5×…telephoto and the system
+        // switches the physical lenses internally as the factor crosses the
+        // switch-over points, so zooming never reconfigures the capture session
+        // — the same approach as the system camera app. Every stop below is a
+        // `CameraLens` that shares that single device.
+        if position == .back, let virtual = virtualBackDevice() {
+            let lenses = virtualLenses(for: virtual)
+            if !lenses.isEmpty { return lenses }
+        }
+        // Front camera (or a single-lens back camera): one physical device,
+        // exactly as before.
         let types: [AVCaptureDevice.DeviceType] = position == .front
             ? [.builtInWideAngleCamera]
             : [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
@@ -730,6 +757,100 @@ final class CameraModel: NSObject, ObservableObject {
         }
         lenses.sort { $0.displayFactor < $1.displayFactor }
         return lenses
+    }
+
+    /// The back camera's virtual multi-camera, in order of preference:
+    /// triple (ultra-wide + wide + tele), dual-wide (ultra-wide + wide),
+    /// dual (wide + tele), then the plain wide-angle on single-lens devices.
+    private static func virtualBackDevice() -> AVCaptureDevice? {
+        let types: [AVCaptureDevice.DeviceType] = [
+            .builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera,
+        ]
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: types, mediaType: .video, position: .back
+        )
+        for type in types {
+            if let device = discovery.devices.first(where: { $0.deviceType == type }) {
+                return device
+            }
+        }
+        return nil
+    }
+
+    /// Display-equivalent zoom stops that one virtual device exposes.
+    ///
+    /// Only the physical stop values are produced (base / 1× / telephoto);
+    /// `zoomStops(for:position:)` adds the 2× main crop and the 2× tele crop on
+    /// top, exactly as it did for the separate physical lenses.
+    private static func virtualLenses(for device: AVCaptureDevice) -> [CameraLens] {
+        let base = baseDisplayZoom(for: device)
+        let physical = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera],
+            mediaType: .video, position: .back
+        ).devices
+        let wide = physical.first(where: { $0.deviceType == .builtInWideAngleCamera }) ?? physical.first
+        let wideFOV = Double(wide?.activeFormat.videoFieldOfView ?? 0)
+
+        var factors: Set<Double> = [base, 1.0]
+        for lens in physical where lens.deviceType == .builtInTelephotoCamera {
+            let fov = Double(lens.activeFormat.videoFieldOfView)
+            var factor = 2.0
+            if fov > 1, wideFOV > 1 {
+                let halfWide = tan(wideFOV * .pi / 360)
+                let halfLens = tan(fov * .pi / 360)
+                if halfLens > 0.001 { factor = snapFactor(halfWide / halfLens) }
+            }
+            if factor >= 1.9 { factors.insert(factor) }
+        }
+        return factors.sorted().map { factor in
+            CameraLens(
+                id: "\(device.uniqueID)#\(factor)",
+                deviceType: device.deviceType,
+                position: device.position,
+                displayName: device.localizedName,
+                displayFactor: factor,
+                device: device
+            )
+        }
+    }
+
+    /// Drops stops the device cannot reach: a virtual camera's
+    /// `maxAvailableVideoZoomFactor` can top out below the nominal top stop
+    /// (e.g. a 15× raw limit = 7.5× on a 0.5×-based triple camera), and a stop
+    /// above the device limit would never be reachable.
+    private static func cappedStops(_ stops: [Double], for lens: CameraLens) -> [Double] {
+        let maxDisplay = Double(lens.device.maxAvailableVideoZoomFactor) * baseDisplayZoom(for: lens.device)
+        let filtered = stops.filter { $0 <= maxDisplay + 0.01 }
+        return filtered.isEmpty ? stops : filtered
+    }
+
+    /// Display-equivalent zoom of a device's widest lens. A virtual camera's
+    /// `videoZoomFactor` is expressed relative to its widest constituent:
+    /// 1.0 = 0.5× for the triple / dual-wide cameras, 1.0 = 1× for the dual
+    /// camera and a plain wide-angle lens.
+    static func baseDisplayZoom(for device: AVCaptureDevice) -> Double {
+        switch device.deviceType {
+        case .builtInTripleCamera, .builtInDualWideCamera: return 0.5
+        default: return 1.0
+        }
+    }
+
+    static func isVirtualCamera(_ device: AVCaptureDevice) -> Bool {
+        switch device.deviceType {
+        case .builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera: return true
+        default: return false
+        }
+    }
+
+    /// Converts a display-equivalent zoom (0.5 = ultra-wide … 1 = main …) into
+    /// the device's raw `videoZoomFactor`: virtual cameras are relative to
+    /// their widest constituent, physical lenses relative to their own field
+    /// of view.
+    static func rawZoom(forDisplay display: Double, lens: CameraLens) -> Double {
+        if isVirtualCamera(lens.device) {
+            return display / max(baseDisplayZoom(for: lens.device), 0.01)
+        }
+        return max(1.0, display / max(lens.displayFactor, 0.01))
     }
 
     /// Rounds a computed focal ratio to a familiar camera-badge value.
@@ -826,7 +947,7 @@ final class CameraModel: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self else { return }
             let lenses = list ?? Self.discoverLenses(position: lens.position)
-            let stops = Self.zoomStops(for: lenses, position: lens.position)
+            let stops = Self.cappedStops(Self.zoomStops(for: lenses, position: lens.position), for: lens)
             self.availableLenses = lenses
             self.availableStops = stops
             self.clearPendingZoom()
@@ -858,7 +979,12 @@ final class CameraModel: NSObject, ObservableObject {
         do {
             try swapInput(to: lens.device)
             // A swapped input gets fresh connections at commit; assert the
-            // orientation inside the block and again after it.
+            // orientation inside the block and again after it. The new lens
+            // may offer different resolution buckets (48 MP main vs 12 MP
+            // tele), so sync the photo output's ceiling in this same block —
+            // a second begin/commit after the swap used to double the switch
+            // latency.
+            applyPhotoOutputMaxDimensions()
             configureVideoConnection()
             configurePhotoConnection()
         } catch {
@@ -870,11 +996,12 @@ final class CameraModel: NSObject, ObservableObject {
         }
         session.commitConfiguration()
         activeLens = lens
-        // The new lens may offer different resolution buckets (e.g. 48 MP main
-        // vs 12 MP tele on a 16 Pro); resync the photo output's ceiling.
+        // The ceiling was synced inside the block above; this just republishes
+        // the per-lens capture spec (the sync becomes a no-op unless the
+        // active format settled to something else after the commit).
         refreshCaptureSpec()
         configureConnections(position: lens.position)
-        applyDeviceDefaults(lens.device, zoom: zoom)
+        applyDeviceDefaults(lens.device, zoom: zoom.map { Self.rawZoom(forDisplay: $0, lens: lens) })
         return true
     }
 
@@ -935,31 +1062,43 @@ final class CameraModel: NSObject, ObservableObject {
         guard let low = stops.first, let high = stops.last else { return }
         let target = min(max(request.target, low), high)
         guard let lens = Self.lens(forZoom: target, in: availableLenses, current: activeLens, snap: request.snapLens) else { return }
-        let deviceZoom = max(1.0, target / max(lens.displayFactor, 0.01))
 
-        if lens.id != activeLens?.id {
-            guard reconfigureInput(to: lens, zoom: deviceZoom) else { return }
-            publish {
-                self.selectedLensID = lens.id
-                self.supportsProRAW = self.proRAWFormat() != nil
+        // Same capture device: all it takes is a new `videoZoomFactor`. On a
+        // virtual multi-camera the system swaps the physical lens internally
+        // at its own switch-over points, so crossing 0.5× / 1× / telephoto
+        // costs no session reconfiguration — that is what makes the zoom feel
+        // seamless.
+        if let device = activeDevice, device.uniqueID == lens.device.uniqueID {
+            if lens.id != activeLens?.id {
+                activeLens = lens
+                publish { self.selectedLensID = lens.id }
             }
-            // ProRAW availability can change with the lens; re-check once the
-            // new input has had a moment to settle.
-            refreshProRAWSupport()
+            applyZoomStep(to: device, rawZoom: Self.rawZoom(forDisplay: target, lens: lens), snap: request.snapLens)
             return
         }
 
-        guard let device = activeDevice, let _ = try? device.lockForConfiguration() else { return }
+        // A different capture device (front ↔ back, or a single-lens phone):
+        // the input has to be swapped, which does reconfigure the session.
+        guard reconfigureInput(to: lens, zoom: target) else { return }
+        publish {
+            self.selectedLensID = lens.id
+            self.supportsProRAW = self.proRAWFormat() != nil
+        }
+        // ProRAW availability can change with the device; re-check once the
+        // new input has had a moment to settle.
+        refreshProRAWSupport()
+    }
+
+    /// Locks `device` and applies `rawZoom` (a `videoZoomFactor`). Fixed-stop
+    /// taps ease in over ~0.15 s with `ramp`; scrub steps write directly.
+    private func applyZoomStep(to device: AVCaptureDevice, rawZoom: Double, snap: Bool) {
+        guard let _ = try? device.lockForConfiguration() else { return }
         defer { device.unlockForConfiguration() }
         let upper = Double(device.maxAvailableVideoZoomFactor)
         let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
-        let clamped = CGFloat(min(max(deviceZoom, lower), upper))
+        let clamped = CGFloat(min(max(rawZoom, lower), upper))
         let current = device.videoZoomFactor
-        if request.snapLens {
-            // Fixed-stop taps ease into the new framing in ~0.15 s. A hard
-            // `videoZoomFactor` jump makes the sensor re-settle exposure and
-            // readout in one frame, which is what read as a hitch when
-            // hopping between 1× and 2× on the same main lens.
+        if snap {
             guard abs(clamped - current) > 0.005 else { return }
             let duration: Float = 0.15
             let delta = Float(abs(clamped - current))

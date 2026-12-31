@@ -48,30 +48,26 @@ enum CPUColorLUT {
         ))
         let rect = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
         guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        guard let rendered = context.createCGImage(normalized, from: rect, format: .RGBA8, colorSpace: sRGB) else {
-            return nil
-        }
 
-        // Re-draw into a bitmap with an explicit RGBA byte order so the byte
-        // layout below is guaranteed (not inferred from CIFormat).
+        // One render straight into our buffer: `render(_:toBitmap:…)` with
+        // `CIFormat.RGBA8` writes R,G,B,A bytes (Core Image does the
+        // linear -> sRGB encode into `sRGB`). This replaces the former
+        // `createCGImage` + `CGContext.draw` round trip — two fewer full-frame
+        // copies/allocations on every live-viewfinder frame.
         let bytesPerRow = width * 4
         let total = bytesPerRow * height
         var source = [UInt8](repeating: 0, count: total)
-        let drawn: Bool = source.withUnsafeMutableBytes { raw -> Bool in
-            guard let base = raw.baseAddress,
-                  let ctx = CGContext(
-                    data: base,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: bytesPerRow,
-                    space: sRGB,
-                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-                  ) else { return false }
-            ctx.draw(rendered, in: rect)
-            return true
+        source.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            context.render(
+                normalized,
+                toBitmap: base,
+                rowBytes: bytesPerRow,
+                bounds: rect,
+                format: .RGBA8,
+                colorSpace: sRGB
+            )
         }
-        guard drawn else { return nil }
 
         let n = cube.size
         let table = cube.rgb

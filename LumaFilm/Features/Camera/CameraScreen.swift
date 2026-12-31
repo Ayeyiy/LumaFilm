@@ -335,7 +335,9 @@ struct CameraScreen: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .glassPill(interactive: true, fallbackFill: Color.black.opacity(0.5), fallbackStroke: false)
+                        // No Liquid Glass over the viewfinder: glass refracts
+                        // the live preview at its edges. Opaque capsule instead.
+                        .solidPill(fill: Color.black.opacity(0.52), stroke: Color.white.opacity(0.10))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(L("调整风格强度", "Adjust look strength")))
@@ -463,6 +465,7 @@ struct CameraScreen: View {
                     interactive: true,
                     fallbackFill: active ? Palette.amber : Palette.raised
                 )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -474,6 +477,10 @@ struct CameraScreen: View {
                 .foregroundStyle(Palette.textPrimary)
                 .frame(width: 30, height: 30)
                 .glassCircle()
+                // Larger hit area than the drawn disc, so a slightly off tap
+                // still registers.
+                .frame(width: 38, height: 38)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -587,6 +594,8 @@ struct CameraScreen: View {
                     .foregroundStyle(Palette.textPrimary)
                     .frame(width: 28, height: 28)
                     .glassCircle()
+                    .frame(width: 38, height: 38)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
@@ -607,6 +616,8 @@ struct CameraScreen: View {
                     .foregroundStyle(Palette.textPrimary)
                     .frame(width: 28, height: 28)
                     .glassCircle()
+                    .frame(width: 38, height: 38)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 

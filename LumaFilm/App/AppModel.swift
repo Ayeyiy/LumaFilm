@@ -144,7 +144,7 @@ final class AppModel: ObservableObject {
     func setPrimaryIntensity(_ value: Double) {
         guard cameraSettings.primaryLookID != nil else { return }
         let clamped = min(max(value, 0), 1)
-        guard abs(cameraSettings.primaryIntensity - clamped) > 0.0005 else { return }
+        guard cameraSettings.primaryIntensity != clamped else { return }
         var next = cameraSettings
         next.primaryIntensity = clamped
         cameraSettings = next

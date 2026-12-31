@@ -299,6 +299,8 @@ struct FocusReticle: View {
 /// mapping stays aligned for any stop list (two stops on the front camera,
 /// 0.5–8×, or a 5× telephoto with unequal log gaps).
 private struct ZoomStopScale {
+    /// Diameter of one zoom stop circle (system-camera style).
+    static let diameter: CGFloat = 38
     static let spacing: CGFloat = 8
 
     let logStops: [Double]
@@ -309,12 +311,13 @@ private struct ZoomStopScale {
     init(stops: [Double], width: Double) {
         let logs = stops.map { log2(max($0, 0.0001)) }
         let count = stops.count
+        let d = Double(Self.diameter)
         let spacing = Double(Self.spacing)
-        let usable = width - spacing * Double(max(count - 1, 0))
-        let pill = max(usable / Double(max(count, 1)), 1)
-        let pitch = pill + spacing
+        let total = d * Double(count) + spacing * Double(max(count - 1, 0))
+        let start = max(0, (width - total) / 2) + d / 2
+        let pitch = d + spacing
         self.logStops = logs
-        self.centers = (0..<count).map { pill / 2 + Double($0) * pitch }
+        self.centers = (0..<count).map { start + Double($0) * pitch }
         self.minLog = logs.first ?? 0
         self.maxLog = logs.last ?? 0
     }
@@ -362,49 +365,37 @@ struct ZoomControl: View {
     /// re-anchors even if the previous gesture was cancelled without onEnded.
     @State private var scrubStartX: Double?
 
-    /// `zoom` is stored at 0.01× resolution and stops are one-decimal values,
-    /// so exact equality marks "on a stop" — the same condition under which
-    /// the readout text equals the pill label.
     private var activeStop: Double? {
         stops.first { abs($0 - zoom) < 0.005 }
     }
 
     private var isScrubbing: Bool { scrubLog != nil }
 
-    private var showsReadout: Bool {
-        isScrubbing || activeStop == nil
+    /// The circle that is highlighted and carries the live readout: the exact
+    /// stop when resting on one, otherwise the nearest stop — the system
+    /// camera's zoom dial behaves the same way while the zoom sits between
+    /// two fixed stops.
+    private var highlightedStop: Double? {
+        if let activeStop { return activeStop }
+        guard !stops.isEmpty else { return nil }
+        let current = log2(max(zoom, 0.0001))
+        return stops.min { abs(log2($0) - current) < abs(log2($1) - current) }
     }
+
+    /// Between stops (or mid-scrub) the highlighted circle shows the live
+    /// value instead of its own stop label.
+    private var showsLiveValue: Bool { isScrubbing || activeStop == nil }
 
     var body: some View {
-        VStack(spacing: 6) {
-            // Fixed-height slot: showing the live value while scrubbing must
-            // never push the stop row around under the user's finger.
-            Text(Fmt.zoomLive(zoom))
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(Palette.amber)
-                .padding(.horizontal, 9)
-                .frame(height: 22)
-                .glassPill(interactive: false, fallbackFill: Color.black.opacity(0.55), fallbackStroke: false)
-                .opacity(showsReadout ? 1 : 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            stopRow
-                .frame(height: 30)
-        }
-        .frame(maxWidth: 310)
-        .animation(.easeOut(duration: 0.16), value: activeStop)
-        .animation(.easeOut(duration: 0.12), value: showsReadout)
+        stopRow
+            .frame(height: ZoomStopScale.diameter)
+            .animation(.easeOut(duration: 0.14), value: highlightedStop)
     }
 
-    @ViewBuilder
+    /// No Liquid Glass here: the zoom circles sit inside the viewfinder, and
+    /// the glass lens effect refracts the live preview at their edges.
     private var stopRow: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) {
-                rowContent
-            }
-        } else {
-            rowContent
-        }
+        rowContent
     }
 
     private var rowContent: some View {
@@ -421,21 +412,32 @@ struct ZoomControl: View {
         }
     }
 
+    /// One round stop button, like the system camera's zoom dial: the
+    /// selected circle is solid amber with dark text, the others are
+    /// translucent black with light text. When zooming between stops the
+    /// nearest circle turns into the live value ("1.8×") and is highlighted.
     private func stopButton(_ stop: Double) -> some View {
-        let selected = abs(stop - zoom) < 0.005
+        let highlighted = highlightedStop == stop
+        let label = (highlighted && showsLiveValue) ? Fmt.zoom(zoom) : Fmt.zoom(stop)
         return Button {
             onSelect(stop)
         } label: {
-            Text(Fmt.zoom(stop))
+            Text(label)
                 .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(selected ? Palette.ink : Palette.textPrimary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 30)
-                .glassPill(
-                    tint: selected ? Palette.amber : nil,
-                    fallbackFill: Color.black.opacity(0.55),
-                    fallbackStroke: !selected
+                .foregroundStyle(highlighted ? Palette.ink : Palette.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .frame(width: ZoomStopScale.diameter, height: ZoomStopScale.diameter)
+                .background(
+                    Circle().fill(highlighted ? Palette.amber : Color.black.opacity(0.52))
                 )
+                .overlay(
+                    Circle().strokeBorder(
+                        highlighted ? Color.clear : Color.white.opacity(0.14),
+                        lineWidth: 1
+                    )
+                )
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(L("变焦 \(Fmt.zoom(stop))", "Zoom \(Fmt.zoom(stop))")))

@@ -125,6 +125,36 @@ extension View {
     }
 }
 
+extension View {
+    /// Opaque capsule control surface with **no** Liquid Glass. Used for
+    /// controls that sit on or over the live viewfinder, where the system
+    /// glass refracts / blurs the preview at its edges.
+    func solidPill(fill: Color, stroke: Color? = nil) -> some View {
+        self
+            .background(Capsule().fill(fill))
+            .overlay(Capsule().strokeBorder(stroke ?? Color.clear, lineWidth: 1))
+    }
+
+    /// Opaque circular control surface, no Liquid Glass.
+    func solidCircle(fill: Color, stroke: Color? = nil) -> some View {
+        self
+            .background(Circle().fill(fill))
+            .overlay(Circle().strokeBorder(stroke ?? Color.clear, lineWidth: 1))
+    }
+
+    /// Opaque rounded-rectangle surface, no Liquid Glass.
+    func solidRoundedRect(cornerRadius: CGFloat, fill: Color, stroke: Color? = nil) -> some View {
+        self
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(fill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(stroke ?? Color.clear, lineWidth: 1)
+            )
+    }
+}
+
 /// Builds the Liquid Glass style used by `glassPill` / `glassCircle`.
 @available(iOS 26.0, *)
 private func makeGlass(tint: Color?, interactive: Bool) -> Glass {
