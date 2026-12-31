@@ -198,6 +198,35 @@ struct CubeLUT: Sendable, Equatable {
         self.rgbaData = packed
     }
 
+    /// Builds a cube directly from a normalised RGB table on the unit domain
+    /// (red varying fastest). Used when a loaded LUT is re-baked for a
+    /// different colour domain (`CubeLUT.adapted(for:)`).
+    init(size: Int, title: String?, table: [Float]) {
+        let count = size * size * size
+        let rgb: [Float]
+        if table.count == count * 3 {
+            rgb = table
+        } else {
+            rgb = [Float](repeating: 0, count: count * 3)
+        }
+        var rgba = [Float](repeating: 1, count: count * 4)
+        for i in 0..<count {
+            rgba[i * 4] = min(max(rgb[i * 3], 0), 1)
+            rgba[i * 4 + 1] = min(max(rgb[i * 3 + 1], 0), 1)
+            rgba[i * 4 + 2] = min(max(rgb[i * 3 + 2], 0), 1)
+            rgba[i * 4 + 3] = 1
+        }
+        let packed: Data = rgba.withUnsafeBufferPointer { buffer -> Data in
+            Data(buffer: buffer)
+        }
+        self.size = size
+        self.title = title
+        self.domainMin = SIMD3<Float>(0, 0, 0)
+        self.domainMax = SIMD3<Float>(1, 1, 1)
+        self.rgb = rgb
+        self.rgbaData = packed
+    }
+
     /// Loads and parses a `.cube` file from disk.
     init(contentsOf url: URL) throws {
         let values = try url.resourceValues(forKeys: [.fileSizeKey])

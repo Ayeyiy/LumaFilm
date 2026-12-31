@@ -283,32 +283,20 @@ final class RenderService {
 
     /// Apple Core Image RAW decoder (`CIRAWFilter`).
     ///
-    /// Two things need care when the decoded image feeds the film pipeline:
+    /// `CIRAWFilter.outputImage` is **scene-referred linear light** (scene
+    /// highlights can exceed 1.0), while the film pipeline runs on
+    /// gamma-encoded sRGB values. The linear RAW output is therefore encoded to
+    /// a display-referred sRGB image through a dedicated linear-light context
+    /// before it enters the pipeline. Without this step linear values would be
+    /// interpreted as already sRGB-encoded — a very dark, red-shifted photo.
     ///
-    /// 1. `CIRAWFilter.outputImage` is **scene-referred linear light** (scene
-    ///    highlights can exceed 1.0), while the film pipeline runs in
-    ///    gamma-encoded sRGB and the `.cube` LUTs are baked sRGB → sRGB. The
-    ///    linear RAW output is therefore encoded to a display-referred sRGB
-    ///    image through a dedicated linear-light context. Without this step
-    ///    linear values would be interpreted as already sRGB-encoded — a very
-    ///    dark, red-shifted photo (the v1.0.11 device capture regression).
-    ///
-    /// 2. For Apple ProRAW (linear DNG with a `ProfileGainTableMap`,
-    ///    `isLocalToneMapSupported == true`) the default decode bakes a full
-    ///    display S-curve (`boostAmount = 1`) and the Smart-HDR local gain
-    ///    (`localToneMapAmount = 1`) into the image. A film print LUT then
-    ///    applies a *second* compression and shadows collapse to dead black.
-    ///    Calibrated for film-emulation LUTs: boost 0.35, local tone map 0.50,
-    ///    +0.35 EV linear exposure (cf. ProRAW film-LUT calibration: default
-    ///    1.0 / 1.0 raises deep-shadow clipping by ~75% before the LUT).
+    /// All other tone parameters (`boostAmount`, `localToneMapAmount`,
+    /// `exposure`) are left at the system defaults so that the decoded base
+    /// matches what the Photos app shows — including at strength 0 %, where
+    /// the render must equal the normal original photo.
     static func decodeWithAppleRAW(_ data: Data, uti: String?) -> CIImage? {
         guard let filter = CIRAWFilter(imageData: data, identifierHint: uti) else { return nil }
         filter.isDraftModeEnabled = false
-        if filter.isLocalToneMapSupported {
-            filter.boostAmount = 0.35
-            filter.localToneMapAmount = 0.5
-            filter.exposure = 0.35
-        }
         guard let raw = filter.outputImage else { return nil }
         let extent = raw.extent.integral
         let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? ColorSpaceResolver.workingSpace

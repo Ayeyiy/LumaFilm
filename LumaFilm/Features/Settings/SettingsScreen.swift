@@ -190,6 +190,11 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Text(L("胶片查表探测：\(LUTDomainProbe.current.detail)",
+                           "Film LUT domain probe: \(LUTDomainProbe.current.detail)"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
