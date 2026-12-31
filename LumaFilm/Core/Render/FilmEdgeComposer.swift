@@ -3,8 +3,8 @@ import Foundation
 import UIKit
 
 /// Settings for the film-edge ("片边") treatment: the film render is placed on
-/// a stylised film strip with rebate (film base), perforations, the stock's
-/// edge print, a frame number and an optional date-back stamp.
+/// a stylised film strip with a black film base, orange edge print, a frame
+/// number, start markers and an optional date-back stamp.
 struct FilmEdgeSettings: Equatable {
     enum Gauge: String, CaseIterable, Identifiable {
         case film135 = "135"
@@ -22,7 +22,10 @@ struct FilmEdgeSettings: Equatable {
 
     var enabled = false
     var gauge: Gauge = .film135
-    /// Stock imprint printed along the edge, e.g. "PORTRA 400".
+    /// Brand word printed as the first edge-print block, e.g. "KODAK". Empty
+    /// draws `edgeText` as a single block instead.
+    var edgeBrand = ""
+    /// Stock name printed as the second block, e.g. "PORTRA 400".
     var edgeText = "PORTRA 400"
     var showFrameNumber = true
     var frameNumber = 1
@@ -34,36 +37,47 @@ struct FilmEdgeSettings: Equatable {
 /// Composes a film render onto a stylised film strip.
 ///
 /// Everything here is original drawing code written from public facts only:
-/// the 135 frame is 36 × 24 mm on 35 mm film with 8 perforations per 38 mm
-/// (perforation ≈ 2.8 × 1.98 mm); the 120 6×7 frame is about 56 × 70 mm on a
-/// wider roll film strip with no perforations. The edge print layout (which
-/// side carries the stock name, frame number and date, the exact placement)
-/// is a **stylised recreation**, not a copy of any manufacturer's strip or of
-/// another app's strip data.
+/// the 135 frame is 36 × 24 mm, the 120 6×7 frame about 56 × 70 mm. The strip
+/// look — near-black base, orange edge print running along the right rebate
+/// (frame number at the frame start, "BRAND" and "STOCK NAME" as two blocks
+/// below it), an orange start triangle + tick on the left rebate, softly
+/// rounded frame corners — is a **stylised recreation**, not a copy of any
+/// manufacturer's strip or of another app's strip data.
 enum FilmEdgeComposer {
 
     // MARK: - Gauge geometry (millimetres)
 
     private struct Layout {
-        /// Short axis of the strip canvas (35 mm / 68 mm).
-        let filmWidth: CGFloat
         let frameShort: CGFloat
         let frameLong: CGFloat
-        /// Film base before / after the frame along its long axis.
-        let sideMargin: CGFloat
-        let hasSprockets: Bool
+        /// Across the strip: before the frame (portrait left / landscape top).
+        let leftMargin: CGFloat
+        /// Across the strip: after the frame (portrait right / landscape bottom).
+        let rightMargin: CGFloat
+        /// Along the strip: top and bottom (portrait) / left and right (landscape).
+        let alongMargin: CGFloat
     }
 
     private static func layout(for gauge: FilmEdgeSettings.Gauge) -> Layout {
         switch gauge {
         case .film135:
-            // 36 mm frame on a 38 mm pitch: only ~1 mm of film base beyond the
-            // frame on each side, as on a real strip.
-            return Layout(filmWidth: 35, frameShort: 24, frameLong: 36, sideMargin: 1.6, hasSprockets: true)
+            let short: CGFloat = 24
+            return Layout(
+                frameShort: short,
+                frameLong: 36,
+                leftMargin: 0.040 * short,
+                rightMargin: 0.050 * short,
+                alongMargin: 0.033 * short
+            )
         case .film120:
-            // 120 roll film, 6 × 7 frame (~56 × 70 mm); no perforations, a thin
-            // gap between frames.
-            return Layout(filmWidth: 68, frameShort: 56, frameLong: 70, sideMargin: 2.8, hasSprockets: false)
+            let short: CGFloat = 56
+            return Layout(
+                frameShort: short,
+                frameLong: 70,
+                leftMargin: 0.040 * short,
+                rightMargin: 0.050 * short,
+                alongMargin: 0.033 * short
+            )
         }
     }
 
@@ -71,26 +85,16 @@ enum FilmEdgeComposer {
         let baseTop: UIColor
         let baseBottom: UIColor
         let ink: UIColor
-        let perfFill: UIColor
+        let dateInk: UIColor
     }
 
     private static func style(for gauge: FilmEdgeSettings.Gauge) -> Style {
-        switch gauge {
-        case .film135:
-            return Style(
-                baseTop: UIColor(red: 0.20, green: 0.145, blue: 0.095, alpha: 1),
-                baseBottom: UIColor(red: 0.095, green: 0.070, blue: 0.050, alpha: 1),
-                ink: UIColor(red: 0.94, green: 0.70, blue: 0.42, alpha: 0.95),
-                perfFill: UIColor(red: 0.955, green: 0.935, blue: 0.89, alpha: 1)
-            )
-        case .film120:
-            return Style(
-                baseTop: UIColor(red: 0.17, green: 0.13, blue: 0.10, alpha: 1),
-                baseBottom: UIColor(red: 0.09, green: 0.068, blue: 0.05, alpha: 1),
-                ink: UIColor(red: 0.92, green: 0.78, blue: 0.56, alpha: 0.95),
-                perfFill: .clear
-            )
-        }
+        Style(
+            baseTop: UIColor(red: 0.075, green: 0.074, blue: 0.080, alpha: 1),
+            baseBottom: UIColor(red: 0.035, green: 0.034, blue: 0.038, alpha: 1),
+            ink: UIColor(red: 0.905, green: 0.505, blue: 0.295, alpha: 1),
+            dateInk: UIColor(red: 0.97, green: 0.62, blue: 0.38, alpha: 1)
+        )
     }
 
     /// Longest canvas edge in pixels; larger renders (48 MP) are scaled down so
@@ -111,10 +115,14 @@ enum FilmEdgeComposer {
         guard sourceW > 0, sourceH > 0 else { return nil }
         let landscape = sourceW >= sourceH
 
-        // Horizontal strips for landscape frames, vertical strips (film turned
-        // 90°) for portrait frames.
-        let canvasWmm = landscape ? geom.frameLong + geom.sideMargin * 2 : geom.filmWidth
-        let canvasHmm = landscape ? geom.filmWidth : geom.frameLong + geom.sideMargin * 2
+        // Horizontal strips for landscape frames, vertical strips for portrait
+        // frames (the lettering/side markers follow the strip orientation).
+        let canvasWmm = landscape
+            ? geom.frameLong + geom.alongMargin * 2
+            : geom.frameShort + geom.leftMargin + geom.rightMargin
+        let canvasHmm = landscape
+            ? geom.frameShort + geom.leftMargin + geom.rightMargin
+            : geom.frameLong + geom.alongMargin * 2
         let sourceLong = max(sourceW, sourceH)
         let ppm = min(sourceLong / geom.frameLong, maxCanvasEdge / max(canvasWmm, canvasHmm))
         guard ppm > 0 else { return nil }
@@ -125,14 +133,14 @@ enum FilmEdgeComposer {
 
         let frameRect: CGRect = landscape
             ? CGRect(
-                x: geom.sideMargin * ppm,
-                y: (geom.filmWidth - geom.frameShort) / 2 * ppm,
+                x: geom.alongMargin * ppm,
+                y: geom.leftMargin * ppm,
                 width: geom.frameLong * ppm,
                 height: geom.frameShort * ppm
             )
             : CGRect(
-                x: (geom.filmWidth - geom.frameShort) / 2 * ppm,
-                y: geom.sideMargin * ppm,
+                x: geom.leftMargin * ppm,
+                y: geom.alongMargin * ppm,
                 width: geom.frameShort * ppm,
                 height: geom.frameLong * ppm
             )
@@ -145,7 +153,7 @@ enum FilmEdgeComposer {
         return UIGraphicsImageRenderer(size: canvas, format: format).image { rendererContext in
             let cg = rendererContext.cgContext
 
-            // 1. Film base: warm dark gradient.
+            // 1. Film base: near-black with a faint sheen across the strip.
             let colors = [st.baseTop.cgColor, st.baseBottom.cgColor] as CFArray
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
                 let start = CGPoint(x: 0, y: 0)
@@ -156,137 +164,261 @@ enum FilmEdgeComposer {
                 cg.fill(CGRect(origin: .zero, size: canvas))
             }
 
-            // 2. Perforations (135 only): 2.8 × 1.98 mm rounded rectangles at a
-            //    4.75 mm pitch, centres 2.7 mm in from the film edge.
-            if geom.hasSprockets {
-                let perfW = 2.8 * ppm
-                let perfH = 1.98 * ppm
-                let pitch = 4.75 * ppm
-                let corner = 0.5 * ppm
-                let inset = 2.7 * ppm
-                st.perfFill.setFill()
-                if landscape {
-                    let count = max(2, Int(canvasW / pitch))
-                    let span = CGFloat(count - 1) * pitch
-                    let firstX = (canvasW - span) / 2
-                    for row in 0..<2 {
-                        let cy = row == 0 ? inset : canvasH - inset
-                        for i in 0..<count {
-                            let cx = firstX + CGFloat(i) * pitch
-                            let rect = CGRect(x: cx - perfW / 2, y: cy - perfH / 2, width: perfW, height: perfH)
-                            UIBezierPath(roundedRect: rect, cornerRadius: corner).fill()
-                        }
-                    }
-                } else {
-                    let count = max(2, Int(canvasH / pitch))
-                    let span = CGFloat(count - 1) * pitch
-                    let firstY = (canvasH - span) / 2
-                    for col in 0..<2 {
-                        let cx = col == 0 ? inset : canvasW - inset
-                        for i in 0..<count {
-                            let cy = firstY + CGFloat(i) * pitch
-                            let rect = CGRect(x: cx - perfH / 2, y: cy - perfW / 2, width: perfH, height: perfW)
-                            UIBezierPath(roundedRect: rect, cornerRadius: corner).fill()
-                        }
-                    }
-                }
-            }
-
-            // 3. The picture, centre-cropped to the frame aspect.
+            // 2. The picture, centre-cropped to the frame aspect (square
+            // corners, exactly as the frame sits on the film base).
             cg.saveGState()
             cg.clip(to: frameRect)
             let picture = UIImage(cgImage: source)
             let scale = max(frameRect.width / sourceW, frameRect.height / sourceH)
             let drawW = sourceW * scale
             let drawH = sourceH * scale
-            let drawRect = CGRect(
+            picture.draw(in: CGRect(
                 x: frameRect.midX - drawW / 2,
                 y: frameRect.midY - drawH / 2,
                 width: drawW,
                 height: drawH
-            )
-            picture.draw(in: drawRect)
+            ))
             cg.restoreGState()
 
-            // Thin dark line so the picture sits inside the rebate.
-            let lineWidth = 0.35 * ppm
-            UIColor(red: 0.04, green: 0.03, blue: 0.02, alpha: 0.85).setStroke()
-            let outline = UIBezierPath(rect: frameRect.insetBy(dx: -lineWidth / 2, dy: -lineWidth / 2))
-            outline.lineWidth = lineWidth
-            outline.stroke()
+            // 3. Edge print.
+            let shortPx = geom.frameShort * ppm
+            let baseFontSize = 0.0315 * shortPx
+            let trimBrand = settings.edgeBrand.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let trimName = settings.edgeText.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            let name = trimName.isEmpty ? "LUMAFILM 400" : trimName
+            let brand = trimBrand == name ? "" : trimBrand
+            let number = String(format: "%02d", max(1, settings.frameNumber))
+            let numberKern = baseFontSize * 0.05
 
-            // 4. Edge print, frame number and optional date back.
-            //
-            // 135: the lettering sits in the inner strip between the
-            // perforation row and the frame (≈ 3.7–5.5 mm from the film edge),
-            // so the text never runs across the perforations. 120 (no
-            // perforations): centred in its 6 mm rebate.
+            // Shrink the stock lettering when brand + name would run past ~44 %
+            // of the frame length (long names such as "FUJIFILM SUPERIA X-TRA 400").
+            var fontSize = baseFontSize
+            var kern = fontSize * 0.06
+            var gap = fontSize * 1.75
+            func stockLength(_ size: CGFloat, _ k: CGFloat, _ g: CGFloat) -> CGFloat {
+                let f = UIFont.systemFont(ofSize: size, weight: .bold)
+                let a = brand.isEmpty ? 0 : textSize(brand, font: f, kern: k).width
+                let b = textSize(name, font: f, kern: k).width
+                return a + (brand.isEmpty ? 0 : g) + b
+            }
+            let maxStock = 0.44 * frameRect.height
+            let overflow = stockLength(fontSize, kern, gap)
+            if overflow > maxStock, overflow > 0 {
+                let ratio = maxStock / overflow
+                fontSize = max(fontSize * ratio, baseFontSize * 0.55)
+                kern = fontSize * 0.06
+                gap = fontSize * 1.75
+            }
+            let font = UIFont.systemFont(ofSize: fontSize, weight: .bold)
             let ink = st.ink
-            let band = geom.sideMargin * ppm
-            let textCenterFromEdge = (geom.hasSprockets ? 4.55 : geom.sideMargin / 2) * ppm
-            let fontSize = (geom.hasSprockets ? 1.3 : 2.4) * ppm
-            let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
-            let kern = fontSize * 0.12
-            let trimmed = settings.edgeText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let stock = trimmed.isEmpty ? "LUMAFILM 400" : trimmed.uppercased()
-            let frameLabel = "▸ " + String(format: "%02d", max(1, settings.frameNumber))
-            let gaugeLabel = settings.gauge.rawValue
-            let dateColor = UIColor(red: 0.96, green: 0.52, blue: 0.22, alpha: 0.96)
-            // `NSAttributedString.draw(at:)` places the glyph box's top-left at
-            // the point; its height is about 1.22 × font size, so half of it
-            // (~0.61 × font size) centres the line on a band.
-            let textHalfHeight = fontSize * 0.61
+
+            // Marker geometry (relative to the frame's short side).
+            let triW = 0.022 * shortPx
+            let triH = 0.036 * shortPx
+            let markerGap = 0.022 * shortPx
+            let tickW = 0.85 * triW
+            let tickH = 0.72 * triW
+            let tickBar = max(1, tickH * 0.34)
+
+            // Next frame's number: printed across the frame's end edge, so the
+            // single-frame output still reads like a slice of a running strip
+            // ("45" at the start, "46" at the bottom / right edge).
+            let nextNumber = String(format: "%02d", settings.frameNumber >= 36 ? 1 : settings.frameNumber + 1)
 
             if landscape {
-                // Top band: stock imprint (left) · frame number (right).
-                let topY = textCenterFromEdge - textHalfHeight
-                drawText(stock, font: font, color: ink, kern: kern, in: cg,
-                         at: CGPoint(x: band * 0.55, y: topY))
+                // Top band: frame number at the frame start (left), next
+                // frame's number at its end (right), stock blocks centred.
+                let topBandCenterY = geom.leftMargin * ppm / 2
                 if settings.showFrameNumber {
-                    let label = textSize(frameLabel, font: font, kern: kern)
-                    drawText(frameLabel, font: font, color: ink, kern: kern, in: cg,
-                             at: CGPoint(x: canvasW - band * 0.55 - label.width, y: topY))
+                    let size = textSize(number, font: font, kern: numberKern)
+                    drawText(number, font: font, color: ink, kern: numberKern, in: cg,
+                             at: CGPoint(x: frameRect.minX, y: topBandCenterY - size.height / 2))
+                    let nextSize = textSize(nextNumber, font: font, kern: numberKern)
+                    drawText(nextNumber, font: font, color: ink, kern: numberKern, in: cg,
+                             at: CGPoint(x: frameRect.maxX - nextSize.width, y: topBandCenterY - nextSize.height / 2))
                 }
-                // Bottom band: date back (left) · gauge tag (right).
-                let bottomY = canvasH - textCenterFromEdge - textHalfHeight
+                drawStockBlocks(
+                    brand: brand, name: name, font: font, color: ink, kern: kern, gap: gap,
+                    in: cg, centerX: frameRect.midX, centerY: topBandCenterY, rotated: false
+                )
+
+                // Bottom band: two start triangles (at 28 % / 70 % of the
+                // frame, pointing along the strip) with the tick right after
+                // the second one; date back at the frame end when enabled.
+                let bottomBandCenterY = frameRect.maxY + geom.rightMargin * ppm / 2
+                for fraction in [CGFloat(0.28), CGFloat(0.70)] {
+                    let cx = frameRect.minX + fraction * frameRect.width
+                    drawTriangle(in: cg, color: ink, center: CGPoint(x: cx, y: bottomBandCenterY),
+                                 width: triH, height: triW, pointingRight: true)
+                }
+                let secondCenter = frameRect.minX + 0.70 * frameRect.width
+                let tickX = secondCenter + triH / 2 + markerGap
+                drawTick(in: cg, color: ink, x: tickX, y: bottomBandCenterY - tickW / 2,
+                         width: tickH, height: tickW, bar: tickBar, rotated: true)
                 if settings.showDate, !settings.dateText.isEmpty {
-                    drawText(settings.dateText, font: font, color: dateColor, kern: kern, in: cg,
-                             at: CGPoint(x: band * 0.55, y: bottomY), glow: true)
+                    let size = textSize(settings.dateText, font: font, kern: kern)
+                    drawText(settings.dateText, font: font, color: st.dateInk, kern: kern, in: cg,
+                             at: CGPoint(x: frameRect.maxX - size.width, y: bottomBandCenterY - size.height / 2),
+                             glow: true)
                 }
-                let gauge = textSize(gaugeLabel, font: font, kern: kern)
-                drawText(gaugeLabel, font: font, color: ink, kern: kern, in: cg,
-                         at: CGPoint(x: canvasW - band * 0.55 - gauge.width, y: bottomY))
             } else {
-                // Vertical strip: text runs bottom → top in the two rebate
-                // columns. With rotation -90° the string starts at the
-                // translate point and advances upward (decreasing y), so a
-                // string of width w starting at y spans [y - w, y].
-                // Under rotation -90° the glyph box (local top-left origin)
-                // spans to the right of the translate point, so shift left by
-                // half the box height to centre the line on the band.
-                let leftBaselineX = textCenterFromEdge - textHalfHeight
-                let rightBaselineX = canvasW - textCenterFromEdge - textHalfHeight
-
-                // Left column: stock imprint centred along the frame.
-                let stockSize = textSize(stock, font: font, kern: kern)
-                drawText(stock, font: font, color: ink, kern: kern, in: cg,
-                         at: CGPoint(x: leftBaselineX, y: frameRect.midY + stockSize.width / 2),
-                         rotation: -.pi / 2)
-
-                // Right column, bottom: frame number inside the frame's span.
+                // Vertical strip: the right band carries the lettering rotated
+                // 90° clockwise (reads top → bottom, glyph tops to the right).
+                let rightBandCenterX = frameRect.maxX + geom.rightMargin * ppm / 2
+                let numberCenterY = frameRect.minY + 0.067 * frameRect.height
                 if settings.showFrameNumber {
-                    let y = frameRect.maxY - band * 0.5
-                    drawText(frameLabel, font: font, color: ink, kern: kern, in: cg,
-                             at: CGPoint(x: rightBaselineX, y: y), rotation: -.pi / 2)
+                    drawTextDown(number, font: font, color: ink, kern: numberKern, in: cg,
+                                 bandCenterX: rightBandCenterX, centerY: numberCenterY)
+                    drawTextDown(nextNumber, font: font, color: ink, kern: numberKern, in: cg,
+                                 bandCenterX: rightBandCenterX,
+                                 centerY: frameRect.maxY + 0.006 * frameRect.height)
                 }
-                // Right column, top: date back inside the frame's span.
-                if settings.showDate, !settings.dateText.isEmpty {
-                    let dateSize = textSize(settings.dateText, font: font, kern: kern)
-                    let y = frameRect.minY + band * 0.5 + dateSize.width
-                    drawText(settings.dateText, font: font, color: dateColor, kern: kern, in: cg,
-                             at: CGPoint(x: rightBaselineX, y: y), rotation: -.pi / 2, glow: true)
+                // With a date back enabled the stock block moves up so the
+                // date has clear room below it even on 120 (long names, bigger
+                // lettering).
+                let hasDate = settings.showDate && !settings.dateText.isEmpty
+                drawStockBlocks(
+                    brand: brand, name: name, font: font, color: ink, kern: kern, gap: gap,
+                    in: cg, centerX: rightBandCenterX,
+                    centerY: frameRect.minY + (hasDate ? 0.55 : 0.65) * frameRect.height,
+                    rotated: true
+                )
+                if hasDate {
+                    let dateFont = UIFont.systemFont(ofSize: fontSize * 0.85, weight: .bold)
+                    drawTextDown(settings.dateText, font: dateFont, color: st.dateInk, kern: kern * 0.85, in: cg,
+                                 bandCenterX: rightBandCenterX,
+                                 centerY: frameRect.minY + 0.90 * frameRect.height, glow: true)
                 }
+
+                // Left band: two start triangles (28 % / 70 % of the frame)
+                // pointing down, small tick right below the second one.
+                let leftBandCenterX = geom.leftMargin * ppm / 2
+                for fraction in [CGFloat(0.28), CGFloat(0.70)] {
+                    let cy = frameRect.minY + fraction * frameRect.height
+                    drawTriangle(in: cg, color: ink, center: CGPoint(x: leftBandCenterX, y: cy),
+                                 width: triW, height: triH, pointingRight: false)
+                }
+                let secondCenter = frameRect.minY + 0.70 * frameRect.height
+                drawTick(in: cg, color: ink, x: leftBandCenterX - tickW / 2,
+                         y: secondCenter + triH / 2 + markerGap,
+                         width: tickW, height: tickH, bar: tickBar, rotated: false)
             }
+        }
+    }
+
+    // MARK: - Markers
+
+    /// Filled orange triangle with softly rounded corners. `pointingRight`
+    /// draws it pointing along the strip (landscape strips); otherwise it
+    /// points down (portrait strips). `width` is the extent across the
+    /// pointing direction, `height` the extent along it.
+    private static func drawTriangle(
+        in ctx: CGContext,
+        color: UIColor,
+        center: CGPoint,
+        width: CGFloat,
+        height: CGFloat,
+        pointingRight: Bool
+    ) {
+        let path = UIBezierPath()
+        if pointingRight {
+            path.move(to: CGPoint(x: center.x - height / 2, y: center.y - width / 2))
+            path.addLine(to: CGPoint(x: center.x - height / 2, y: center.y + width / 2))
+            path.addLine(to: CGPoint(x: center.x + height / 2, y: center.y))
+        } else {
+            path.move(to: CGPoint(x: center.x - width / 2, y: center.y - height / 2))
+            path.addLine(to: CGPoint(x: center.x + width / 2, y: center.y - height / 2))
+            path.addLine(to: CGPoint(x: center.x, y: center.y + height / 2))
+        }
+        path.close()
+        path.lineJoinStyle = .round
+        path.lineWidth = width * 0.12
+        color.setFill()
+        color.setStroke()
+        path.fill()
+        path.stroke()
+    }
+
+    /// Small start tick next to the triangle. Normal orientation (portrait):
+    /// a short vertical bar at the left with a horizontal arm to the right
+    /// (⊢). `rotated` mirrors it for landscape strips: a horizontal bar at
+    /// the bottom with a vertical arm pointing up.
+    private static func drawTick(
+        in ctx: CGContext,
+        color: UIColor,
+        x: CGFloat,
+        y: CGFloat,
+        width: CGFloat,
+        height: CGFloat,
+        bar: CGFloat,
+        rotated: Bool
+    ) {
+        color.setFill()
+        let corner = bar * 0.3
+        if rotated {
+            // Bottom bar + upward arm from its centre.
+            UIBezierPath(
+                roundedRect: CGRect(x: x, y: y + height - bar, width: width, height: bar),
+                cornerRadius: corner
+            ).fill()
+            UIBezierPath(
+                roundedRect: CGRect(x: x + (width - bar) / 2, y: y, width: bar, height: height),
+                cornerRadius: corner
+            ).fill()
+        } else {
+            // Left bar + rightward arm from its middle.
+            UIBezierPath(
+                roundedRect: CGRect(x: x, y: y, width: bar, height: height),
+                cornerRadius: corner
+            ).fill()
+            UIBezierPath(
+                roundedRect: CGRect(x: x, y: y + (height - bar) / 2, width: width, height: bar),
+                cornerRadius: corner
+            ).fill()
+        }
+    }
+
+    // MARK: - Stock lettering
+
+    /// Draws the brand block and the stock-name block. In the vertical strip
+    /// (`rotated == true`) both are rotated 90° clockwise and centred along
+    /// the band on `centerY`; in the horizontal strip they sit side by side
+    /// and are centred on `centerX`.
+    private static func drawStockBlocks(
+        brand: String,
+        name: String,
+        font: UIFont,
+        color: UIColor,
+        kern: CGFloat,
+        gap: CGFloat,
+        in ctx: CGContext,
+        centerX: CGFloat,
+        centerY: CGFloat,
+        rotated: Bool
+    ) {
+        let brandWidth = brand.isEmpty ? 0 : textSize(brand, font: font, kern: kern).width
+        let nameWidth = textSize(name, font: font, kern: kern).width
+        let total = brandWidth + (brand.isEmpty ? 0 : gap) + nameWidth
+        if rotated {
+            var cursor = centerY - total / 2
+            if !brand.isEmpty {
+                drawTextDown(brand, font: font, color: color, kern: kern, in: ctx,
+                             bandCenterX: centerX, centerY: cursor + brandWidth / 2)
+                cursor += brandWidth + gap
+            }
+            drawTextDown(name, font: font, color: color, kern: kern, in: ctx,
+                         bandCenterX: centerX, centerY: cursor + nameWidth / 2)
+        } else {
+            let size = textSize(name, font: font, kern: kern)
+            let topY = centerY - size.height / 2
+            var cursor = centerX - total / 2
+            if !brand.isEmpty {
+                drawText(brand, font: font, color: color, kern: kern, in: ctx,
+                         at: CGPoint(x: cursor, y: topY))
+                cursor += brandWidth + gap
+            }
+            drawText(name, font: font, color: color, kern: kern, in: ctx,
+                     at: CGPoint(x: cursor, y: topY))
         }
     }
 
@@ -294,6 +426,28 @@ enum FilmEdgeComposer {
 
     private static func textSize(_ text: String, font: UIFont, kern: CGFloat) -> CGSize {
         NSAttributedString(string: text, attributes: [.font: font, .kern: kern]).size()
+    }
+
+    /// Draws a line rotated 90° clockwise (reads top → bottom, glyph tops to
+    /// the right), centred on `bandCenterX` across the band and on `centerY`
+    /// along it.
+    private static func drawTextDown(
+        _ text: String,
+        font: UIFont,
+        color: UIColor,
+        kern: CGFloat,
+        in ctx: CGContext,
+        bandCenterX: CGFloat,
+        centerY: CGFloat,
+        glow: Bool = false
+    ) {
+        let size = textSize(text, font: font, kern: kern)
+        // Under a +90° rotation (flipped UIKit context) the glyph box [0,w]×[0,h]
+        // maps to screen offsets x ∈ [-h, 0], y ∈ [0, w] from the anchor, so
+        // anchor at (bandCenterX + h/2, centerY - w/2) centres it.
+        let anchor = CGPoint(x: bandCenterX + size.height / 2, y: centerY - size.width / 2)
+        drawText(text, font: font, color: color, kern: kern, in: ctx,
+                 at: anchor, rotation: .pi / 2, glow: glow)
     }
 
     private static func drawText(

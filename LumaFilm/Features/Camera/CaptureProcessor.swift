@@ -217,17 +217,20 @@ final class BracketCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
 /// alongside), plus a review image for the viewfinder thumbnail.
 enum CaptureProcessor {
     struct Outcome {
+        /// 1600 px downsample of the finished render — only a fast in-memory
+        /// placeholder when the disk archive write failed.
         let review: UIImage
-        let thumbnail: UIImage
         let savedOriginal: Bool
         let usedRAW: Bool
         /// True when the image was fused from an exposure bracket (in-app HDR).
         let usedHDR: Bool
         let pixelWidth: Int
         let pixelHeight: Int
-        /// Review-sized render archived for the in-app roll (`nil` when the
-        /// archive write failed; the render is then kept in memory instead).
-        let reviewURL: URL?
+        /// `localIdentifier` of the film render asset in the Photos library.
+        /// The roll reads that asset directly (grid and detail); `nil` only
+        /// if Photos did not return a placeholder — the downsample `review`
+        /// is then kept in memory for the current session.
+        let assetIdentifier: String?
     }
 
     static func develop(
@@ -247,7 +250,7 @@ enum CaptureProcessor {
             return .failure(CaptureError.renderFailed)
         }
         // Optional film-edge strip (composed after the film pipeline, so the
-        // rebate / perforations / edge print are never film-graded).
+        // black base / orange edge print are never film-graded).
         let outputImage = applyingFilmEdge(rendered.image, filmEdge)
         guard let outputCG = outputImage.cgImage,
               let encoded = PhotoExporter.encode(outputCG, format: exportFormat, quality: quality) else {
@@ -258,19 +261,15 @@ enum CaptureProcessor {
         // finished render rather than decoding and rendering the (48 MP)
         // ProRAW a second time — that doubled RAW decode time and memory.
         let review = downsample(outputImage, maxDimension: 1600)
-        let thumbnail = makeSquareThumbnail(from: review, side: 150)
-
-        // Archive a review-sized JPEG + full-frame preview into the in-app
-        // roll (film renders only — the untouched original goes to Photos alone).
-        let archived = RollArchive.write(review: review, id: rollID)
 
         do {
             // ProRAW: the untouched lossless DNG. Standard: the camera's own
             // HEIC / JPEG. Film render + original go into ONE Photos change
             // block, so saving is a single library commit instead of two
-            // sequential ones.
+            // sequential ones. The film render asset's localIdentifier is
+            // what the roll stores; it reads the image from Photos.
             let original: Data? = keepOriginal ? (capture.rawData ?? capture.processedData ?? primary) : nil
-            try await PhotoExporter.savePairToPhotoLibrary(
+            let assetIdentifier = try await PhotoExporter.savePairToPhotoLibrary(
                 film: encoded,
                 format: exportFormat,
                 original: original,
@@ -278,13 +277,12 @@ enum CaptureProcessor {
             )
             return .success(Outcome(
                 review: review,
-                thumbnail: thumbnail,
                 savedOriginal: original != nil,
                 usedRAW: capture.isRAW,
                 usedHDR: false,
                 pixelWidth: outputCG.width,
                 pixelHeight: outputCG.height,
-                reviewURL: archived?.review
+                assetIdentifier: assetIdentifier
             ))
         } catch {
             return .failure(error)
@@ -323,15 +321,13 @@ enum CaptureProcessor {
         }
 
         let review = downsample(outputImage, maxDimension: 1600)
-        let thumbnail = makeSquareThumbnail(from: review, side: 150)
         let baseFrame: Data? = (keepOriginal && merged.baseFrameIndex < frames.count)
             ? frames[merged.baseFrameIndex]
             : nil
-        let archived = RollArchive.write(review: review, id: rollID)
 
         do {
             // Film render + untouched 0 EV base frame in one Photos commit.
-            try await PhotoExporter.savePairToPhotoLibrary(
+            let assetIdentifier = try await PhotoExporter.savePairToPhotoLibrary(
                 film: encoded,
                 format: exportFormat,
                 original: baseFrame,
@@ -339,13 +335,12 @@ enum CaptureProcessor {
             )
             return .success(Outcome(
                 review: review,
-                thumbnail: thumbnail,
                 savedOriginal: baseFrame != nil,
                 usedRAW: false,
                 usedHDR: true,
                 pixelWidth: outputCG.width,
                 pixelHeight: outputCG.height,
-                reviewURL: archived?.review
+                assetIdentifier: assetIdentifier
             ))
         } catch {
             return .failure(error)
@@ -374,22 +369,6 @@ enum CaptureProcessor {
         format.opaque = true
         return UIGraphicsImageRenderer(size: target, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))
-        }
-    }
-
-    /// Aspect-fills `image` into a square thumbnail.
-    static func makeSquareThumbnail(from image: UIImage, side: CGFloat) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
-        return renderer.image { _ in
-            let size = image.size
-            guard size.width > 0, size.height > 0 else { return }
-            let scale = max(side / size.width, side / size.height)
-            let width = size.width * scale
-            let height = size.height * scale
-            image.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
         }
     }
 }

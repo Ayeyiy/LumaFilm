@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import CoreMedia
+import Photos
 import UIKit
 
 /// One physical camera lens offered as a viewfinder zoom choice.
@@ -38,7 +39,7 @@ struct CaptureResolution: Identifiable, Hashable {
 /// `publish(_:)`; session configuration, lens switching, zoom and capture run
 /// on a private serial queue; frames arrive on a separate video queue and are
 /// handed to `previewStore` by a non-isolated `FrameRelay`.
-final class CameraModel: NSObject, ObservableObject {
+final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
     enum Status: Equatable {
         case idle
         case requestingPermission
@@ -75,36 +76,6 @@ final class CameraModel: NSObject, ObservableObject {
     }
 
     /// The finished photo kept for the thumbnail button and quick look.
-    struct CapturedReview: Identifiable {
-        let id: UUID
-        let image: UIImage
-        let thumbnail: UIImage
-        let savedOriginal: Bool
-        /// True when the capture was an Apple ProRAW DNG.
-        let usedRAW: Bool
-        /// True when the capture was fused from an exposure bracket (in-app HDR).
-        let usedHDR: Bool
-        let createdAt: Date
-
-        init(
-            id: UUID = UUID(),
-            image: UIImage,
-            thumbnail: UIImage,
-            savedOriginal: Bool,
-            usedRAW: Bool,
-            usedHDR: Bool,
-            createdAt: Date = Date()
-        ) {
-            self.id = id
-            self.image = image
-            self.thumbnail = thumbnail
-            self.savedOriginal = savedOriginal
-            self.usedRAW = usedRAW
-            self.usedHDR = usedHDR
-            self.createdAt = createdAt
-        }
-    }
-
     /// One entry of the in-app capture roll: every shot taken with the app as
     /// a film render. Untouched originals are saved to the system Photos
     /// library and never kept here.
@@ -114,11 +85,15 @@ final class CameraModel: NSObject, ObservableObject {
         let id: UUID
         let createdAt: Date
         var phase: Phase = .developing
+        /// Small preview kept in memory only while the archived original is
+        /// unavailable (write failed); grid tiles decode from `reviewURL`.
         var thumbnail: UIImage?
-        /// Review-sized render (long edge ~1600). Only populated when the disk
-        /// archive could not be written; normally the render is loaded from
-        /// `reviewURL` when the detail sheet opens.
+        /// Render kept in memory when Photos did not return a placeholder.
         var reviewImage: UIImage?
+        /// `localIdentifier` of the film render asset in the Photos library —
+        /// the roll's source of truth (grid and detail read it from Photos).
+        var assetIdentifier: String?
+        /// Legacy sandbox file from builds ≤ v1.0.30 (no Photos identifier).
         var reviewURL: URL?
         var savedOriginal = false
         var usedRAW = false
@@ -273,9 +248,11 @@ final class CameraModel: NSObject, ObservableObject {
         super.init()
         observeSession()
         loadRollFromArchive()
+        PHPhotoLibrary.shared().register(self)
     }
 
     deinit {
+        PHPhotoLibrary.shared().unregisterChangeObserver(self)
         observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
@@ -1738,11 +1715,11 @@ final class CameraModel: NSObject, ObservableObject {
         case .success(let developed):
             if let index {
                 roll[index].phase = .ready
-                roll[index].thumbnail = developed.thumbnail
-                roll[index].reviewURL = developed.reviewURL
-                if developed.reviewURL == nil {
-                    // Disk archive failed: keep the render in memory so the
-                    // entry can still be opened this session.
+                roll[index].thumbnail = nil
+                roll[index].assetIdentifier = developed.assetIdentifier
+                if developed.assetIdentifier == nil {
+                    // Photos returned no placeholder: keep the render in memory
+                    // so the entry can still be viewed this session.
                     roll[index].reviewImage = developed.review
                 }
                 roll[index].savedOriginal = developed.savedOriginal
@@ -1753,9 +1730,8 @@ final class CameraModel: NSObject, ObservableObject {
                 // roll cap was exceeded): re-insert the finished render.
                 var item = RollItem(id: id)
                 item.phase = .ready
-                item.thumbnail = developed.thumbnail
-                item.reviewURL = developed.reviewURL
-                item.reviewImage = developed.reviewURL == nil ? developed.review : nil
+                item.assetIdentifier = developed.assetIdentifier
+                item.reviewImage = developed.assetIdentifier == nil ? developed.review : nil
                 item.savedOriginal = developed.savedOriginal
                 item.usedRAW = developed.usedRAW
                 item.usedHDR = developed.usedHDR
@@ -1802,63 +1778,79 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: - Roll
 
-    /// Full review image for a finished roll entry. The review-sized render is
-    /// read from its archive file (or the in-memory fallback) on demand, so
-    /// history entries cost only a thumbnail in memory.
-    func review(for item: RollItem) -> CapturedReview? {
-        guard item.phase == .ready else { return nil }
-        let image = item.reviewImage ?? item.reviewURL.flatMap { UIImage(contentsOfFile: $0.path) }
-        guard let image else { return nil }
-        return CapturedReview(
-            id: item.id,
-            image: image,
-            thumbnail: item.thumbnail ?? image,
-            savedOriginal: item.savedOriginal,
-            usedRAW: item.usedRAW,
-            usedHDR: item.usedHDR,
-            createdAt: item.createdAt
-        )
+    /// Drops roll entries whose Photos asset the user deleted from the Photos
+    /// app. The Photos library is the source of truth: if the image is gone
+    /// there, the roll treats it as deleted too. Nothing is ever deleted from
+    /// Photos here.
+    func pruneDeletedRollAssets() {
+        guard RollArchive.canReadLibrary else { return }
+        let ids = roll.compactMap { $0.assetIdentifier }
+        guard !ids.isEmpty else { return }
+        let alive = RollArchive.aliveAssetIDs(ids)
+        let missing = Set(ids).subtracting(alive)
+        guard !missing.isEmpty else { return }
+        roll.removeAll { item in
+            guard let id = item.assetIdentifier else { return false }
+            return missing.contains(id)
+        }
+        persistRoll()
     }
 
-    /// Loads archived film renders from disk (newest first). Entries whose
-    /// thumbnail file is missing are skipped.
+    /// Loads archived roll entries (newest first). New entries reference their
+    /// film render asset in the Photos library by `localIdentifier`; entries
+    /// whose Photos asset no longer exists are dropped. Legacy entries from
+    /// builds ≤ v1.0.30 keep working from their sandbox file.
     private func loadRollFromArchive() {
-        let loaded = RollArchive.loadIndex().compactMap { entry -> RollItem? in
-            guard let thumbURL = RollArchive.thumbnailURL(for: entry.id) else { return nil }
-            var thumb = UIImage(contentsOfFile: thumbURL.path)
-            // Builds before v1.0.27 stored a 150 px square centre crop; rebuild a
-            // full-frame preview from the archived render when possible.
-            if let existing = thumb,
-               max(existing.size.width, existing.size.height) * existing.scale < 400,
-               let reviewURL = RollArchive.reviewURL(for: entry.id),
-               let review = UIImage(contentsOfFile: reviewURL.path) {
-                let upgraded = RollArchive.makeThumbnail(from: review)
-                if let data = upgraded.jpegData(compressionQuality: 0.86) {
-                    try? data.write(to: thumbURL, options: .atomic)
-                    thumb = upgraded
+        let entries = RollArchive.loadIndex()
+        let status = PhotoExporter.authorizationStatus()
+        let canValidate = status == .authorized || status == .limited
+        let assetIDs = entries.compactMap { $0.assetIdentifier }
+        let alive = canValidate ? RollArchive.aliveAssetIDs(assetIDs) : Set(assetIDs)
+        var dropped = false
+        let loaded = entries.compactMap { entry -> RollItem? in
+            if let assetID = entry.assetIdentifier {
+                if canValidate, !alive.contains(assetID) {
+                    // Deleted in the Photos app — forget the entry as well.
+                    dropped = true
+                    return nil
                 }
+                var item = RollItem(id: entry.id, createdAt: entry.createdAt)
+                item.phase = .ready
+                item.assetIdentifier = assetID
+                item.savedOriginal = entry.savedOriginal
+                item.usedRAW = entry.usedRAW
+                item.usedHDR = entry.usedHDR
+                return item
             }
-            guard let thumb else { return nil }
+            // Legacy entry: sandbox file written by builds ≤ v1.0.30.
+            guard let fileURL = RollArchive.fileURL(for: entry.id) else {
+                dropped = true
+                return nil
+            }
+            if let legacy = RollArchive.legacyThumbnailURL(for: entry.id) {
+                try? FileManager.default.removeItem(at: legacy)
+            }
             var item = RollItem(id: entry.id, createdAt: entry.createdAt)
             item.phase = .ready
-            item.thumbnail = thumb
-            item.reviewURL = RollArchive.reviewURL(for: entry.id)
+            item.reviewURL = fileURL
             item.savedOriginal = entry.savedOriginal
             item.usedRAW = entry.usedRAW
             item.usedHDR = entry.usedHDR
             return item
         }
         roll = loaded.sorted { $0.createdAt > $1.createdAt }
+        if dropped { persistRoll() }
     }
 
     /// Rewrites the roll index from the finished entries, enforcing the
-    /// history cap (oldest entries drop off and their files are removed).
+    /// history cap. Entries dropping off the tail only lose their index entry
+    /// (and any legacy sandbox file); the Photos assets are never touched.
     private func persistRoll() {
-        let finished = roll.filter { $0.phase == .ready && $0.reviewURL != nil }
+        let finished = roll.filter { $0.phase == .ready && ($0.assetIdentifier != nil || $0.reviewURL != nil) }
         let kept = Array(finished.prefix(RollArchive.maxEntries))
         let dropped = finished.dropFirst(RollArchive.maxEntries)
-        for item in dropped {
-            RollArchive.delete(id: item.id)
+        for item in dropped where item.assetIdentifier == nil {
+            RollArchive.deleteLegacyFiles(id: item.id)
         }
         if !dropped.isEmpty {
             let droppedIDs = Set(dropped.map(\.id))
@@ -1870,10 +1862,22 @@ final class CameraModel: NSObject, ObservableObject {
                 createdAt: $0.createdAt,
                 savedOriginal: $0.savedOriginal,
                 usedRAW: $0.usedRAW,
-                usedHDR: $0.usedHDR
+                usedHDR: $0.usedHDR,
+                assetIdentifier: $0.assetIdentifier
             )
         }
         RollArchive.saveIndex(entries)
+    }
+
+    // MARK: - Photos library changes
+
+    /// Watches the Photos library: deleting a film render in the Photos app
+    /// removes its roll entry; edits do not change the roll. Only identifiers
+    /// are forgotten — the Photos library itself is never modified.
+    func photoLibraryDidChange(_ changeInstance: PHChange) {
+        DispatchQueue.main.async { [weak self] in
+            self?.pruneDeletedRollAssets()
+        }
     }
 
     // MARK: - Session notifications

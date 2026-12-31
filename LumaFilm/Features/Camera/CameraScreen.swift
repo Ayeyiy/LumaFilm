@@ -21,8 +21,9 @@ struct CameraScreen: View {
     /// render pipeline. Standard (HEIC / JPEG) format only, fixed 12 MP.
     @AppStorage("capture.hdrEnabled") private var hdrEnabled = false
     /// 片边 (film edge): the saved film render is placed on a stylised film
-    /// strip (rebate, perforations, edge print, frame number, optional date).
-    @AppStorage("capture.filmEdgeEnabled") private var filmEdgeEnabled = false
+    /// strip (black base, orange edge print, frame numbers, start markers,
+    /// optional date).
+    @AppStorage("capture.filmEdgeEnabled") private var filmEdgeEnabled = true
     @AppStorage("capture.filmEdgeGauge") private var filmEdgeGaugeRaw = FilmEdgeSettings.Gauge.film135.rawValue
     @AppStorage("capture.filmEdgeDate") private var filmEdgeDate = false
     /// Rolling frame number on the strip edge (1…36, wraps).
@@ -618,11 +619,46 @@ struct CameraScreen: View {
     private var controls: some View {
         VStack(spacing: 8) {
             exposureRow
-            lookStrip
+            HStack(spacing: 6) {
+                lookStrip
+                filmEdgeChip
+            }
             shutterRow
         }
         .padding(.top, 8)
         .padding(.bottom, 4)
+    }
+
+    /// Quick on/off for the film edge, pinned at the right of the film strip:
+    /// on = every developed film render gets the strip (black base + orange
+    /// edge print), off = plain film render. Gauge (135 / 120) and date back
+    /// stay in the format panel.
+    private var filmEdgeChip: some View {
+        Button {
+            filmEdgeEnabled.toggle()
+            Haptics.selection()
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: "film")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(L("片边", "Edge"))
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+            }
+            .foregroundStyle(filmEdgeEnabled ? Palette.onAccent : Palette.textSecondary)
+            .frame(width: 44, height: 38)
+            .glassRoundedRect(
+                cornerRadius: 12,
+                tint: filmEdgeEnabled ? Palette.amber : nil,
+                interactive: true,
+                fallbackFill: filmEdgeEnabled ? Palette.amber : Palette.raised,
+                fallbackStrokeColor: filmEdgeEnabled ? Color.clear : Palette.hairline
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, 12)
+        .accessibilityLabel(Text(L("片边", "Film edge")))
+        .accessibilityValue(Text(filmEdgeEnabled ? L("已开启", "On") : L("关闭", "Off")))
     }
 
     private var exposureRow: some View {
@@ -678,10 +714,10 @@ struct CameraScreen: View {
         LookStripView()
     }
 
-    /// Thumbnail of the newest finished render, shown in the shutter's
-    /// bottom-left roll button.
-    private var latestRollThumbnail: UIImage? {
-        camera.roll.first { $0.phase == .ready }?.thumbnail
+    /// Newest finished roll entry, shown in the shutter's bottom-left roll
+    /// button (its preview is decoded from the archived original file).
+    private var latestReadyRoll: CameraModel.RollItem? {
+        camera.roll.first { $0.phase == .ready }
     }
 
     private var shutterRow: some View {
@@ -692,10 +728,8 @@ struct CameraScreen: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
                         .fill(Palette.raised)
-                    if let thumb = latestRollThumbnail {
-                        Image(uiImage: thumb)
-                            .resizable()
-                            .scaledToFill()
+                    if let newest = latestReadyRoll {
+                        RollPreviewImage(item: newest, maxPixel: 300, contentMode: .fill)
                     } else {
                         Image(systemName: "photo.on.rectangle")
                             .font(.system(size: 17, weight: .medium))
@@ -799,12 +833,19 @@ struct CameraScreen: View {
         return formatter
     }()
 
-    /// Stock imprint for the strip edge: the active look's title in capitals
+    /// Brand word for the strip edge: the active look's brand in capitals
+    /// ("Kodak" → "KODAK", "Fujifilm" → "FUJIFILM"). Empty for plain "原片".
+    private var filmEdgeBrand: String {
+        guard let id = settings.primaryLookID, let look = library.look(for: id) else { return "" }
+        return look.brand.uppercased()
+    }
+
+    /// Stock name for the strip edge: the active look's name in capitals
     /// ("Portra 400" → "PORTRA 400"); plain "原片" falls back to LUMAFILM 400.
     private var filmEdgeImprint: String {
-        if let id = settings.primaryLookID {
-            let title = library.title(for: id).uppercased()
-            if !title.isEmpty { return title }
+        if let id = settings.primaryLookID, let look = library.look(for: id) {
+            let name = look.name.uppercased()
+            if !name.isEmpty { return name }
         }
         return "LUMAFILM 400"
     }
@@ -814,6 +855,7 @@ struct CameraScreen: View {
         var edge = FilmEdgeSettings()
         edge.enabled = true
         edge.gauge = FilmEdgeSettings.Gauge(rawValue: filmEdgeGaugeRaw) ?? .film135
+        edge.edgeBrand = filmEdgeBrand
         edge.edgeText = filmEdgeImprint
         edge.showFrameNumber = true
         edge.frameNumber = filmEdgeFrame
@@ -1135,8 +1177,8 @@ private struct CaptureFormatPanel: View {
                         Text(L("胶片片边", "Film Edge"))
                             .font(.system(size: 13, weight: .bold))
                         Text(filmEdgeEnabled
-                             ? L("\(filmEdgeGauge.title) · 成片加片基 / 齿孔 / 边字 / 帧号",
-                                 "\(filmEdgeGauge.title) · rebate, perforations, edge print, frame no.")
+                             ? L("\(filmEdgeGauge.title) · 黑底片基 / 橙色边字 / 帧号",
+                                 "\(filmEdgeGauge.title) · black base, orange edge print, frame no.")
                              : L("关闭 · 成片不带片边", "Off · plain film render"))
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .opacity(0.8)
@@ -1191,8 +1233,8 @@ private struct CaptureFormatPanel: View {
     }
 
     private var filmEdgeHint: String {
-        L("成片按画幅居中裁切（135 = 3:2、120 6×7 = 5:4）并套上片基、齿孔（135）、边字与帧号；原片 / DNG 不受影响。片边版式为风格化复原。",
-          "The film render is centre-cropped to the frame (135 = 3:2, 120 6×7 = 5:4) and laid on a strip with rebate, perforations (135), edge print and frame number. Originals / DNG stay untouched. The edge layout is a stylised recreation.")
+        L("成片按画幅居中裁切（135 = 3:2、120 6×7 = 5:4），套上黑底片基、橙色边字（品牌 + 胶片名）、当前帧号与下一帧号、左侧起始标记；原片 / DNG 不受影响。片边版式为风格化复原。",
+          "The film render is centre-cropped to the frame (135 = 3:2, 120 6×7 = 5:4) and laid on a black strip with orange edge print (brand + stock name), the current and next frame numbers and left-side start markers. Originals / DNG stay untouched. The edge layout is a stylised recreation.")
     }
 
     private func formatChip(
@@ -1469,7 +1511,7 @@ struct LookStripChip: View {
 struct CaptureRollSheet: View {
     @ObservedObject var camera: CameraModel
     @Environment(\.dismiss) private var dismiss
-    @State private var detail: CameraModel.CapturedReview?
+    @State private var detail: CameraModel.RollItem?
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -1485,8 +1527,8 @@ struct CaptureRollSheet: View {
                         Text(L("拍摄记录", "Captures"))
                             .font(.system(size: 22, weight: .bold, design: .serif))
                             .foregroundStyle(Palette.textPrimary)
-                        Text(L("冲洗完成的胶片成片；原始照片请到系统相册查看",
-                               "Developed film renders; originals are in the Photos app"))
+                        Text(L("冲洗完成的胶片成片，点开可双指放大查看原图；未修原片请到系统相册查看",
+                               "Developed film renders — tap to zoom the original; untouched originals are in the Photos app"))
                             .font(.system(size: 12))
                             .foregroundStyle(Palette.textSecondary)
                     }
@@ -1521,9 +1563,7 @@ struct CaptureRollSheet: View {
                         LazyVGrid(columns: columns, spacing: 10) {
                             ForEach(camera.roll) { item in
                                 Button {
-                                    if let review = camera.review(for: item) {
-                                        detail = review
-                                    }
+                                    detail = item
                                 } label: {
                                     RollCell(item: item)
                                 }
@@ -1538,15 +1578,21 @@ struct CaptureRollSheet: View {
             }
         }
         .sheet(item: $detail) { item in
-            CaptureReviewSheet(capture: item)
+            CaptureReviewSheet(item: item)
         }
         .presentationDetents([.large])
         .presentationBackground(Palette.ink)
+        .onAppear {
+            // The Photos library is the source of truth: drop entries whose
+            // photo was deleted there since the roll was last opened.
+            camera.pruneDeletedRollAssets()
+        }
     }
 }
 
-/// One cell of the two-column roll grid: the finished render's thumbnail, or
-/// a "正在冲洗" / "冲洗失败" placeholder for an unfinished entry.
+/// One cell of the two-column roll grid: the finished film render (decoded
+/// from the archived full-resolution original), or a "正在冲洗" /
+/// "冲洗失败" placeholder for an unfinished entry.
 private struct RollCell: View {
     let item: CameraModel.RollItem
 
@@ -1556,12 +1602,11 @@ private struct RollCell: View {
                 .fill(Palette.raised)
             switch item.phase {
             case .ready:
-                if let thumb = item.thumbnail {
-                    // Full-film-render preview (kept aspect), not a cropped
-                    // square thumbnail: the grid shows the developed photo.
-                    Image(uiImage: thumb)
-                        .resizable()
-                        .scaledToFit()
+                if item.assetIdentifier != nil || item.reviewURL != nil || item.reviewImage != nil || item.thumbnail != nil {
+                    // Display-sized image read straight from the Photos asset
+                    // (the film render saved there), never a separate low-res
+                    // thumbnail. The whole frame is shown, uncropped.
+                    RollPreviewImage(item: item, maxPixel: 1000)
                 } else {
                     Image(systemName: "photo")
                         .font(.system(size: 22))
@@ -1597,12 +1642,67 @@ private struct RollCell: View {
     }
 }
 
+/// Shows a roll image read from the Photos library asset saved at capture
+/// time (film render, full resolution, edge included). Grid tiles and the
+/// shutter preview both use it; ImageIO is only used for legacy sandbox-file
+/// entries from builds ≤ v1.0.30. Network access stays off, so with iCloud
+/// Optimize Storage whatever copy is stored locally is what gets shown.
+private struct RollPreviewImage: View {
+    let item: CameraModel.RollItem
+    let maxPixel: CGFloat
+    var contentMode: ContentMode = .fit
+    @State private var loaded: UIImage?
+    @State private var loadedKey: String?
+
+    private var previewKey: String {
+        if let id = item.assetIdentifier { return "asset#\(id)#\(Int(maxPixel))" }
+        if let url = item.reviewURL { return "file#\(url.lastPathComponent)#\(Int(maxPixel))" }
+        return "memory#\(item.id.uuidString)"
+    }
+
+    var body: some View {
+        Group {
+            if let image = (loadedKey == previewKey ? loaded : nil) ?? item.reviewImage ?? item.thumbnail {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: contentMode)
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: previewKey) {
+            let key = previewKey
+            var image: UIImage?
+            if let assetID = item.assetIdentifier {
+                image = await RollArchive.requestImage(
+                    assetID: assetID,
+                    targetSize: CGSize(width: maxPixel, height: maxPixel)
+                )
+            } else if let url = item.reviewURL {
+                image = await Task.detached(priority: .userInitiated) {
+                    RollArchive.previewImage(for: url, maxPixel: maxPixel)
+                }.value
+            }
+            guard !Task.isCancelled else { return }
+            loaded = image
+            loadedKey = key
+        }
+    }
+}
+
 // MARK: - Capture review sheet
 
 struct CaptureReviewSheet: View {
-    let capture: CameraModel.CapturedReview
+    let item: CameraModel.RollItem
     @Environment(\.dismiss) private var dismiss
     @State private var share: SharePayload?
+    /// Image read from the Photos asset (fast display-sized request first,
+    /// then the full-size original). `item.reviewImage` is the rare in-memory
+    /// fallback when Photos returned no placeholder.
+    @State private var image: UIImage?
+    @State private var isLoading = true
+
+    private var displayImage: UIImage? { image ?? item.reviewImage ?? item.thumbnail }
 
     var body: some View {
         ZStack {
@@ -1631,14 +1731,48 @@ struct CaptureReviewSheet: View {
                     .accessibilityLabel(Text(L("关闭", "Close")))
                 }
 
-                Image(uiImage: capture.image)
-                    .resizable()
-                    .scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                if let displayImage {
+                    // The film render from the Photos library: pinch / double-tap
+                    // to zoom (1× fit up to 6×), pan when zoomed.
+                    ZoomableImageView(image: displayImage)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .topTrailing) {
+                            if isLoading {
+                                ProgressView()
+                                    .progressViewStyle(.circular)
+                                    .tint(Palette.finderText)
+                                    .scaleEffect(0.8)
+                                    .padding(9)
+                                    .background(Circle().fill(Palette.finderFill))
+                                    .padding(10)
+                            }
+                        }
+                } else {
+                    VStack(spacing: 10) {
+                        if isLoading {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .tint(Palette.amber)
+                            Text(L("正在读取相册中的成片…", "Loading the film render from Photos…"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(Palette.textSecondary)
+                        } else {
+                            Image(systemName: "photo.badge.exclamationmark")
+                                .font(.system(size: 26))
+                                .foregroundStyle(Palette.textTertiary)
+                            Text(L("相册里找不到这张成片了", "This photo is no longer in Photos"))
+                                .font(.system(size: 13))
+                                .foregroundStyle(Palette.textSecondary)
+                        }
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
 
                 Button {
-                    share = SharePayload(items: [capture.image])
+                    if let displayImage {
+                        share = SharePayload(items: [displayImage])
+                    }
                 } label: {
                     Label(L("分享成片", "Share"), systemImage: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .semibold))
@@ -1648,6 +1782,8 @@ struct CaptureReviewSheet: View {
                         .background(Capsule().fill(Palette.amber))
                 }
                 .buttonStyle(.plain)
+                .disabled(displayImage == nil)
+                .opacity(displayImage == nil ? 0.5 : 1)
             }
             .padding(20)
         }
@@ -1656,17 +1792,47 @@ struct CaptureReviewSheet: View {
         .sheet(item: $share) { payload in
             ActivityView(items: payload.items)
         }
+        .task(id: item.id) {
+            await loadImage()
+        }
+    }
+
+    /// Reads the film render from the Photos asset: a display-sized request
+    /// first (shows up immediately), then the full-size original. Network
+    /// access is disabled — with iCloud Optimize Storage the locally available
+    /// copy is what gets shown. Legacy sandbox entries decode their file.
+    @MainActor
+    private func loadImage() async {
+        isLoading = true
+        defer { isLoading = false }
+        if let assetID = item.assetIdentifier {
+            let preview = await RollArchive.requestImage(
+                assetID: assetID,
+                targetSize: CGSize(width: 1600, height: 1600)
+            )
+            guard !Task.isCancelled else { return }
+            if let preview { image = preview }
+            if let full = await RollArchive.requestFullImage(assetID: assetID), !Task.isCancelled {
+                image = full
+            }
+        } else if let url = item.reviewURL {
+            let loaded = await Task.detached(priority: .userInitiated) {
+                RollArchive.fullImage(for: url)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let loaded { image = loaded }
+        }
     }
 
     private var reviewSubtitle: String {
-        if capture.usedHDR {
-            return capture.savedOriginal
+        if item.usedHDR {
+            return item.savedOriginal
                 ? L("HDR 多帧合成已冲洗：胶片成片 + 基准原片均已保存到相册",
                     "HDR bracket fused: film render + base frame saved to Photos")
                 : L("HDR 多帧合成已冲洗为胶片成片并保存到相册",
                     "HDR bracket fused and saved to Photos as a film render")
         }
-        switch (capture.usedRAW, capture.savedOriginal) {
+        switch (item.usedRAW, item.savedOriginal) {
         case (true, true):
             return L("ProRAW DNG 已冲洗：胶片成片 + 原始 DNG 均已保存到相册",
                      "ProRAW DNG developed: film render + original DNG saved to Photos")
@@ -1677,6 +1843,104 @@ struct CaptureReviewSheet: View {
             return L("已保存到相册：胶片成片 + 原始照片", "Saved to Photos: film render + original")
         case (false, false):
             return L("胶片成片已保存到相册", "Film render saved to Photos")
+        }
+    }
+}
+
+// MARK: - Zoomable image viewer
+
+/// Pinch-zoomable / pannable viewer for the full-resolution film render.
+/// Fits the image at 1×, zooms up to 6× the fit scale, pans when zoomed and
+/// toggles fit ↔ 2.5× on double tap.
+private struct ZoomableImageView: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ZoomScrollView {
+        let view = ZoomScrollView()
+        view.setImage(image)
+        return view
+    }
+
+    func updateUIView(_ view: ZoomScrollView, context: Context) {
+        view.setImage(image)
+    }
+}
+
+private final class ZoomScrollView: UIScrollView, UIScrollViewDelegate {
+    private let imageView = UIImageView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        delegate = self
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        bouncesZoom = true
+        decelerationRate = .fast
+        backgroundColor = .clear
+        contentInsetAdjustmentBehavior = .never
+        imageView.contentMode = .scaleAspectFit
+        imageView.isUserInteractionEnabled = true
+        addSubview(imageView)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        imageView.addGestureRecognizer(doubleTap)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setImage(_ image: UIImage) {
+        guard imageView.image !== image else { return }
+        imageView.image = image
+        let size = image.size.width > 0 && image.size.height > 0 ? image.size : CGSize(width: 1, height: 1)
+        imageView.frame = CGRect(origin: .zero, size: size)
+        contentSize = size
+        zoomScale = 1
+        setNeedsLayout()
+        layoutIfNeeded()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = imageView.frame.size
+        guard imageView.image != nil, bounds.width > 0, bounds.height > 0,
+              size.width > 0, size.height > 0 else { return }
+        let fit = min(bounds.width / size.width, bounds.height / size.height)
+        minimumZoomScale = fit
+        maximumZoomScale = max(fit * 6, 1.0)
+        if zoomScale < fit - 0.001 { zoomScale = fit }
+        centerContent()
+    }
+
+    private func centerContent() {
+        let scaledW = imageView.frame.width * zoomScale
+        let scaledH = imageView.frame.height * zoomScale
+        let dx = max((bounds.width - scaledW) / 2, 0)
+        let dy = max((bounds.height - scaledH) / 2, 0)
+        let inset = UIEdgeInsets(top: dy, left: dx, bottom: dy, right: dx)
+        if contentInset != inset { contentInset = inset }
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerContent()
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        if zoomScale > minimumZoomScale + 0.01 {
+            setZoomScale(minimumZoomScale, animated: true)
+        } else {
+            let target = min(maximumZoomScale, minimumZoomScale * 2.5)
+            let point = gesture.location(in: imageView)
+            let size = CGSize(width: bounds.width / target, height: bounds.height / target)
+            zoom(to: CGRect(
+                x: point.x - size.width / 2,
+                y: point.y - size.height / 2,
+                width: size.width,
+                height: size.height
+            ), animated: true)
         }
     }
 }

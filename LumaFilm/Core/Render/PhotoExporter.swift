@@ -81,14 +81,21 @@ enum PhotoExporter {
     /// single Photos change block. Two sequential `performChanges` calls each
     /// wait for the library to commit (for a 48 MP DNG that's the slowest part
     /// of saving); one block commits both assets together.
+    ///
+    /// Returns the **film render's** `localIdentifier` in the Photos library
+    /// (the untouched original, when saved, is a separate asset and is never
+    /// referenced by the roll). The in-app roll reads that asset straight from
+    /// Photos; `nil` only if Photos did not hand back a placeholder.
+    @discardableResult
     static func savePairToPhotoLibrary(
         film: Data,
         format: ExportFormat,
         original: Data?,
         originalUTI: String?,
         creationDate: Date = Date()
-    ) async throws {
+    ) async throws -> String? {
         try await ensureAuthorized()
+        var filmPlaceholder: PHObjectPlaceholder?
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 let renderRequest = PHAssetCreationRequest.forAsset()
@@ -96,6 +103,7 @@ enum PhotoExporter {
                 let renderOptions = PHAssetResourceCreationOptions()
                 renderOptions.uniformTypeIdentifier = format.utType.identifier
                 renderRequest.addResource(with: .photo, data: film, options: renderOptions)
+                filmPlaceholder = renderRequest.placeholderForCreatedAsset
 
                 if let original {
                     let originalRequest = PHAssetCreationRequest.forAsset()
@@ -108,6 +116,7 @@ enum PhotoExporter {
         } catch {
             throw ExportError.saveFailed(error.localizedDescription)
         }
+        return filmPlaceholder?.localIdentifier
     }
 
     /// Lower-level variant used when saving an untouched original capture whose
