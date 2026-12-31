@@ -148,8 +148,12 @@ COREIMAGE_SYMBOLS = ("CIImage", "CIFilter", "CIContext", "CIVector", "CIColor", 
 TYPE_RE = re.compile(r"^(?:@\w+\s+)*(?:public |private |fileprivate |internal |final |open )*(struct|class|enum|protocol|actor)\s+([A-Za-z_]\w*)")
 
 
+CAPTURE = ROOT / "LumaFilmCapture"
+
+
 def check_swift_files() -> list[Path]:
-    files = sorted(APP.rglob("*.swift"))
+    # App sources + the Locked Camera Capture extension sources.
+    files = sorted(APP.rglob("*.swift")) + sorted(CAPTURE.rglob("*.swift"))
     declarations: dict[str, str] = {}
     for path in files:
         text = path.read_text(encoding="utf-8")
@@ -428,7 +432,11 @@ def check_project(swift_files: list[Path]) -> None:
     if "Info.plist in Resources" in pbx:
         fail("pbxproj: Info.plist must not be copied as a resource")
     for setting in ("INFOPLIST_FILE = LumaFilm/Info.plist;", "IPHONEOS_DEPLOYMENT_TARGET = 17.0;",
-                    "PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;", "SWIFT_VERSION = 5.0;"):
+                    "PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;", "SWIFT_VERSION = 5.0;",
+                    "INFOPLIST_FILE = LumaFilmCapture/Info.plist;",
+                    "PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app.capture;",
+                    "com.apple.product-type.extensionkit-extension",
+                    "Embed ExtensionKit Extensions"):
         if setting not in pbx:
             fail(f"pbxproj: missing build setting {setting}")
 

@@ -126,10 +126,41 @@
 		CDB14823206A21C710CEEBF4 /* SPEKTRAFILM_LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 197776E0773B3C0CE3068207 /* SPEKTRAFILM_LICENSE.txt */; };
 		CE5E00405B834C153714A429 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = B99508C1C689AE1C38C3480A /* ThirdPartyNotices.txt */; };
 		8A531BB3F02044C4EB0E9EEF /* LUTs in Resources */ = {isa = PBXBuildFile; fileRef = B9177D6F05C7CD973ED5CC5E /* LUTs */; };
+		8E5C7CDD5EF72DBDCEC3F52C /* CaptureCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0C8E053544C8C3FB06EA12A /* CaptureCameraView.swift */; };
+		6B25A9C863919EDDFDCFABFB /* LumaFilmCaptureExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F59F107A18A67C04496EDA8 /* LumaFilmCaptureExtension.swift */; };
+		19A2265C4531C72B547B2837 /* LumaFilmCapture.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = 31F8DB8443E0C421F6E3699E /* LumaFilmCapture.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		01C2E5B646343F1625F2264E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 80567640A68AF05245FB305E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 84F2DB4FBDDE0F7FF3BEE731;
+			remoteInfo = LumaFilmCapture;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		1793D0FDA26788B5DB0C33BE /* Embed ExtensionKit Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				19A2265C4531C72B547B2837 /* LumaFilmCapture.appex in Embed ExtensionKit Extensions */,
+			);
+			name = "Embed ExtensionKit Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0F472D83D7059099989F4202 /* LumaFilm.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LumaFilm.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		31F8DB8443E0C421F6E3699E /* LumaFilmCapture.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = LumaFilmCapture.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0C8E053544C8C3FB06EA12A /* CaptureCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureCameraView.swift; sourceTree = "<group>"; };
+		5F59F107A18A67C04496EDA8 /* LumaFilmCaptureExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaFilmCaptureExtension.swift; sourceTree = "<group>"; };
+		FB54A5676B370A7FC1487A82 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		9C5660576F12049C54E11ECA /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		11002FBF48D28BBD3C6707E0 /* LumaFilmApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaFilmApp.swift; sourceTree = "<group>"; };
 		D00B98A02C16A562BE045C9A /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -260,6 +291,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0E152D21FFB9B3CBAA3042C1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -267,6 +305,7 @@
 			isa = PBXGroup;
 			children = (
 				4815E8BA076BC7E930F44831 /* LumaFilm */,
+				E49F8E7461C79D96F4D29E72 /* LumaFilmCapture */,
 				5582482A4C6CCAC0C53BCDF4 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -275,6 +314,7 @@
 			isa = PBXGroup;
 			children = (
 				0F472D83D7059099989F4202 /* LumaFilm.app */,
+				31F8DB8443E0C421F6E3699E /* LumaFilmCapture.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -631,6 +671,16 @@
 			path = x3f;
 			sourceTree = "<group>";
 		};
+		E49F8E7461C79D96F4D29E72 /* LumaFilmCapture */ = {
+			isa = PBXGroup;
+			children = (
+				B0C8E053544C8C3FB06EA12A /* CaptureCameraView.swift */,
+				FB54A5676B370A7FC1487A82 /* Info.plist */,
+				5F59F107A18A67C04496EDA8 /* LumaFilmCaptureExtension.swift */,
+			);
+			path = LumaFilmCapture;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -641,15 +691,34 @@
 				80DAA310FC779194862C0D32 /* Sources */,
 				EA8594C83D82D703505DFABE /* Frameworks */,
 				16B6DB84760A9CCAF0F0E448 /* Resources */,
+				1793D0FDA26788B5DB0C33BE /* Embed ExtensionKit Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				EE58C90D88B0345EA257554A /* PBXTargetDependency */,
 			);
 			name = LumaFilm;
 			productName = LumaFilm;
 			productReference = 0F472D83D7059099989F4202 /* LumaFilm.app */;
 			productType = "com.apple.product-type.application";
+		};
+		84F2DB4FBDDE0F7FF3BEE731 /* LumaFilmCapture */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 44F5A3C7A4AD209111F3420B /* Build configuration list for PBXNativeTarget "LumaFilmCapture" */;
+			buildPhases = (
+				233719EC5449B4679E3C9111 /* Sources */,
+				0E152D21FFB9B3CBAA3042C1 /* Frameworks */,
+				98B81980BDA66377AEEDBB6F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LumaFilmCapture;
+			productName = LumaFilmCapture;
+			productReference = 31F8DB8443E0C421F6E3699E /* LumaFilmCapture.appex */;
+			productType = "com.apple.product-type.extensionkit-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -663,6 +732,9 @@
 				TargetAttributes = {
 					8E5C4709A57A60F2F305E392 = {
 						CreatedOnToolsVersion = 15.0;
+					};
+					84F2DB4FBDDE0F7FF3BEE731 = {
+						CreatedOnToolsVersion = 16.0;
 					};
 				};
 			};
@@ -681,6 +753,7 @@
 			projectRoot = "";
 			targets = (
 				8E5C4709A57A60F2F305E392 /* LumaFilm */,
+				84F2DB4FBDDE0F7FF3BEE731 /* LumaFilmCapture */,
 			);
 		};
 /* End PBXProject section */
@@ -698,6 +771,13 @@
 				CDB14823206A21C710CEEBF4 /* SPEKTRAFILM_LICENSE.txt in Resources */,
 				CE5E00405B834C153714A429 /* ThirdPartyNotices.txt in Resources */,
 				8A531BB3F02044C4EB0E9EEF /* LUTs in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		98B81980BDA66377AEEDBB6F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -822,7 +902,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		233719EC5449B4679E3C9111 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8E5C7CDD5EF72DBDCEC3F52C /* CaptureCameraView.swift in Sources */,
+				6B25A9C863919EDDFDCFABFB /* LumaFilmCaptureExtension.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		EE58C90D88B0345EA257554A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 84F2DB4FBDDE0F7FF3BEE731 /* LumaFilmCapture */;
+			targetProxy = 01C2E5B646343F1625F2264E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		48F3D7DC62B4B8078CC6A59F /* Debug */ = {
@@ -896,7 +993,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -913,7 +1010,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.31;
+				MARKETING_VERSION = 1.0.32;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -934,7 +1031,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -951,7 +1048,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.31;
+				MARKETING_VERSION = 1.0.32;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -959,6 +1056,68 @@
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_OBJC_BRIDGING_HEADER = "LumaFilm/LumaFilm-Bridging-Header.h";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		27D46C3C765E24835E3EB5C9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 43;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = LumaFilmCapture/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "LumaFilm 拍摄";
+				INFOPLIST_KEY_NSCameraUsageDescription = "LumaFilm 使用相机进行实时取景与拍摄。";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.32;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app.capture;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F08B94FCB68B72A6BBDE5328 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 43;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = LumaFilmCapture/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "LumaFilm 拍摄";
+				INFOPLIST_KEY_NSCameraUsageDescription = "LumaFilm 使用相机进行实时取景与拍摄。";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.32;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app.capture;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -982,6 +1141,15 @@
 			buildConfigurations = (
 				48C8D6707BF49A55F22619CB /* Debug */,
 				3FF490A190DBD79B901FDE99 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		44F5A3C7A4AD209111F3420B /* Build configuration list for PBXNativeTarget "LumaFilmCapture" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				27D46C3C765E24835E3EB5C9 /* Debug */,
+				F08B94FCB68B72A6BBDE5328 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

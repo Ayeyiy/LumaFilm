@@ -39,6 +39,7 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           swift --version
           plutil -lint LumaFilm/Info.plist
+          plutil -lint LumaFilmCapture/Info.plist
           xcodebuild -list -project LumaFilm.xcodeproj
 
       - name: Static checks
@@ -75,10 +76,16 @@ jobs:
           rm -rf build/ipa
           mkdir -p build/ipa/Payload
           cp -R "$APP" build/ipa/Payload/
-          # Ad-hoc signature only: Impactor / Sideloadly / AltStore re-sign the
-          # whole app with the user's Apple ID (same idea as S2Arm's
-          # S2A_SIGN=adhoc pipeline).
+          # Embedded ExtensionKit extension (Camera Control launch support):
+          # must exist and be signed before the containing app.
+          test -d "$APP/Extensions/LumaFilmCapture.appex"
+          # Ad-hoc signature only: iloader / Sideloadly / AltStore re-sign the
+          # whole app (including nested extensions) with the user's Apple ID.
+          for appex in build/ipa/Payload/LumaFilm.app/Extensions/*.appex; do
+            codesign --force --sign - "$appex"
+          done
           codesign --force --sign - build/ipa/Payload/LumaFilm.app
+          codesign --verify --deep --strict build/ipa/Payload/LumaFilm.app || true
           (cd build/ipa && zip -qry ../LumaFilm.ipa Payload)
           ls -lh build/LumaFilm.ipa
           unzip -l build/LumaFilm.ipa | sed -n '1,14p'

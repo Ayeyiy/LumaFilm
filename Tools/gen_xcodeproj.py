@@ -21,9 +21,15 @@ APP_DIR_NAME = "LumaFilm"
 PROJECT_NAME = "LumaFilm"
 BUNDLE_ID = "com.lumafilm.app"
 DEPLOYMENT_TARGET = "17.0"
+# Locked Camera Capture extension (makes the app selectable under
+# Settings -> Camera -> Camera Control -> Launch Camera).
+CAPTURE_DIR_NAME = "LumaFilmCapture"
+CAPTURE_TARGET_NAME = "LumaFilmCapture"
+CAPTURE_BUNDLE_ID = BUNDLE_ID + ".capture"
+CAPTURE_DEPLOYMENT_TARGET = "18.0"
 SWIFT_VERSION = "5.0"
-MARKETING_VERSION = "1.0.31"
-BUILD_NUMBER = "42"
+MARKETING_VERSION = "1.0.32"
+BUILD_NUMBER = "43"
 PROJECT_FORMAT_VERSION = 56
 XCODE_COMPAT = "Xcode 14.0"
 TOOLS_VERSION = "1500"
@@ -91,6 +97,8 @@ def quote(value: str) -> str:
 class Project:
     def __init__(self) -> None:
         self.swift_files: list[str] = []
+        # Sources of the Locked Camera Capture app extension (LumaFilmCapture/).
+        self.capture_swift_files: list[str] = []
         # Objective-C / Objective-C++ / C / C++ sources (vendored LibRaw + bridge).
         self.other_sources: list[str] = []
         self.resource_files: list[str] = []   # relative to LumaFilm/
@@ -123,6 +131,16 @@ class Project:
                 self.swift_files.append(rel)
             elif rel.endswith((".mm", ".m", ".cpp", ".c", ".metal")):
                 self.other_sources.append(rel)
+        capture = ROOT / CAPTURE_DIR_NAME
+        if not capture.is_dir():
+            raise SystemExit(f"missing capture extension folder {capture}")
+        if not (capture / "Info.plist").exists():
+            raise SystemExit(f"missing {capture / 'Info.plist'}")
+        for path in sorted(capture.glob("*.swift"), key=lambda p: p.name.casefold()):
+            self.capture_swift_files.append(path.name)
+        if not self.capture_swift_files:
+            raise SystemExit(f"no Swift sources in {capture}")
+
         for rel in ROOT_RESOURCE_FILES + FOLDER_RESOURCES:
             if not (app / rel).exists():
                 raise SystemExit(f"missing resource {app / rel}")
@@ -185,6 +203,27 @@ class Project:
         target_debug = uid("conf", "target", "Debug")
         target_release = uid("conf", "target", "Release")
 
+        # Locked Camera Capture extension target.
+        capture_target_id = uid("target", CAPTURE_TARGET_NAME)
+        capture_product_id = uid("product", CAPTURE_TARGET_NAME)
+        capture_sources_phase = uid("phase", "capture-sources")
+        capture_frameworks_phase = uid("phase", "capture-frameworks")
+        capture_resources_phase = uid("phase", "capture-resources")
+        capture_conf_list = uid("conf-list", "capture-target")
+        capture_debug = uid("conf", "capture-target", "Debug")
+        capture_release = uid("conf", "capture-target", "Release")
+        embed_phase = uid("phase", "embed-capture")
+        embed_build_id = uid("build", "embed-capture")
+        capture_dep_id = uid("dependency", "capture")
+        capture_proxy_id = uid("proxy", "capture")
+        capture_group = uid("group", CAPTURE_DIR_NAME)
+
+        def cap_file_id(name: str) -> str:
+            return uid("file-capture", name)
+
+        def cap_build_id(name: str) -> str:
+            return uid("build-capture", name)
+
         # PBXBuildFile
         a("/* Begin PBXBuildFile section */")
         for rel in self.swift_files + self.other_sources:
@@ -192,12 +231,47 @@ class Project:
         for rel in self.resource_files + self.folder_resources:
             name = rel.rsplit("/", 1)[-1]
             a(f"\t\t{self.build_id(rel)} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {self.file_id(rel)} /* {name} */; }};")
+        for name in self.capture_swift_files:
+            a(f"\t\t{cap_build_id(name)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {cap_file_id(name)} /* {name} */; }};")
+        a(f"\t\t{embed_build_id} /* {CAPTURE_TARGET_NAME}.appex in Embed ExtensionKit Extensions */ = {{isa = PBXBuildFile; fileRef = {capture_product_id} /* {CAPTURE_TARGET_NAME}.appex */; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};")
         a("/* End PBXBuildFile section */")
+        a("")
+
+        # PBXContainerItemProxy
+        a("/* Begin PBXContainerItemProxy section */")
+        a(f"\t\t{capture_proxy_id} /* PBXContainerItemProxy */ = {{")
+        a("\t\t\tisa = PBXContainerItemProxy;")
+        a(f"\t\t\tcontainerPortal = {project_id} /* Project object */;")
+        a("\t\t\tproxyType = 1;")
+        a(f"\t\t\tremoteGlobalIDString = {capture_target_id};")
+        a(f"\t\t\tremoteInfo = {CAPTURE_TARGET_NAME};")
+        a("\t\t};")
+        a("/* End PBXContainerItemProxy section */")
+        a("")
+
+        # PBXCopyFilesBuildPhase
+        a("/* Begin PBXCopyFilesBuildPhase section */")
+        a(f"\t\t{embed_phase} /* Embed ExtensionKit Extensions */ = {{")
+        a("\t\t\tisa = PBXCopyFilesBuildPhase;")
+        a("\t\t\tbuildActionMask = 2147483647;")
+        a('\t\t\tdstPath = "$(EXTENSIONS_FOLDER_PATH)";')
+        a("\t\t\tdstSubfolderSpec = 16;")
+        a("\t\t\tfiles = (")
+        a(f"\t\t\t\t{embed_build_id} /* {CAPTURE_TARGET_NAME}.appex in Embed ExtensionKit Extensions */,")
+        a("\t\t\t);")
+        a('\t\t\tname = "Embed ExtensionKit Extensions";')
+        a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        a("\t\t};")
+        a("/* End PBXCopyFilesBuildPhase section */")
         a("")
 
         # PBXFileReference
         a("/* Begin PBXFileReference section */")
         a(f"\t\t{product_id} /* {PROJECT_NAME}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {PROJECT_NAME}.app; sourceTree = BUILT_PRODUCTS_DIR; }};")
+        a(f'\t\t{capture_product_id} /* {CAPTURE_TARGET_NAME}.appex */ = {{isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = {CAPTURE_TARGET_NAME}.appex; sourceTree = BUILT_PRODUCTS_DIR; }};')
+        for name in self.capture_swift_files:
+            a(f"\t\t{cap_file_id(name)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {name}; sourceTree = \"<group>\"; }};")
+        a(f"\t\t{cap_file_id('Info.plist')} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};")
         for rel in self.swift_files + self.other_sources + self.resource_files + self.folder_resources + self.other_files:
             name = rel.rsplit("/", 1)[-1]
             if rel in self.folder_resources:
@@ -209,13 +283,14 @@ class Project:
 
         # PBXFrameworksBuildPhase
         a("/* Begin PBXFrameworksBuildPhase section */")
-        a(f"\t\t{frameworks_phase} /* Frameworks */ = {{")
-        a("\t\t\tisa = PBXFrameworksBuildPhase;")
-        a("\t\t\tbuildActionMask = 2147483647;")
-        a("\t\t\tfiles = (")
-        a("\t\t\t);")
-        a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
-        a("\t\t};")
+        for phase_id in (frameworks_phase, capture_frameworks_phase):
+            a(f"\t\t{phase_id} /* Frameworks */ = {{")
+            a("\t\t\tisa = PBXFrameworksBuildPhase;")
+            a("\t\t\tbuildActionMask = 2147483647;")
+            a("\t\t\tfiles = (")
+            a("\t\t\t);")
+            a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+            a("\t\t};")
         a("/* End PBXFrameworksBuildPhase section */")
         a("")
 
@@ -225,6 +300,7 @@ class Project:
         a("\t\t\tisa = PBXGroup;")
         a("\t\t\tchildren = (")
         a(f"\t\t\t\t{self.group_id('')} /* {APP_DIR_NAME} */,")
+        a(f"\t\t\t\t{capture_group} /* {CAPTURE_DIR_NAME} */,")
         a(f"\t\t\t\t{products_group} /* Products */,")
         a("\t\t\t);")
         a("\t\t\tsourceTree = \"<group>\";")
@@ -233,6 +309,7 @@ class Project:
         a("\t\t\tisa = PBXGroup;")
         a("\t\t\tchildren = (")
         a(f"\t\t\t\t{product_id} /* {PROJECT_NAME}.app */,")
+        a(f"\t\t\t\t{capture_product_id} /* {CAPTURE_TARGET_NAME}.appex */,")
         a("\t\t\t);")
         a("\t\t\tname = Products;")
         a("\t\t\tsourceTree = \"<group>\";")
@@ -266,6 +343,17 @@ class Project:
         for rel in sorted(self.groups):
             if rel:
                 emit_group(rel, False)
+        capture_children = [f"{cap_file_id(name)} /* {name} */" for name in self.capture_swift_files]
+        capture_children.append(f"{cap_file_id('Info.plist')} /* Info.plist */")
+        a(f"\t\t{capture_group} /* {CAPTURE_DIR_NAME} */ = {{")
+        a("\t\t\tisa = PBXGroup;")
+        a("\t\t\tchildren = (")
+        for child in sorted(capture_children, key=lambda item: item.split("/*")[-1].lower()):
+            a(f"\t\t\t\t{child},")
+        a("\t\t\t);")
+        a(f"\t\t\tpath = {CAPTURE_DIR_NAME};")
+        a('\t\t\tsourceTree = "<group>";')
+        a("\t\t};")
         a("/* End PBXGroup section */")
         a("")
 
@@ -278,15 +366,34 @@ class Project:
         a(f"\t\t\t\t{sources_phase} /* Sources */,")
         a(f"\t\t\t\t{frameworks_phase} /* Frameworks */,")
         a(f"\t\t\t\t{resources_phase} /* Resources */,")
+        a(f"\t\t\t\t{embed_phase} /* Embed ExtensionKit Extensions */,")
         a("\t\t\t);")
         a("\t\t\tbuildRules = (")
         a("\t\t\t);")
         a("\t\t\tdependencies = (")
+        a(f"\t\t\t\t{capture_dep_id} /* PBXTargetDependency */,")
         a("\t\t\t);")
         a(f"\t\t\tname = {PROJECT_NAME};")
         a(f"\t\t\tproductName = {PROJECT_NAME};")
         a(f"\t\t\tproductReference = {product_id} /* {PROJECT_NAME}.app */;")
         a("\t\t\tproductType = \"com.apple.product-type.application\";")
+        a("\t\t};")
+        a(f"\t\t{capture_target_id} /* {CAPTURE_TARGET_NAME} */ = {{")
+        a("\t\t\tisa = PBXNativeTarget;")
+        a(f'\t\t\tbuildConfigurationList = {capture_conf_list} /* Build configuration list for PBXNativeTarget "{CAPTURE_TARGET_NAME}" */;')
+        a("\t\t\tbuildPhases = (")
+        a(f"\t\t\t\t{capture_sources_phase} /* Sources */,")
+        a(f"\t\t\t\t{capture_frameworks_phase} /* Frameworks */,")
+        a(f"\t\t\t\t{capture_resources_phase} /* Resources */,")
+        a("\t\t\t);")
+        a("\t\t\tbuildRules = (")
+        a("\t\t\t);")
+        a("\t\t\tdependencies = (")
+        a("\t\t\t);")
+        a(f"\t\t\tname = {CAPTURE_TARGET_NAME};")
+        a(f"\t\t\tproductName = {CAPTURE_TARGET_NAME};")
+        a(f"\t\t\tproductReference = {capture_product_id} /* {CAPTURE_TARGET_NAME}.appex */;")
+        a("\t\t\tproductType = \"com.apple.product-type.extensionkit-extension\";")
         a("\t\t};")
         a("/* End PBXNativeTarget section */")
         a("")
@@ -302,6 +409,9 @@ class Project:
         a("\t\t\t\tTargetAttributes = {")
         a(f"\t\t\t\t\t{target_id} = {{")
         a("\t\t\t\t\t\tCreatedOnToolsVersion = 15.0;")
+        a("\t\t\t\t\t};")
+        a(f"\t\t\t\t\t{capture_target_id} = {{")
+        a("\t\t\t\t\t\tCreatedOnToolsVersion = 16.0;")
         a("\t\t\t\t\t};")
         a("\t\t\t\t};")
         a("\t\t\t};")
@@ -320,6 +430,7 @@ class Project:
         a("\t\t\tprojectRoot = \"\";")
         a("\t\t\ttargets = (")
         a(f"\t\t\t\t{target_id} /* {PROJECT_NAME} */,")
+        a(f"\t\t\t\t{capture_target_id} /* {CAPTURE_TARGET_NAME} */,")
         a("\t\t\t);")
         a("\t\t};")
         a("/* End PBXProject section */")
@@ -334,6 +445,13 @@ class Project:
         for rel in self.resource_files + self.folder_resources:
             name = rel.rsplit("/", 1)[-1]
             a(f"\t\t\t\t{self.build_id(rel)} /* {name} in Resources */,")
+        a("\t\t\t);")
+        a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        a("\t\t};")
+        a(f"\t\t{capture_resources_phase} /* Resources */ = {{")
+        a("\t\t\tisa = PBXResourcesBuildPhase;")
+        a("\t\t\tbuildActionMask = 2147483647;")
+        a("\t\t\tfiles = (")
         a("\t\t\t);")
         a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
         a("\t\t};")
@@ -352,7 +470,26 @@ class Project:
         a("\t\t\t);")
         a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
         a("\t\t};")
+        a(f"\t\t{capture_sources_phase} /* Sources */ = {{")
+        a("\t\t\tisa = PBXSourcesBuildPhase;")
+        a("\t\t\tbuildActionMask = 2147483647;")
+        a("\t\t\tfiles = (")
+        for name in self.capture_swift_files:
+            a(f"\t\t\t\t{cap_build_id(name)} /* {name} in Sources */,")
+        a("\t\t\t);")
+        a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        a("\t\t};")
         a("/* End PBXSourcesBuildPhase section */")
+        a("")
+
+        # PBXTargetDependency
+        a("/* Begin PBXTargetDependency section */")
+        a(f"\t\t{capture_dep_id} /* PBXTargetDependency */ = {{")
+        a("\t\t\tisa = PBXTargetDependency;")
+        a(f"\t\t\ttarget = {capture_target_id} /* {CAPTURE_TARGET_NAME} */;")
+        a(f"\t\t\ttargetProxy = {capture_proxy_id} /* PBXContainerItemProxy */;")
+        a("\t\t};")
+        a("/* End PBXTargetDependency section */")
         a("")
 
         # XCBuildConfiguration
@@ -421,6 +558,30 @@ class Project:
             "TARGETED_DEVICE_FAMILY": "\"1,2\"",
         }
 
+        capture_common = {
+            "APPLICATION_EXTENSION_API_ONLY": "YES",
+            "CODE_SIGN_STYLE": "Automatic",
+            "CURRENT_PROJECT_VERSION": BUILD_NUMBER,
+            "GENERATE_INFOPLIST_FILE": "YES",
+            "INFOPLIST_FILE": f"{CAPTURE_DIR_NAME}/Info.plist",
+            "INFOPLIST_KEY_CFBundleDisplayName": '"LumaFilm 拍摄"',
+            "INFOPLIST_KEY_NSCameraUsageDescription": '"LumaFilm 使用相机进行实时取景与拍摄。"',
+            "IPHONEOS_DEPLOYMENT_TARGET": CAPTURE_DEPLOYMENT_TARGET,
+            "LD_RUNPATH_SEARCH_PATHS": "(\n\t\t\t\t\t\"$(inherited)\",\n\t\t\t\t\t\"@executable_path/Frameworks\",\n\t\t\t\t\t\"@executable_path/../../Frameworks\",\n\t\t\t\t)",
+            "MARKETING_VERSION": MARKETING_VERSION,
+            "PRODUCT_BUNDLE_IDENTIFIER": CAPTURE_BUNDLE_ID,
+            "PRODUCT_NAME": '"$(TARGET_NAME)"',
+            "SDKROOT": "iphoneos",
+            "SKIP_INSTALL": "YES",
+            "SUPPORTED_PLATFORMS": '"iphoneos iphonesimulator"',
+            "SUPPORTS_MACCATALYST": "NO",
+            "SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD": "NO",
+            "SWIFT_EMIT_LOC_STRINGS": "NO",
+            "SWIFT_STRICT_CONCURRENCY": "minimal",
+            "SWIFT_VERSION": SWIFT_VERSION,
+            "TARGETED_DEVICE_FAMILY": '"1,2"',
+        }
+
         def emit_conf(cid: str, name: str, settings: dict[str, str]) -> None:
             a(f"\t\t{cid} /* {name} */ = {{")
             a("\t\t\tisa = XCBuildConfiguration;")
@@ -436,6 +597,8 @@ class Project:
         emit_conf(project_release, "Release", {**common_project, **release_project})
         emit_conf(target_debug, "Debug", target_common)
         emit_conf(target_release, "Release", target_common)
+        emit_conf(capture_debug, "Debug", capture_common)
+        emit_conf(capture_release, "Release", capture_common)
         a("/* End XCBuildConfiguration section */")
         a("")
 
@@ -455,6 +618,15 @@ class Project:
         a("\t\t\tbuildConfigurations = (")
         a(f"\t\t\t\t{target_debug} /* Debug */,")
         a(f"\t\t\t\t{target_release} /* Release */,")
+        a("\t\t\t);")
+        a("\t\t\tdefaultConfigurationIsVisible = 0;")
+        a("\t\t\tdefaultConfigurationName = Release;")
+        a("\t\t};")
+        a(f'\t\t{capture_conf_list} /* Build configuration list for PBXNativeTarget "{CAPTURE_TARGET_NAME}" */ = {{')
+        a("\t\t\tisa = XCConfigurationList;")
+        a("\t\t\tbuildConfigurations = (")
+        a(f"\t\t\t\t{capture_debug} /* Debug */,")
+        a(f"\t\t\t\t{capture_release} /* Release */,")
         a("\t\t\t);")
         a("\t\t\tdefaultConfigurationIsVisible = 0;")
         a("\t\t\tdefaultConfigurationName = Release;")
@@ -570,7 +742,8 @@ def main() -> int:
         if stale:
             print("out of date: " + ", ".join(stale))
             return 1
-        print(f"Xcode project is up to date ({len(project.swift_files)} Swift files, "
+        print(f"Xcode project is up to date ({len(project.swift_files)} Swift files + "
+              f"{len(project.capture_swift_files)} capture-ext Swift files, "
               f"{len(project.other_sources)} ObjC/C++ files, "
               f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder refs).")
         return 0
@@ -580,7 +753,8 @@ def main() -> int:
         path.write_text(text, encoding="utf-8", newline="\n")
         print(f"wrote {path.relative_to(ROOT)}")
     print(f"{len(project.swift_files)} Swift files, {len(project.other_sources)} ObjC/C++ files, "
-          f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder references")
+          f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder references, "
+          f"{len(project.capture_swift_files)} capture-ext Swift files")
     return 0
 
 
