@@ -1,6 +1,22 @@
 import AppIntents
 import Foundation
 
+/// Names shared between the intent and the app UI for a launch from the
+/// Camera Control button.
+///
+/// Not gated on iOS 18: the app target still deploys to iOS 17 and reads the
+/// pending flag / observes the notification in `RootView` and `AppModel`.
+enum LumaFilmCameraControlLaunch {
+    /// `UserDefaults` flag set by `LumaFilmCaptureIntent.perform()` when the
+    /// system launches the app (device unlocked); the app consumes it and
+    /// brings the viewfinder tab to the front.
+    static let pendingKey = "camera.pendingCameraControlLaunch"
+
+    /// Posted in-process by the intent so an app that is already running
+    /// reacts immediately instead of waiting for the next scene activation.
+    static let didRequestNotification = Notification.Name("com.lumafilm.app.cameraControlLaunch")
+}
+
 /// App context shared between LumaFilm and its Locked Camera Capture extension.
 ///
 /// Kept deliberately dependency-free: this file is compiled into both the app
@@ -33,11 +49,15 @@ struct LumaFilmCaptureIntent: CameraCaptureIntent {
     static let title: LocalizedStringResource = "LumaFilm"
     static let description: IntentDescription = IntentDescription("用 LumaFilm 的胶片色彩直接开始拍摄。")
 
-    /// Invoked when LumaFilm is launched from the Camera Control button while
-    /// the device is unlocked. The app opens straight into its viewfinder, so
-    /// there is nothing else to do here.
+    /// Invoked when the Camera Control button launches LumaFilm while the
+    /// device is unlocked. The system opens the app for us; leave a flag (and
+    /// a notification for a warm app) so the UI switches to the viewfinder
+    /// tab and starts the capture session, ready for the next button press to
+    /// shoot (`CameraScreen` handles `onCameraCaptureEvent`).
     @MainActor
     func perform() async throws -> some IntentResult {
-        .result()
+        UserDefaults.standard.set(true, forKey: LumaFilmCameraControlLaunch.pendingKey)
+        NotificationCenter.default.post(name: LumaFilmCameraControlLaunch.didRequestNotification, object: nil)
+        return .result()
     }
 }

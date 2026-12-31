@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import UIKit
 
@@ -89,6 +90,13 @@ struct CameraScreen: View {
         // stale look / strength (e.g. intensity slider moves).
         .onChange(of: app.cameraSettings) { _, newValue in
             camera.syncPreview(settings: newValue, cubes: library.resolve(newValue))
+        }
+        // Hardware shutter: a full press of the Camera Control button (and the
+        // Action button / volume keys) exposes a photo exactly like tapping the
+        // on-screen shutter. `onCameraCaptureEvent` needs iOS 18 and a running
+        // capture session; on iOS 17 the helper is a no-op.
+        .cameraControlCaptureEvent(isEnabled: camera.status == .running && app.tab == .camera) {
+            captureFromCameraControl()
         }
     }
 
@@ -767,6 +775,16 @@ struct CameraScreen: View {
     }
 
     // MARK: - Actions
+
+    /// Hardware-button shutter (Camera Control full press, Action button or
+    /// volume keys). Mirrors the on-screen shutter button: ignored while the
+    /// session is not running, while a frame is still being exposed, or while
+    /// a sheet (roll / formulas) covers the viewfinder.
+    private func captureFromCameraControl() {
+        guard app.tab == .camera, camera.status == .running, !camera.isCapturing,
+              !showRoll, !showPresets else { return }
+        capture()
+    }
 
     private func capture() {
         let activeSettings = app.cameraSettings
@@ -2024,5 +2042,29 @@ struct CameraPresetSheet: View {
     private func swatch(for settings: LookSettings) -> [Color] {
         guard let id = settings.primaryLookID else { return LookSwatch.originalColors }
         return app.library.swatchColors(for: id)
+    }
+}
+
+// MARK: - Hardware capture events (Camera Control / Action button / volume keys)
+
+/// Registers the hardware capture handler when the running OS supports it.
+///
+/// `onCameraCaptureEvent` is iOS 18+, while LumaFilm still builds for iOS 17;
+/// the modifier is a no-op on older systems. The system only delivers events
+/// while the app is active with a running capture session, and turns the
+/// button back to its default behaviour whenever `isEnabled` is false.
+private extension View {
+    @MainActor @ViewBuilder
+    func cameraControlCaptureEvent(isEnabled: Bool, onShutter: @escaping () -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            self.onCameraCaptureEvent(isEnabled: isEnabled) { event in
+                // Fire on release ("press up"), the phase Apple recommends
+                // for initiating capture; `.began` / `.cancelled` do nothing.
+                guard event.phase == .ended else { return }
+                onShutter()
+            }
+        } else {
+            self
+        }
     }
 }

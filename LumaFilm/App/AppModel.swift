@@ -135,6 +135,30 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(data, forKey: Self.cameraSettingsKey)
     }
 
+    // MARK: - Camera Control / capture extension launch
+
+    /// Brings the viewfinder to the front after the Camera Control button or
+    /// the capture extension launched the app.
+    ///
+    /// The home-screen icon always opens on the camera tab, but a warm app may
+    /// have been left on 暗房 / 胶片 / 设置 while backgrounded. Launching from
+    /// the Camera Control button must land on the viewfinder with a running
+    /// session — otherwise the hardware shutter receives no capture events
+    /// and the app looks launched but cannot shoot.
+    func handleCameraControlLaunch() {
+        tab = .camera
+        camera.start()
+    }
+
+    /// Consumes the flag `LumaFilmCaptureIntent.perform()` leaves when the
+    /// system launches the app from the Camera Control button while unlocked.
+    func consumeCameraControlLaunch() {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: LumaFilmCameraControlLaunch.pendingKey) else { return }
+        defaults.removeObject(forKey: LumaFilmCameraControlLaunch.pendingKey)
+        handleCameraControlLaunch()
+    }
+
     // MARK: - Camera look
 
     /// Selects a LUT (or `nil` for "Original") as the viewfinder's primary look,
