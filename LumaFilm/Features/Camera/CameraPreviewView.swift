@@ -114,13 +114,7 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
             settings: snapshot.settings,
             cubes: snapshot.cubes,
             maxDimension: previewMaxDimension,
-            // Keep the LUT pass on its own command buffer. The LUT renderer
-            // owns a separate CIContext; sharing this drawable command buffer
-            // across both CIContexts and a hand-encoded Metal pass can leave
-            // the preview sampling an unfinished LUT texture on some devices.
-            // This A/B path waits for the LUT output before the final preview
-            // render is encoded below.
-            commandBuffer: nil
+            commandBuffer: commandBuffer
         )
         let extent = output.extent
         guard extent.width > 1, extent.height > 1 else { return }
