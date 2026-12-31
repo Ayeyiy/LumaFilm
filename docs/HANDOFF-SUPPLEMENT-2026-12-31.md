@@ -418,3 +418,22 @@ v1.0.23 修正：`LookSettings.filmExposureBias = -0.9` 只作用于 `RenderPipe
 
 遗留（非阻塞，留给后续版本）：不同胶片的 LUT 提亮斜率可能不同（可按 look 调 `defaultExposure`）；CPU 查表在取景路径每帧一次 `createCGImage` 读回 + 全幅三线性，可能掉帧（确认后再优化或把 Metal 通道修好加回）；取景色彩标签硬编码 sRGB（开广色域前需读 `CVImageBufferGetColorSpace`）；HDR 重影、镜头切换延迟等既有项。
 
+---
+
+## 18. v1.0.24（build 35）：体验与性能批次
+
+`v1.0.23` 验收通过后的下一批改动（此前都在工作区未构建，`1c23165` 为本地存档提交）：
+
+| 项 | 改动 |
+|---|---|
+| 取景 CPU LUT 提速 | `CPUColorLUT.apply` 由 `createCGImage` + `CGContext.draw` 两次全幅拷贝改为一次 `CIContext.render(_:toBitmap:rowBytes:bounds:format: .RGBA8, colorSpace: sRGB)` 直接进字节缓冲 |
+| HDR 运动重影 | `HDRFusion` 增加分块运动掩码：256 px 代理上 16×16 tile 的 NCC（基线 0 帧 vs ±2 EV 帧），不一致的 tile 生成掩码传给 `hdrFuse` kernel，运动处只用 0 EV 基准帧（无重影），静止处保持多帧 HDR |
+| 镜头切换延迟 | `CameraModel` 抽出 `applyPhotoOutputMaxDimensions()` 并入切镜头 / ProRAW 重启用配置块，一次切换 1 次 `begin/commitConfiguration`（原 2–3 次） |
+| 取景框去液态玻璃 | look 徽章、变焦条（`ZoomControl` 的读数/挡位圆、去掉 `GlassEffectContainer`）改实色（`solidPill` 等修饰符，`Theme.swift`）；其余（顶栏、强度面板、chips、± 按钮、各 sheet）玻璃全部保留 |
+| 变焦条改原生相机样式 | `ZoomControl` 改为圆形挡位（38 pt），选中琥珀实心圆 / 未选半透明黑圆；拖动或停在两挡之间时最近圆显示实时倍率并高亮 |
+| 按钮点击可靠性 | EV ± 与强度 ± 的点击区从 28/30 pt 扩到 38 pt + `contentShape`；强度 chips 整块 `contentShape`；`setPrimaryIntensity` 容差改严格比较 |
+| 虚拟多摄（后摄） | `discoverLenses(.back)` 优先返回**一个**虚拟设备（`.builtInTripleCamera` → `.builtInDualWideCamera` → `.builtInDualCamera` → `.builtInWideAngleCamera`），挡位共用该 device（id `uniqueID#factor`）；`applyZoom` 同 device 只设 `videoZoomFactor`（点按 ramp / 拖动直写），不再 `reconfigureInput`；`rawZoom(forDisplay:lens:)` 处理「虚拟设备 raw 相对最广 constituent」换算；`cappedStops` 按 `maxAvailableVideoZoomFactor × base` 裁剪挡位 |
+
+产物：v1.0.24 IPA 9,644,001 B，SHA-256 `851ce38771317cd6769e959936fc2cd4d3f658cfa6b51f983433fe3da7bbd50b`，版本 1.0.24 (35)，`dist/LumaFilm.ipa` 已替换。
+
+真机待验证：虚拟多摄下的 0.5×–长焦无缝变焦、ProRAW/48MP/闪光/HDR、对焦、EV、前后摄切换；HDR 运动场景重影改善；取景帧率。若虚拟多摄有异常可回滚到 `1c23165`（独立物理镜头 + 单次 session 重配）。
