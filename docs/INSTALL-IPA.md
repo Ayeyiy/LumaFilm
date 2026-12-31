@@ -1,21 +1,21 @@
-# 用 iloader 把 LumaFilm 装到 iPhone（无需 Mac）
+# 安装指南：用 iloader 自签安装 LumaFilm（无需 Mac）
 
-这份指南说明怎么把 LumaFilm 装到自己的 iPhone 上：**GitHub Actions 的 macOS 运行器云端编出未签名的 `LumaFilm.ipa`，Windows 上用 [iloader](https://github.com/nab138/iloader) 登录自己的 Apple ID 签名并经 USB 安装**（免费 Apple ID 签名 7 天有效，到期重签覆盖安装即可）。
+本指南介绍如何在没有 Mac 的情况下把 LumaFilm 安装到 iPhone：**GitHub Actions 在 macOS 运行器上编译出未签名的 `LumaFilm.ipa`，在 Windows 上通过 [iloader](https://github.com/nab138/iloader) 登录自己的 Apple ID 签名并经 USB 安装**。免费 Apple ID 签名有效期 7 天，到期覆盖安装即可续签。
 
-> **为什么不是 Impactor / plumesign？** 早先版本照搬 S2Arm 的分发链路，用 S2Arm 随包的 Impactor / plumesign 签名。2026-12-25 Apple 修改了 Apple ID 登录接口（GrandSlam），旧工具登录一直报 `-20970 Your account information was entered incorrectly`（密码根本没被检查），换密码也没用。iloader v2.4.8（2026-12-26）已修复该问题，现在统一用 iloader。`dist/sideload-impactor/` 仅作历史保留，不再使用。
+> **关于旧版签名工具**：2026-12-25 Apple 调整了 Apple ID 登录接口（GrandSlam），旧版 Impactor / plumesign 登录时会持续报 `-20970 Your account information was entered incorrectly`。iloader v2.4.8（2026-12-26）已适配新接口，现统一使用 iloader；`dist/sideload-impactor/` 仅作历史保留。
 
 ## 准备
 
 - iPhone，**iOS 17 或更高**，解锁并信任电脑（手机上点「信任」）。
 - **开发者模式**（iOS 16+）：设置 → 隐私与安全性 → 开发者模式。装完第一次若提示开启，打开并重启即可。
-- Windows 需要 Apple 移动设备驱动（Microsoft Store 搜「Apple 设备」或装 iTunes；本机已有 Apple Mobile Device Service）。
+- Windows 需要 Apple 移动设备驱动（Microsoft Store 搜索「Apple 设备」，或安装 iTunes）。
 - iloader：本仓库 `dist/sideload-iloader/iloader-windows-x64.exe`（v2.4.8，官方 Release 原文件未修改；同目录 `iloader-windows-x64.exe.sig` 为发布校验文件）。也可从 [nab138/iloader](https://github.com/nab138/iloader) 的 Releases 下载最新版。
 
 ## 第 1 步：拿到 LumaFilm.ipa
 
 任选其一：
 
-1. **直接下载**：GitHub Releases 页面最新 tag（当前 [`v1.0.30`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.30)）里的 `LumaFilm.ipa`，或仓库里的 `dist/LumaFilm.ipa`。
+1. **直接下载**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 tag（当前 [`v1.0.30`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.30)，build 41）中的 `LumaFilm.ipa`，或使用仓库内 `dist/LumaFilm.ipa`。
 2. **自己出包**：把仓库 push 到你的 GitHub（`main` 上的提交会自动跑 `iOS IPA` 工作流，在 Actions 运行页底部 Artifacts 下载 `LumaFilm-ipa.zip` 解压得到 `LumaFilm.ipa`）；打 `v*` tag 推送后 IPA 会自动挂到 Release：
 
    ```bash
