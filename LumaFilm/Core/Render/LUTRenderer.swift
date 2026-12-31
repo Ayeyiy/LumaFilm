@@ -199,13 +199,13 @@ final class LUTRenderer {
         lock.unlock()
 
         let n = cube.size
-        let descriptor = MTLTextureDescriptor.texture3DDescriptor(
-            pixelFormat: .rgba32Float,
-            width: n,
-            height: n,
-            depth: n,
-            mipmapped: false
-        )
+        let descriptor = MTLTextureDescriptor()
+        descriptor.textureType = .type3D
+        descriptor.pixelFormat = .rgba32Float
+        descriptor.width = n
+        descriptor.height = n
+        descriptor.depth = n
+        descriptor.mipmapLevelCount = 1
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
