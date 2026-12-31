@@ -1,0 +1,240 @@
+# LumaFilm 补充交接 · 2026-12-31 · v1.0.17 之后（暗部发黑 / 胶片 LUT 反复 8 版未解决）
+
+**状态：未解决。**
+v1.0.10 → v1.0.17 连续 8 个版本都在修同一现象（取景与成片整体死黑、暖色发红、强度无变化、暗房无 LUT 效果），真机每次都反馈「还是黑 / 没变化」。
+**从本交接起，停止在 LUT 域、色彩空间上继续猜；先拿到设备诊断读数，再按 §6 的判定树改。**
+上一份契约（协作规则、验收清单、历史台账）在 `docs/HANDOFF-ACCEPTANCE.md`，本文只补这次没解决的问题。
+
+| 项 | 值 |
+|----|----|
+| 基线 | `e0086f0`（main，**v1.0.17 / build 28**） |
+| 仓库 | `Ayeyiy/LumaFilm`（Windows 无本地 Xcode，所有 iOS 构建只能走 GitHub Actions） |
+| 项目路径 | `C:\Users\zhang\WorkBuddy\2026-12-30-14-57-56` |
+| 用户素材 | `C:\Users\zhang\OneDrive\桌面\`（`IMG_0741.DNG` 原图 / `IMG_0742.PNG` 取景 / `IMG_0743.JPG` 成片） |
+| 真机 | iPhone 17 Pro（ProRAW 48 MP，Center Stage 前置） |
+| 当前产物 | `dist/LumaFilm.ipa` = v1.0.17，9,634,071 B，SHA-256 `e964c25a2ff41042d7dd0dfd7c89945309b10675cfebfc28bb04ce7547eef3a3` |
+
+---
+
+## 1. 现象（用户原话，按时间）
+
+| 反馈版本 | 用户原话 / 可观察事实 |
+|----------|----------------------|
+| v1.0.10 | 「Portra 400 暗光暖色仍压黑发红」「强度 100% / 25% / 0% 调节没反应不变化」「胶片条缩略图发黑」「HDR 多帧打开后无法关闭」 |
+| v1.0.11 | 「还是死黑，没有任何变化，强度改成 0 也是死黑没变化」；给出 `IMG_0728.DNG` + `IMG_0727.JPG` |
+| v1.0.12 | 「手机上并没有生效还是死黑」「预览画面和拍摄的成片都是死黑」 |
+| v1.0.13 | 「实时预览还是黑的，没生效，暗房里是反着来的一直是原图没有 LUT 的效果」（`IMG_0732.PNG` / `IMG_0731.PNG`） |
+| v1.0.14 | 「v1.0.12 的时候都正确解码了，可是一装机就不生效，为什么」 |
+| v1.0.15 | 「还不对」；给出 `IMG_0741.DNG` / `IMG_0742.PNG` / `IMG_0743.JPG` |
+| v1.0.17 | 「你还是没改好，补充交接吧」 |
+
+**成片量化（v1.0.15 用户的 `IMG_0743.JPG`，对照 `IMG_0741.DNG` 用 rawpy 解出的底图）**
+- 成片均值 R 40.6 / G 34.3 / B 31.5；**47.1% 像素为纯 0**；最大值 157。
+- 同期取景截图 `IMG_0742.PNG` 同样暗。
+- rawpy 对同一 DNG 解码 mean ≈ (112, 106, 94)，曝光正常。
+
+**最重要的两条定性事实**
+1. **每个版本的现象几乎完全一样**（用户原话「没有任何变化」）——修复没有在任何一环产生可见效果。
+2. **强度 0% 也黑**——而 0% 时 LUT 代码根本不执行（见 §5）。
+
+---
+
+## 2. 八轮修复：假设 → 改动 → 真机结果
+
+| 版本 / build | commit | 这一版的假设 | 实际改动 | 真机结果 |
+|---|---|---|---|---|
+| v1.0.10 (21) | `3966e8d` | Core Image 的 `CILinearToSRGB*` 被并入色彩管理失效 → 换自定义 `CIColorKernel` 夹住 `CIColorCube`；强度改 kernel 内混合；删实时缩略图；HDR 改单开关；加 LibRaw + 解码器/色彩空间设置 | 见台账 | 仍黑、强度仍无变化 |
+| v1.0.11 (22) | `6cbd626` | `CIColorCube` 要读 sRGB 值 → 把 **CIContext 工作空间改成 gamma 编码 `extendedSRGB`**；强度改 `CIColorMatrix` + `SourceOver` | `ColorSpaceResolver.workingSpace = extendedSRGB` | 仍黑；且这是后来被认定为「引入回归」的一版 |
+| v1.0.12 (23) | `c9397aa` | ① RAW 线性输出被当 sRGB 显示；② ProRAW 默认 boost/ltm 二次压黑；③ 0% 强度被持久化 | 加 `rawDisplayContext`（线性→sRGB）；ProRAW 影调标定；启动时把 <2% 强度恢复 `defaultIntensity` | 仍黑 |
+| v1.0.13 (24) | `b9d228d` | 设备上 `CIColorCube` 的查表域与预期不同 → 启动探针实测 4 种域模型并自动重烘焙 | `LUTDomain.swift` + `AdaptedCubeCache` | 探针显示「sRGB 直通（无需校正）」，**取景仍黑、暗房一直原图无 LUT** |
+| v1.0.14 (25) | `4683f4e` | 2³ 合成探针不可信 → 用真实 `portra400` 33³ 立方体、分成片/取景两条路径探针 | 重写 `LUTDomain.swift`；取景帧均值诊断 | 仍黑（细节见台账） |
+| v1.0.15 (26) | `c51cedb` | 不再依赖 `CIColorCube` 色彩管理 → 自写 Metal 3D 纹理查表通道 | 新增 `LUTRenderer.swift`（BGRA8 纹理 → 全屏 MSL 采样 3D LUT → 按强度 mix）；删除 `LUTDomain.swift` | 仍黑（成片统计见 §1） |
+| v1.0.16 (27) | `e302b8e` | 运行时编译 shader 失败/`rgba32Float` 不可线性过滤 → 构建期编译 + `rgba16Float` | `LUTShaders.metal` 进 Sources；`rgba16Float` 3D 纹理；`LUTRenderer.statusText` 进设置页 | 无独立反馈 |
+| v1.0.17 (28) | `26b0d6d` | v1.0.11 的 gamma 工作空间让整条链路被 gamma 解码一次 → 恢复 `extendedLinearSRGB` + 加管线自检 | 工作空间恢复线性；`RenderService.pipelineSelfTestSummary` 进设置页 | **用户：「你还是没改好」** |
+
+产物明细见 §9。
+
+---
+
+## 3. 当前一帧的路径（代码地图，v1.0.17）
+
+**取景（每帧，`PreviewRenderer.draw`）**
+```
+AVCaptureVideoDataOutput（BGRA, `PreviewFrameStore.submit`)
+  → CIImage(cvPixelBuffer:, options: [.colorSpace: sRGB]).oriented(...)
+  → RenderPipeline.processPreview(maxDimension: 1280, commandBuffer: cb)
+      process: normalize → applyGeometry → applyColor → applyEffects
+        applyColor: exposure(CIExposureAdjust)
+                  → warmth/tint(通道增益)
+                  → primary LUT: applyLUT → LUTRenderer.apply(image, cube, level, cb)
+                  → secondary LUT（同上）
+                  → contrast/saturation(CIColorControls) → highlights/shadows
+                  → vibrance → fade(CIToneCurve) → sharpen
+        applyEffects: halation → grain → vignette
+  → aspect-fit 变换 → composited(over 不透明画布)
+  → context(for: sRGB).render(composed, to: drawable.texture, commandBuffer: cb, colorSpace: sRGB)
+```
+
+**成片（`CaptureProcessor`）**
+```
+RenderService.decode(data:)
+  RAW → Apple: CIRAWFilter.outputImage（场景线性） → rawDisplayContext（线性工作空间→sRGB）createCGImage → CIImage(cgImage:)
+      或 LibRaw: LibRawBridge.decode(data) → UIImage 16bit sRGB → CIImage
+  → RenderService.shared.photo → RenderPipeline.process（同 applyColor/applyEffects，commandBuffer = nil）
+  → context(for: active).createCGImage(format: .RGBA8, colorSpace: active.output)
+```
+
+**CIContext**：`RenderService.makeContext(device:output:)` → `.workingColorSpace = extendedLinearSRGB`，`.outputColorSpace = sRGB | displayP3`。`RenderService` 与 `PreviewRenderer`、`LUTRenderer` 各自持有一份（device 都是 `MTLCreateSystemDefaultDevice()`）。
+
+**LUT 通道（`LUTRenderer.apply`）**
+1. `context.render(normalized, to: sourceTexture(bgra8Unorm), commandBuffer: cb, bounds:, colorSpace: sRGB)` → 纹理内是 sRGB 编码字节。
+2. `LUTShaders.metal`：`lumaLUTVertex` 全屏三角形；`lumaLUTFragment` 采样 `source`，`coord = (rgb*(N-1)+0.5)/N`，采样 `rgba16Float` 3D 纹理（`filter::linear`、`address::clamp_to_edge`），`mix(base.rgb, graded, strength)`。
+3. 返回值 `CIImage(mtlTexture: outputTexture, options: [.colorSpace: sRGB])` 回到后段图。
+4. `apply` 返回 nil 时（Metal 不可用）回退 `CIColorCube`（**在线性工作空间下会把线性值喂给 cube，观感上就是压黑发红**）。
+
+**设置页诊断（`SettingsScreen` → 「解码与色彩」卡 / 「取景器」卡）**
+- `当前生效：<sRGB|Display P3>（屏幕…广色域 P3）`
+- `胶片 LUT 通道：<LUTRenderer.shared.statusText>`（正常应为「Metal 3D 纹理（正常）」；否则「Core Image 回退（<unavailableReason>）」）
+- `管线自检（灰阶 64/128/192 → 原片 / Portra 400）：<summary>`（期望 `64·128·192 / 101·193·214`）
+- `取景帧原始均值 R·G·B`（每 24 帧 16×16 采样；正常室内应约 60–140，个位数说明相机帧本身是暗的）
+
+---
+
+## 4. 假设账本
+
+**已有证据否定（不要再在这些方向反复修）**
+
+| 假设 | 否定依据 |
+|---|---|
+| LUT 数据 / 烘焙参数错 | Python 参考渲染与离线对照图正确；13 枚 cube 解包哈希与清单一致（v1.0.8 重烘后一直未变） |
+| 强度混合公式错 | 三版实现（`CIColorMatrix`+`SourceOver` → kernel 内混合 → MSL `mix`）现象不变 |
+| `CIColorCube` 查表域问题 | v1.0.13/14 设备探针实测报「sRGB 直通」，v1.0.15 起彻底绕开 `CIColorCube`，**仍黑** |
+| 探针 / 自适应重烘焙能解决 | v1.0.13、v1.0.14 两版专做这个，真机无变化；v1.0.15 已删除 `LUTDomain.swift` |
+| 着色器语法错导致运行时静默失败 | v1.0.16 改为构建期编译（语法错会让 CI 失败）+ `rgba16Float`，现象未变 |
+| 工作空间 gamma 编码导致暗一档（v1.0.17 的修复） | 用户仍反馈「没改好」——**但尚未确认装机版本号，需先排除安装未更新** |
+
+**尚未排除（按可能性排序）**
+
+1. **`LUTRenderer.isAvailable == false`：实际一直在跑 `CIColorCube` 回退。** v1.0.17 恢复线性工作空间后，回退路径恰好＝线性值查表＝压黑发红。可能原因：`default.metallib` 没进 app bundle、`lumaLUTVertex/lumaLUTFragment` 符号名不符、pipeline 创建失败。**验证只差一行字**（设置 →「胶片 LUT 通道」）。
+2. **相机取景帧本身就是暗的 / 是线性值**（`videoSettings`、像素格式或 HDR 格式问题）。「取景帧原始均值 R·G·B」可直接判定。
+3. **取景与成片是两条独立的问题**（成片走 `RenderService.decode` → ProRAW 解码仍暗；取景帧 feed 暗）。两类图都黑不等于同一根因。
+4. **覆盖安装没有真正更新二进制**（连续 8 版现象一模一样值得花 1 分钟排除：设置 → 关于 的版本号应为 `1.0.17 (28)`）。
+5. **暗房路径单独坏**：`EditorModel` → `RenderService.shared.previewImage(source:)`；v1.0.13 反馈「暗房一直是原图没 LUT」。
+
+---
+
+## 5. 最有力的一条线索：0% 强度也黑
+
+`RenderPipeline.applyLUT` 第一行：
+
+```swift
+let level = CGFloat(min(max(intensity, 0), 1))
+guard level > 0.001 else { return image }   // 0% 直接原样返回，LUT 一行都不执行
+if let rendered = LUTRenderer.shared.apply(...) { return rendered }
+```
+
+用户 v1.0.11 反馈「强度改成 0 也是死黑」⇒ **黑不可能只由 LUT 造成**（除非「0%」从未真正到达渲染，见 §7.1）。
+这解释了为什么 8 轮改 LUT 域 / 工作空间都没有可见变化：**作用点可能根本不在发黑的环节上**。
+
+---
+
+## 6. 下一步：先取诊断，再按判定树改
+
+### 6.1 请用户提供（可直接照发）
+
+> 麻烦发两样东西，先不用改别的：
+> 1. 设置 → 关于 页面截图（确认版本号是 1.0.17 (28)）。
+> 2. 设置 → 「解码与色彩」整张卡片 + 滑到「取景器」那一行的截图——要看到「胶片 LUT 通道：…」「管线自检：…」「取景帧原始均值 R·G·B：…」这三行文字。
+> 3. 再拍一张成片（原图 + 成片最好都给我）。
+
+同时问一句：发黑的场景是**标准拍摄**（HEIC/JPEG）还是 **ProRAW**，还是两者都黑。
+
+### 6.2 判定树
+
+| 诊断观察 | 结论 | 下一步动作 |
+|---|---|---|
+| 关于里版本 < 1.0.17 (28) | 装机未更新 | 用 iloader 覆盖重装，重新看现象 |
+| `胶片 LUT 通道：Core Image 回退（…）` | Metal 通道没建起来，跑的是 `CIColorCube` 回退；线性工作空间下必然压黑 | 看括号里的 `unavailableReason`：`default.metallib missing` → 查 pbxproj 是否把 `LUTShaders.metal` 编进 target、app bundle 里有没有 `default.metallib`；`shader functions missing` → 查函数名；`pipeline: …` → 查管线和像素格式 |
+| `管线自检` 的**原片**读数 ≠ `64·128·192` | 问题与 LUT 无关：输入编码或输出编码环节 | 查：输入的 `CIImage` 是否被标成 sRGB（取景为 `CVPixelBuffer` 标记）、`makeContext` 的 working/output、`createCGImage` 的 `colorSpace` |
+| 原片对、Portra ≠ `101·193·214` | LUT 步骤（`LUTRenderer` 纹理 / 坐标 / strength / `cubes.cube(for:)` 是否拿到 cube） | 查 `LUTRenderer.lutTexture(for:)`、`apply` 的 `params`、`ResolvedCubes` |
+| 两行都对，但取景仍黑 | 自检（`commandBuffer: nil`，CGImage 输入）正常，真实取景（共享 `commandBuffer`，CVPixelBuffer 输入）异常 | ① A/B：取景路径改 `LUTRenderer.apply(..., commandBuffer: nil)`（内部自建 buffer + `waitUntilCompleted`）；② 查 `CIImage(mtlTexture:)` 坐标朝向；③ 看「取景帧原始均值」 |
+| `取景帧原始均值` 个位数 / 十几（正常室内 60–140） | 相机 feed 本身暗 | 查 `CameraModel` 的 `videoSettings` / 像素格式（是否 10-bit HDR 格式被当 BGRA 用）/ 实际输出 |
+| 取景正常、只有成片黑 | 成片路径（`RenderService.decode` / `photo` / 导出） | 分支查 `decodeWithAppleRAW` 的 `rawDisplayContext`、`photo` 的 `context`、`PhotoExporter` 写入色彩标签 |
+
+**原则：一版只改一个变量；每次出包后只请用户回一张设置页截图 + 一句话现象。** 不要再一版里同时改三件事（这是前 8 版反复失效的直接原因之一）。
+
+---
+
+## 7. 本轮读代码新发现（未改动代码）
+
+1. **`AppModel.swift:66-68` 每次启动都把持久化强度 <2% 改回 `defaultIntensity`。**
+
+   ```swift
+   if let id = loaded.primaryLookID, loaded.primaryIntensity < 0.02 {
+       loaded.primaryIntensity = library.look(for: id)?.defaultIntensity ?? 1.0
+   }
+   ```
+
+   用户把强度调到 0% 后只要退出重进就变回 100%。这是「强度 0% 没效果」的直接原因之一（用户以为 0% 生效，实际重启后又是 100%）。**应改为只迁移一次**（`UserDefaults` 布尔标记，迁移后置位）。**P1，与黑图无关，独立修。**
+
+2. **过时注释会误导下一任**（代码已是线性工作空间 + Metal 通道，注释还写 gamma 编码 sRGB + `CIColorCube`）：
+   - `RenderPipeline.swift` L7–10（顶部）
+   - `ColorSpaceSetting.swift` L85–93（`ResolvedColorSpaces` 文档）
+   - `RenderService.swift` L134–144（`makeContext` 文档）
+   - `CameraPreviewView.swift` L88–91（`context(for:)` 前注释）
+
+3. **取景路径跨 CIContext 共用一个 `MTLCommandBuffer`**：`PreviewRenderer` 的 `context`（`RenderService.makeContext`）与 `LUTRenderer` 自己的 `context` 都把命令编进同一个 `cb`，中间夹着 `buffer.makeRenderCommandEncoder`。理论上可行，**但从未在设备上验证过**；这是「自检正常、取景仍黑」时第一嫌疑。建议做 A/B（见 §6.2）。
+
+4. `LUTRenderer.apply` 每次调用新建两张与帧同尺寸的 `bgra8Unorm` 纹理（取景 1280 长边），无池化——性能隐患，非正确性问题。
+
+5. `RenderService.pipelineSelfTestSummary` 是 `static let`，首次访问时只求值一次；输入是 CGImage、`commandBuffer: nil`，**与真实取景路径（CVPixelBuffer + 共享 cb）不完全同路**，读数只具参考性。
+
+6. v1.0.13/14 的探针结论「sRGB 直通（无需校正）」是在 `extendedSRGB` 工作空间下测的，对当前代码没有复用价值。
+
+7. `PreviewRenderer` 里 `inputColorSpace = sRGB` 给 `CVPixelBuffer` 打标签；`CIImage(mtlTexture:)` 返回时同样用 `.colorSpace: sRGB`。这两处是「值域」假设，若设备相机 feed 实际是线性/广色域，需按 §6.2 第 6 行处理。
+
+---
+
+## 8. 若继续改代码，建议顺序
+
+1. 修 §7.1（强度迁移），独立提交、独立出包。
+2. 按 §6.2 判定树定位后**只改一条链路**，并把 `unavailableReason` 原文显示在设置页（`statusText` 已包含，确认没被截断）。
+3. 若需要更强的设备侧证据：加一个**取景器角标诊断**——在取景画面角落画 64/128/192 小灰条，并把当前帧处理前/后的中心像素 (R,G,B) 显示成一行小字。比让用户翻设置页可靠（用户已两次没有提供设置页截图）。
+4. 出包后更新 `README.md`、`docs/HANDOFF-ACCEPTANCE.md` 台账、`.workbuddy/memory/YYYY-MM-DD.md`。
+
+---
+
+## 9. 本轮产物（v1.0.10 → v1.0.17，均已推 main + tag + CI success + `dist/LumaFilm.ipa` 已替换并解包核对）
+
+| 版本 (build) | commit | CI run (macos-26) | IPA 大小 | SHA-256 |
+|---|---|---|---|---|
+| v1.0.10 (21) | `3966e8d` | 52909848292 | 9,617,959 B | `85ef5f5eff44cb7e0c14af90491fff0b99f3547c7f880d1e28b3924cec39c464` |
+| v1.0.11 (22) | `6cbd626` | 52912158609 | 9,616,786 B | `f7d1effcdaddab84836fd7a7343e24cfa5cf3338563e15b841ce3a5335ce73a0` |
+| v1.0.12 (23) | `c9397aa` | 52915418248 | 9,617,520 B | `91118dfe964f621473fbb7350780573ec3e6c0bcb65bdefb524ca3e99d25605b` |
+| v1.0.13 (24) | `b9d228d` | 52918084728 | 9,626,772 B | `bc2d8fd432004488d346ae4671a3f76291fbde90adc6ca3df01b6a86ca5ca221` |
+| v1.0.14 (25) | `4683f4e` | 52921248830 | 9,633,691 B | `8bcd805a7303ebae2c09561f4b7f7d280540a8d65145366cdb0a1af64d4a8976` |
+| v1.0.15 (26) | `c51cedb` | 52923933918 | 9,625,944 B | `8a4dbbe815a56d6cc8d5b71a9dc5d4e562f69f8058f8172a1d7b773ffdc7aa5a` |
+| v1.0.16 (27) | `e302b8e` | 52925542452 | 9,632,094 B | `a975b4eb8563d52200984acc4c8314eed3eacedbb328b6ff2250a589c53dd741` |
+| v1.0.17 (28) | `26b0d6d` | 52926200227 | 9,634,071 B | `e964c25a2ff41042d7dd0dfd7c89945309b10675cfebfc28bb04ce7547eef3a3` |
+
+构建期踩过的坑（别再踩）：`CIContext` 没有 `render(_:to:bounds:colorSpace:)`，要 `render(_:to:commandBuffer:bounds:colorSpace:)` + commit/wait；`MTLTextureDescriptor` 没有 `texture3DDescriptor` 工厂方法，手工设 `textureType/.rgba16Float/.width/.height/.depth/.mipmapLevelCount`；`gen_xcodeproj.py` 的文件排序要用 `casefold()`（Windows 大小写不敏感、Linux 敏感）。
+
+---
+
+## 10. 构建 / 发布流程
+
+1. 版本号：`Tools/gen_xcodeproj.py` 顶部 `MARKETING_VERSION` / `BUILD_NUMBER`（当前 `1.0.17` / `28`）+ `project.yml` 的 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` 同步。
+2. 三门禁：`python Tools/syntax_check_swift.py`、`python Tools/verify_project.py`、`python Tools/gen_xcodeproj.py --check`。
+3. commit → `git tag v1.0.18` → push main + tag → `.github/workflows/ios-ipa.yml`（macos-26）。
+4. `build/watch_run.py` 等结果 → API 取 `LumaFilm.ipa` 覆盖 `dist/LumaFilm.ipa` → 解包核对 `Info.plist` 版本号、`default.metallib`、13 枚 LUT。
+5. 同步 `README.md`、`docs/HANDOFF-ACCEPTANCE.md` 台账、`.workbuddy/memory/YYYY-MM-DD.md`。
+6. 安装：Windows 侧 `iloader v2.4.8` 覆盖安装（免签 7 天）。
+
+---
+
+## 11. 遗留（与本问题无关，别丢）
+
+- 跨物理镜头切换延迟、HDR 运动重影、取景不显示 HDR 实时效果、24MP 标准闪光可能降 12MP。
+- `docs/HANDOFF-ACCEPTANCE.md` 的全部签署栏 / 「已同步给对方」栏留空。
+- 未跟踪文件 `基于参考项目制作ios相机lut软件.miora`（未提交）。
+- iloader 偶发卡 `developerservices2.apple.com`。
