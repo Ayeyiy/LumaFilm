@@ -73,14 +73,23 @@ final class AppModel: ObservableObject {
         // v1.0.20: film texture (grain / halation / vignette) is opt-in again;
         // clear values persisted by older builds once so the default look is
         // LUT + exposure only.
-        let textureResetKey = "develop.filmTextureOffV1020"
-        if !UserDefaults.standard.bool(forKey: textureResetKey) {
+        // init does not trigger `didSet`, so the cleaned value must be written
+        // back explicitly before the flag is set — otherwise the old blob
+        // (grain 0.16 / halation 0.22 / vignette 0.08) came back on the next
+        // launch while the migration was already skipped.
+        let textureResetKey = "develop.filmTextureOffV1020b"
+        let resetTexture = !UserDefaults.standard.bool(forKey: textureResetKey)
+        if resetTexture {
             loaded.grain = 0
             loaded.halation = 0
             loaded.vignette = 0
-            UserDefaults.standard.set(true, forKey: textureResetKey)
+            loaded.secondaryLookID = nil
         }
         cameraSettings = loaded
+        if resetTexture {
+            persistCameraSettings()
+            UserDefaults.standard.set(true, forKey: textureResetKey)
+        }
 
         // Re-publish child model changes through the environment object so that
         // every screen observing `AppModel` stays in sync with the camera,
@@ -148,11 +157,19 @@ final class AppModel: ObservableObject {
         next.grain = 0
         next.halation = 0
         next.vignette = 0
+        next.secondaryLookID = nil
+        next.secondaryIntensity = 0.55
+        // Tapping the already-selected chip must keep the strength the user
+        // set (a 0 % look has to stay 0 %); only a different look resets it to
+        // that look's default intensity / exposure.
+        let sameLook = base.primaryLookID == id
         next.primaryLookID = id
         if let look = library.look(for: id) {
-            next.primaryIntensity = look.defaultIntensity
-            next.exposure = look.defaultExposure
-        } else if library.isUserLUT(id), library.cube(for: id) != nil {
+            if !sameLook {
+                next.primaryIntensity = look.defaultIntensity
+                next.exposure = look.defaultExposure
+            }
+        } else if library.isUserLUT(id), library.cube(for: id) != nil, !sameLook {
             next.primaryIntensity = 1.0
         }
         return next
@@ -163,6 +180,12 @@ final class AppModel: ObservableObject {
     func applyPresetToCamera(_ preset: LookPreset) {
         var settings = preset.settings.sanitized()
         settings.resetGeometry()
+        // Same rule as picking a look from the strip: viewfinder uses the
+        // primary LUT only and film texture stays opt-in.
+        settings.grain = 0
+        settings.halation = 0
+        settings.vignette = 0
+        settings.secondaryLookID = nil
         let available = Set(library.allLookIDs)
         if let id = settings.primaryLookID, !available.contains(id) { settings.primaryLookID = nil }
         if let id = settings.secondaryLookID, !available.contains(id) { settings.secondaryLookID = nil }

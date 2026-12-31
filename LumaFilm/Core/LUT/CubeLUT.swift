@@ -183,7 +183,14 @@ struct CubeLUT: Sendable, Equatable {
                     for r in 0..<size {
                         let nr = Float(r) / denom
                         let dr = low.x + nr * span.x
-                        let value = Self.sampleTable(rows, n: size, r: dr, g: dg, b: db)
+                        // `sampleTable` takes unit-cube coordinates, not domain
+                        // values: convert the domain value back to its unit position.
+                        let value = Self.sampleTable(
+                            rows, n: size,
+                            r: (dr - low.x) / span.x,
+                            g: (dg - low.y) / span.y,
+                            b: (db - low.z) / span.z
+                        )
                         let dst = ((b * size + g) * size + r) * 3
                         resampled[dst] = value.x
                         resampled[dst + 1] = value.y

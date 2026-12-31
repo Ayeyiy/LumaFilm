@@ -287,6 +287,20 @@ enum RenderPipeline {
         return image.cropped(to: extent)
     }
 
+    /// Explicit `base + glow` for halation: RGB sum, base alpha kept. Replaces
+    /// `CIAdditionCompositing`, whose alpha semantics are not something we can
+    /// rely on being a plain sum on every OS version (with a glow alpha of 1
+    /// an alpha-weighted composite would replace the whole frame with the
+    /// glow — a nearly black image).
+    private static let addGlowKernel: CIColorKernel? = {
+        let source = """
+        kernel vec4 lumaAddGlow(__sample glow, __sample base) {
+            return vec4(base.rgb + max(glow.rgb, vec3(0.0)), base.a);
+        }
+        """
+        return CIColorKernel(source: source)
+    }()
+
     /// Halation: bright areas bleed through the film base as a soft red-orange
     /// glow. Isolate highlights above `threshold`, blur them, tint warm and add.
     static func applyHalation(
@@ -330,9 +344,11 @@ enum RenderPipeline {
             "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
             "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0),
         ])
-        return glow
-            .applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: image])
-            .cropped(to: extent)
+        if let kernel = Self.addGlowKernel,
+           let added = kernel.apply(extent: extent, arguments: [glow, image]) {
+            return added.cropped(to: extent)
+        }
+        return image.cropped(to: extent)
     }
 
     /// Monochrome grain: uniform noise is softened to the requested grain size,

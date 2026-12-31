@@ -99,12 +99,26 @@ final class RenderService {
         let context = RenderService.shared.context(for: ColorSpaceResolver.resolve(.sRGB))
         func read(_ image: CIImage) -> String {
             let extent = image.extent.integral
-            guard let out = context.createCGImage(image, from: extent, format: .RGBA8, colorSpace: sRGB),
-                  let data = out.dataProvider?.data else { return "—" }
-            let bytes = [UInt8](data as Data)
-            let bpp = max(out.bitsPerPixel / 8, 1)
+            guard extent.width >= 3,
+                  let out = context.createCGImage(image, from: extent, format: .RGBA8, colorSpace: sRGB) else {
+                return "—"
+            }
+            // Re-draw into an explicit RGBX buffer: the CGImage from Core Image
+            // does not promise RGBA byte order or tightly packed rows.
+            var bytes = [UInt8](repeating: 0, count: 12)
+            let drawn: Bool = bytes.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress,
+                      let ctx = CGContext(
+                        data: base, width: 3, height: 1, bitsPerComponent: 8, bytesPerRow: 12,
+                        space: sRGB,
+                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+                      ) else { return false }
+                ctx.draw(out, in: CGRect(x: 0, y: 0, width: 3, height: 1))
+                return true
+            }
+            guard drawn else { return "—" }
             return (0..<3).map { index in
-                let offset = index * bpp
+                let offset = index * 4
                 return "\(bytes[offset]),\(bytes[offset + 1]),\(bytes[offset + 2])"
             }.joined(separator: " / ")
         }
