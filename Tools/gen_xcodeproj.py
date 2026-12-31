@@ -103,7 +103,11 @@ class Project:
         app = ROOT / APP_DIR_NAME
         if not app.is_dir():
             raise SystemExit(f"missing source folder {app}")
-        for path in sorted(app.rglob("*")):
+        # Explicit case-insensitive sort key: WindowsPath ordering is
+        # case-insensitive while PosixPath ordering is not, which made the
+        # generated pbxproj differ between a Windows workstation and the
+        # Linux CI runner (e.g. LUTDomain.swift vs LookSettings.swift).
+        for path in sorted(app.rglob("*"), key=lambda p: p.relative_to(app).as_posix().casefold()):
             rel = path.relative_to(app).as_posix()
             if path.is_dir():
                 if rel == "Resources/LUTs":
