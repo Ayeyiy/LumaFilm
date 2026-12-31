@@ -483,3 +483,34 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 
 真机待验证：覆盖安装 v1.0.26 能正常启动；设置 → 关于 `1.0.26 (37)`；米白 / 暗房主题、外观卡、拍摄记录、玻璃按钮、拍照提速、变焦无缝等 v1.0.25 的其余改动照常；格式面板 48 MP 显示为不可选（符合预期）。
 
+---
+
+## 21. v1.0.27（build 38，`16dbcfd`）：48 MP 模式 / 拍照提速 / 拍摄记录全幅成片
+
+### 1) 48 MP 模式（物理主摄输入）
+
+- `CameraModel` 新增 `mainHighResOption`（物理主摄 `activeFormat.supportedMaxPhotoDimensions` 里 > 30 MP 的档，即 8064×6048；无 48 MP 主摄为 nil）与计算属性 `offeredRawOptions`（当前设备档位 + 48 MP 主摄档 + 24 MP 虚拟多摄档，保证两种模式下 12/24/48 都可选）。
+- `setHighResolutionMode(_:)`：`wants48MPMode = preferProRAW && !hdrEnabled && rawMegapixelsChoice == 48 && cameraPosition == .back`，由 `CameraScreen` 在 `onAppear` / `onChange` 调用。进入时 `reconfigureBackLenses()` 把后摄输入切到物理主摄（`physicalMainLens()` 返回单镜头列表，`digitalZoomStops` = 1×/2×/4×/8× 按 `maxAvailableVideoZoomFactor` 裁剪，当前倍率夹进新范围并保号，例如 4× 变主摄 4× 数码变焦、0.5× 退回 1×）；退出（选 12/24、切标准、开 HDR、切前摄再切回等）切回虚拟多摄，`lenses` / `zoomStops` / `maxZoomFactor` / `zoomFactor` / `zoomReadout` 一并发布。
+- 默认（未点选 48 MP）仍走虚拟多摄（`effectiveRawMegapixels` 的回退用 `camera.rawResolutionOptions.last`，不被新增的 48 选项带偏）；`toggleCamera` / `configureSession` / `switchTo` 都按 `highResolutionMode` 选 `backLenses(...)` 与对应 stops。
+
+### 2) 拍照提速（冲洗仍后台串行）
+
+- 每次请求的质量优先级按尺寸选（WWDC 2026 "Implement high resolution photo capture"）：12 MP 标准 → `.speed`；12 MP ProRAW、48 MP（单帧，`balanced` 即可出 48 MP）→ `.balanced`；24 MP（多帧融合，只有 `.quality` 能给）→ `.quality`。
+- `configureSession` 里打开 `isResponsiveCaptureEnabled`（若 `isResponsiveCaptureSupported`，前后张重叠：上一张进入处理后即可拍下一张）与 `isFastCapturePrioritizationEnabled`（若支持；连拍时把质量档自适应降到 balanced）。两者 iOS 17.0+。
+- 快门解锁点提前：`PhotoCaptureProcessor` 新增 `onCaptureStage`，在 `photoOutput(_:didCapturePhotoFor:)`（曝光完成）即 `isCapturing = false`，不再等 `didFinishCaptureFor`；`isCapturing` 仍作为失败兜底在完成回调里清零。
+- 新增 `preparePhotoCapture(preferRAW:targetMegapixels:)` 调 `photoOutput.setPreparedPhotoSettingsArray([预置 settings])` 预分配高分辨率管线（尺寸 + 优先级与后续实际请求一致）；`CameraScreen` 在格式面板相关值变化、进入/退出 48MP、`onAppear` 时调用 `prepareCapturePipeline()`。
+
+### 3) 拍摄记录网格显示整幅胶片成片
+
+- `RollArchive.write(review:id:)` 改为内部生成整幅预览 `makeThumbnail(from:)`（长边 600、保持原始比例，不再 150 px 方形中心裁切）；`CaptureProcessor` 两处调用同步。
+- `RollCell` 卡片改 3:4，图片 `scaledToFit()`，显示完整成片；点开仍是 1600 px 成片详情。
+- `CameraModel.loadRollFromArchive()` 加载旧记录时若缩略图短边 < 400（旧 150 px 方形），从归档的 1600 px 成片重建全幅预览并覆盖。
+
+产物：v1.0.27 IPA 9,745,016 B，SHA-256 `a812519174f0bc4113a254683ea532b0e062a7933f8378a5e99833a2f2c88b36`，版本 1.0.27 (38)，`dist/LumaFilm.ipa` 已替换；解包含 13 枚 LUT、`default.metallib`、`setHighResolutionMode` / `preparePhotoCapture` / `offeredRawOptions` / `onCaptureStage` / `makeThumbnail` / `clampedPhotoOutputMaxDimensions` / `RollArchive` / `AppTheme`。
+
+真机待验证：
+- 设置 → 关于 `1.0.27 (38)`；格式面板 → ProRAW 下 48 MP 可选；点 48 MP：取景轻微切一次（输入换到主摄），变焦条变 1×/2×/4×/8×（主摄数码变焦）；拍一张应得 48 MP ProRAW；点 12 或 24 → 切回虚拟多摄、变焦条回到 0.5×–8×；标准格式 / HDR / 前摄不触发 48MP 模式。
+- 拍照手感：ProRAW 12 MP 与 48 MP 快门明显更快（曝光完成即解锁）；24 MP 融合仍偏慢（仅 `.quality` 可出 24 MP，属预期，想要更快选 12 或 48）；连按快门可重叠；`最近 12 MP 标准 .speed` 画质略降。
+- 拍摄记录：网格显示整幅成片（3:4，不再方形裁切），旧记录缩略图会自动重建；点开 1600 px 成片正常。
+- 回归：v1.0.25/26 的米白主题、变焦无缝、玻璃按钮、外观卡、HDR、前后摄切换。
+
