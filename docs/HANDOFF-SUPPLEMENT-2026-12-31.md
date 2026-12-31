@@ -462,3 +462,24 @@ v1.0.23 修正：`LookSettings.filmExposureBias = -0.9` 只作用于 `RenderPipe
 - 相机：ProRAW 48 MP 在 1× / 0.5× / 长焦位可选并出 48 MP（若某镜头不行会降级到其最大档；若 `AVCapturePhotoSettings` 在虚拟设备下直接报错，把报错文字发来，预案是「虚拟设备以自身 activeFormat 最大档为准」）；连按快门不再等冲洗；缩略图小转圈 → 冲洗完成更新；拍摄记录两列网格、冲洗中「正在冲洗」、点开成片 / 分享、不出现原片、重启保留（上限 60）。
 - 已知风险：`UIUserInterfaceStyle` 移除后深色主题由 `preferredColorScheme` 驱动；若个别系统控件/键盘在暗房主题下色彩不对再调。取景器内浮层（徽章、变焦圆、缩略图转圈）刻意固定浅字，不随米白主题变深。
 
+---
+
+## 20. v1.0.26（build 37，`1a4796c`，run `52973506317` success）：修 v1.0.25 启动闪退
+
+**崩溃日志**（用户提供 `LumaFilm-2026-12-31-212414.ips`，1.0.25 / 36）：`EXC_CRASH / SIGABRT`，`objc_exception_throw` 来自 `-[AVCapturePhotoOutput setMaxPhotoDimensions:]`，调用栈 `CameraModel.configureSession()` → `closure #1 in prepareAndRun()`（`com.lumifilm.camera.session` 队列）。asi：`abort() called`。
+
+**根因**：v1.0.25 为了让 ProRAW 48 MP 回来，把 `captureSpec()` 的分辨率列表改成读**物理主摄**的 `supportedMaxPhotoDimensions`（含 8064×6048＝48 MP），并在 `configureSession()` 里把 48 MP 写进 `photoOutput.maxPhotoDimensions`。但会话输入是**虚拟多摄**（`.builtInTripleCamera`），它的 `activeFormat.supportedMaxPhotoDimensions` 只列到 24 MP（5712×4284）；AVFoundation 对 `maxPhotoDimensions` 的 setter 会校验该列表，不在列表里就抛 `NSException` → abort，安装后第一次打开、相机一配置就闪退（启动画面是新的浅色 `LaunchBackground`，所以看起来是「米白背景闪一下就没」）。
+Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式里（虚拟设备没有含 48 MP 的格式），所以只要输入是虚拟多摄就拿不到 48 MP。
+
+**修复（`CameraModel.swift`）**：
+- `captureSpec()` 回到 `activeDevice.activeFormat.supportedMaxPhotoDimensions`（虚拟多摄 → 12 / 24 MP；48 MP 在选择虚拟多摄时不可选，即回到 v1.0.24 的档位）。
+- 新增 `activeSupportedDimensions()` 与 `clampedPhotoOutputMaxDimensions(_:)`：精确匹配 → 否则取不超过请求值的最大档 → 否则最小档。
+- `usableDimension()`、`configureSession()` 的上限写入、`applyPhotoOutputMaxDimensions()`、`syncPhotoOutputMaxDimensions()` 全部经过该夹取；任何地方都不会再把不支持的尺寸交给 `AVCapturePhotoOutput` / `AVCapturePhotoSettings`。
+- 删除不再使用的 `physicalBackDevices()` / `currentPhysicalDevice()` / `backPhysicalDevices`。
+
+**遗留 / 选择**：当前「无缝变焦（虚拟多摄）」与「48 MP ProRAW（需物理主摄设备）」在 AVFoundation 层面二选一。v1.0.26 选的是前者（最高 24 MP ProRAW / 24 MP 标准）。若要 48 MP，需要做「48 MP 模式」：在格式面板选 48 MP 时把会话输入切到物理主摄（变焦退回主摄的数码变焦），选回 12 / 24 MP 或切到前后摄时再切回虚拟多摄——待用户决定是否要做。
+
+产物：v1.0.26 IPA 9,732,393 B，SHA-256 `e2ed4c0fd23a87f0cbd6301469b45b0b90c45598973229dccd48805d3ffe7783`，版本 1.0.26 (37)，`dist/LumaFilm.ipa` 已替换；解包含 13 枚 LUT、`default.metallib`、`clampedPhotoOutputMaxDimensions` / `RollArchive` / `CaptureRollSheet` / `AppTheme` / `virtualLenses` / `CPUColorLUT`。
+
+真机待验证：覆盖安装 v1.0.26 能正常启动；设置 → 关于 `1.0.26 (37)`；米白 / 暗房主题、外观卡、拍摄记录、玻璃按钮、拍照提速、变焦无缝等 v1.0.25 的其余改动照常；格式面板 48 MP 显示为不可选（符合预期）。
+

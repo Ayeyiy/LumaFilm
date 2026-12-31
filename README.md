@@ -93,7 +93,9 @@
 
 完整步骤见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**：下载 `LumaFilm.ipa` → 连手机并信任 → 打开 iloader → 登录 Apple ID（密码 + 双重认证）→「导入 IPA」选 `LumaFilm.ipa` → 安装。
 
-仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布 [`v1.0.25`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.25)（build 36）。
+仓库地址：<https://github.com/Ayeyiy/LumaFilm>；当前最新发布 [`v1.0.26`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.26)（build 37）。
+
+**v1.0.26 要点**：修复 v1.0.25 的启动闪退（虚拟多摄不支持 48 MP 档，写 48 MP 到 `AVCapturePhotoOutput.maxPhotoDimensions` 会抛异常；现已把分辨率一律夹到当前 `activeFormat` 支持的 12 / 24 MP，48 MP 暂不可选，其余同 v1.0.25）。
 
 **v1.0.25 要点**：新增**米白主题**（设置 → 外观，配色取自 LumaFilm 标志：米白底 `#F1E9D8` + 陶土橙 `#B9663F` + 雾蓝 `#6C99AC`，可切回「暗房」深色）；快门左下角改为**拍摄记录**（只收录冲洗后的成片，两列网格，冲洗中显示「正在冲洗」，原片只在系统相册）；拍照等待大幅缩短（传感器出帧后快门即解锁，冲洗在后台串行执行，成片与原片一次写入相册）；虚拟多摄下恢复 ProRAW **48 MP** 选项（按当前物理镜头自动降级到其支持的最大档）；玻璃按钮去掉系统交互抢占（点击不再时灵时不灵）；胶片条改为纯文字液态玻璃胶囊。
 

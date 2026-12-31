@@ -15,7 +15,7 @@
 
 任选其一：
 
-1. **直接下载**：GitHub Releases 页面最新 tag（当前 [`v1.0.25`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.25)）里的 `LumaFilm.ipa`，或仓库里的 `dist/LumaFilm.ipa`。
+1. **直接下载**：GitHub Releases 页面最新 tag（当前 [`v1.0.26`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.26)）里的 `LumaFilm.ipa`，或仓库里的 `dist/LumaFilm.ipa`。
 2. **自己出包**：把仓库 push 到你的 GitHub（`main` 上的提交会自动跑 `iOS IPA` 工作流，在 Actions 运行页底部 Artifacts 下载 `LumaFilm-ipa.zip` 解压得到 `LumaFilm.ipa`）；打 `v*` tag 推送后 IPA 会自动挂到 Release：
 
    ```bash
@@ -51,7 +51,7 @@
 | `-20970 Your account information was entered incorrectly` | 旧 Impactor / plumesign 的已知问题（Apple 2026-12-25 登录接口变更），换 iloader v2.4.8 |
 | `-29004`（anisette / 身份被拒） | 再点一次登录 |
 | 卡在 `developerservices2.apple.com` | 换网络 / 稍后重试 |
-| 已装过旧版 LumaFilm | 直接覆盖安装，数据保留；设置 → 关于 可确认版本号（当前应为 `1.0.25 (36)`） |
+| 已装过旧版 LumaFilm | 直接覆盖安装，数据保留；设置 → 关于 可确认版本号（当前应为 `1.0.26 (37)`） |
 | 安装后打不开 / 闪退 | 先确认已「信任」开发者证书并打开开发者模式；仍旧则用 iloader 重装一次 |
 | 免费账号限制 | 同时最多 3 个自签 App；签名 7 天；每周可新建的 App ID 有限 |
 
