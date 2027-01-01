@@ -754,3 +754,28 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 拍摄格式面板开启「HDR 多帧」→ 拍一张亮暗反差场景（如室内朝窗）：成片高光区（窗外）应有渐变与细节而非白成一片/灰膜，暗部更亮且黑位不灰；与关闭 HDR 同场景对比应有明显差别，不再「雾蒙蒙」。
 - HDR + 胶片风格：成片仍套当前胶片；检查无重影、无边缘黑边/暗晕（移动物体如手/行人处应退回单帧曝光、不重影）。
 - 保留原片开启时，相册里原片仍为 0 EV 基准帧。
+
+---
+
+## 31. v1.0.40（build 51，`619cd3e`，run `53094087723` success）：删除 HDR 模式
+
+需求（用户）：HDR 模式删除，胶片套 HDR 多余。
+
+改动（整条 HDR 链路移除，拍摄/冲洗/锁屏其余逻辑不变）：
+- 删除 `LumaFilm/Core/Render/HDRFusion.swift`（v1.0.39 的新融合核与离线模拟脚本只留在本地 `build/`，不进包），`Tools/gen_xcodeproj.py` 的 `CAPTURE_SHARED_APP_SOURCES` 移除该项（扩展共享源 21→20）。
+- `CameraModel`：删 `captureHDRBracket`、`developBracketCapture`、`hdrMegapixels`、`RollItem.usedHDR`、`capturePhoto` 的 `useHDR` 分支；删除只为 HDR 关闪光用的 `setFlash(_:)`。
+- `CaptureProcessor`：删 `BracketCaptureProcessor` 类、`developBracket(frames:...)`、`CaptureError.hdrUnsupported/hdrFailed`、`CaptureRequest.useHDR`、`Outcome.usedHDR`；`develop(...)` 不再写 `usedHDR`。
+- `RenderService`：删 `fuseHDR(_:)` 与 `hdrContext`（extended linear 专用上下文）。
+- `CameraScreen`：删 `capture.hdrEnabled` 存储、格式面板 HDR 分区（`hdrSection` / `hdrHint`）、badge 的 "HDR 12"、`summary`/`resolutionHint`/`resolutionChip` 的 HDR 分支、HDR 时锁闪光与 `effectiveFlashSetting` 覆盖、ProRAW 旁 "点按切回并关 HDR" 文案、HDR 格式提示、`lockedCapturePrefsSignature` 中的 `hdrEnabled`、`CaptureReviewSheet.reviewSubtitle` 的 HDR 文案；`prepareCapturePipeline` / `capture()` 恢复为纯 ProRAW/标准两路。
+- `RollArchive.Entry` 删 `usedHDR`（旧归档 JSON 多出的 key 自动忽略，不影响历史拍摄记录）；`RollItem` 同步删字段。
+- 锁屏扩展：`LumaFilmCapturePreferences` 删 `hdrEnabled`、`AppModel.syncLockedCaptureContext()` 删读取行、`LockedCaptureView` 闪光灯不再因 HDR 置灰、`CaptureRequest` 去掉 `useHDR` 与 HDR 目标像素分支。
+- README 功能列表/架构图/已知限制去掉 HDR；INSTALL-IPA 版本号更新。用户机里已存的 `capture.hdrEnabled` 键从此不再被读取（相当于自动关闭）。
+
+产物：v1.0.40 IPA 18,291,473 B，SHA-256 `b33da9a3dff64c157c9fa0d95abc4fc68a23390750e85c257d151b887d5c6eb4`，版本 1.0.40 (51)，`dist/LumaFilm.ipa` 已替换；解包核对：App `com.lumafilm.app` 1.0.40 (51) minOS 17.0、appex `com.lumafilm.app.capture` 1.0.40 (51) minOS 18.0（13 LUT + manifest + metallib + CameraCapture 元数据）；App 与 appex 二进制均不再含 `hdrFuse` / `hdrDetail` / `HDRFusion` / `HDR 多帧` 字符串，IPA 文件列表无 HDRFusion。
+
+真机验证：
+- iloader 覆盖安装 v1.0.40（设置 → 关于 应为 `1.0.40 (51)`）。
+- 格式面板不再有 HDR 分区（格式 / 分辨率 / 片边 三段）；顶部格式徽标不再出现 "HDR 12"；闪光灯在默认 ProRAW 下可正常切换。
+- 之前开过 HDR 的机器：装完直接按单帧拍摄（ProRAW / 标准、12/24/48 MP、闪光灯恢复可用），无 HDR 选项残留。
+- 拍摄记录里的旧照片仍能打开（归档兼容），新照片照旧正常。
+- 锁屏拍摄界面闪光灯不再显示 HDR 置灰逻辑（行为同 v1.0.38 界面 + v1.0.39 无 HDR）。
