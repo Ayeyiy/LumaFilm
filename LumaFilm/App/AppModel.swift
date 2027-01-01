@@ -37,6 +37,7 @@ final class AppModel: ObservableObject {
         didSet {
             persistCameraSettings()
             camera.syncPreview(settings: cameraSettings, cubes: library.resolve(cameraSettings))
+            syncLockedCaptureContext()
         }
     }
 
@@ -128,6 +129,10 @@ final class AppModel: ObservableObject {
         presets.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+
+        // Publish the restored look to the CameraCaptureIntent app context so a
+        // lock-screen launch already has the right film.
+        syncLockedCaptureContext()
     }
 
     private func persistCameraSettings() {
@@ -157,6 +162,33 @@ final class AppModel: ObservableObject {
         guard defaults.bool(forKey: LumaFilmCameraControlLaunch.pendingKey) else { return }
         defaults.removeObject(forKey: LumaFilmCameraControlLaunch.pendingKey)
         handleCameraControlLaunch()
+    }
+
+    /// Pushes the viewfinder look + capture preferences into the
+    /// `CameraCaptureIntent` app context (≤ 4 KB) so the Locked Camera Capture
+    /// extension shoots with the same film, format and film-edge settings
+    /// while the device stays locked. The extension has its own container and
+    /// cannot read the app's `UserDefaults`, so this is the only shared state.
+    func syncLockedCaptureContext() {
+        guard #available(iOS 18.0, *) else { return }
+        let defaults = UserDefaults.standard
+        var prefs = LumaFilmCapturePreferences()
+        if let format = defaults.string(forKey: "capture.outputFormat") { prefs.outputFormat = format }
+        if let preferRAW = defaults.object(forKey: "capture.preferProRAW") as? Bool { prefs.preferRAW = preferRAW }
+        prefs.rawMegapixels = defaults.integer(forKey: "capture.rawMegapixels")
+        prefs.standardMegapixels = defaults.integer(forKey: "capture.standardMegapixels")
+        if let keepOriginal = defaults.object(forKey: "capture.keepOriginal") as? Bool { prefs.keepOriginal = keepOriginal }
+        prefs.hdrEnabled = defaults.bool(forKey: "capture.hdrEnabled")
+        if let edgeEnabled = defaults.object(forKey: "capture.filmEdgeEnabled") as? Bool { prefs.filmEdgeEnabled = edgeEnabled }
+        if let gauge = defaults.string(forKey: "capture.filmEdgeGauge") { prefs.filmEdgeGauge = gauge }
+        prefs.filmEdgeDate = defaults.bool(forKey: "capture.filmEdgeDate")
+        let frame = defaults.integer(forKey: "capture.filmEdgeFrame")
+        prefs.frameNumber = frame > 0 ? frame : 1
+        let context = LumaFilmCaptureContext(
+            lookSettingsJSON: try? JSONEncoder().encode(cameraSettings),
+            preferences: prefs
+        )
+        Task { try? await LumaFilmCaptureIntent.updateAppContext(context) }
     }
 
     // MARK: - Camera look

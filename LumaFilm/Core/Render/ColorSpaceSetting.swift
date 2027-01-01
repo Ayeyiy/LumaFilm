@@ -119,8 +119,11 @@ enum ColorSpaceResolver {
     static let workingSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) ?? sRGBSpace
 
     /// Must be called once from the main thread (AppModel.init) so that render
-    /// threads only read the cached flag and never touch UIKit.
+    /// threads only read the cached flag and never touch UIKit. The capture
+    /// extension has no `UIApplication` (and its viewfinder is sRGB anyway),
+    /// so there it stays at sRGB.
     static func prepareOnMain() {
+#if !CAPTURE_EXTENSION
         var wide = false
         if let screen = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -130,6 +133,7 @@ enum ColorSpaceResolver {
         lock.lock()
         wideGamutCapable = wide
         lock.unlock()
+#endif
     }
 
     static var deviceSupportsWideGamut: Bool {

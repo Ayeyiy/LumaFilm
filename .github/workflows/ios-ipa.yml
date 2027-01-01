@@ -104,6 +104,11 @@ jobs:
           # Embedded ExtensionKit extension (Camera Control launch support):
           # must exist and be signed before the containing app.
           test -d "$APP/Extensions/LumaFilmCapture.appex"
+          # The lock-screen capture experience loads the bundled film looks
+          # from its own bundle (an appex cannot read the app bundle).
+          test -f "$APP/Extensions/LumaFilmCapture.appex/LUTManifest.json"
+          test -d "$APP/Extensions/LumaFilmCapture.appex/LUTs"
+          test "$(ls "$APP/Extensions/LumaFilmCapture.appex/LUTs"/*.cube | wc -l | tr -d ' ')" = "13"
           # Ad-hoc signature only: iloader / Sideloadly / AltStore re-sign the
           # whole app (including nested extensions) with the user's Apple ID.
           for appex in build/ipa/Payload/LumaFilm.app/Extensions/*.appex; do

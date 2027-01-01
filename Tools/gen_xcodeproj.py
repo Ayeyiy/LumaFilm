@@ -32,9 +32,41 @@ CAPTURE_DEPLOYMENT_TARGET = "18.0"
 # Settings -> Camera -> Camera Control -> Launch Camera, because that list is
 # built from CameraCaptureIntent metadata in the app binary.
 SHARED_DIR_NAME = "Shared"
+# App sources compiled into BOTH targets as well: the lock-screen capture
+# experience runs the real camera + film pipeline. No LibRaw C++ sources —
+# the extension builds with CAPTURE_EXTENSION and uses Apple's CIRAWFilter
+# for ProRAW instead (RenderService.decodeWithLibRaw returns nil there).
+CAPTURE_SHARED_APP_SOURCES = [
+    "Core/Support/L10n.swift",
+    "Core/Support/AppDirectories.swift",
+    "Core/Support/Theme.swift",
+    "Core/LUT/CubeLUT.swift",
+    "Core/LUT/LUTModels.swift",
+    "Core/LUT/LUTLibrary.swift",
+    "Core/Render/LookSettings.swift",
+    "Core/Render/CPUColorLUT.swift",
+    "Core/Render/ColorSpaceSetting.swift",
+    "Core/Render/FilmEdgeComposer.swift",
+    "Core/Render/HDRFusion.swift",
+    "Core/Render/LUTRenderer.swift",
+    "Core/Render/LUTShaders.metal",
+    "Core/Render/PhotoExporter.swift",
+    "Core/Render/RenderPipeline.swift",
+    "Core/Render/RenderService.swift",
+    "Features/Camera/CameraModel.swift",
+    "Features/Camera/CaptureProcessor.swift",
+    "Features/Camera/PreviewFrameStore.swift",
+    "Features/Camera/CameraPreviewView.swift",
+    "Features/Camera/RollArchive.swift",
+]
+# Resources the capture extension needs in its own bundle (it cannot read the
+# app bundle): the look manifest and the .cube folder (LUTLibrary opens them
+# from Bundle.main of whichever target is running).
+CAPTURE_RESOURCE_FILES = ["Resources/LUTManifest.json"]
+CAPTURE_FOLDER_RESOURCES = ["Resources/LUTs"]
 SWIFT_VERSION = "5.0"
-MARKETING_VERSION = "1.0.35"
-BUILD_NUMBER = "46"
+MARKETING_VERSION = "1.0.36"
+BUILD_NUMBER = "47"
 PROJECT_FORMAT_VERSION = 56
 XCODE_COMPAT = "Xcode 14.0"
 TOOLS_VERSION = "1500"
@@ -106,6 +138,8 @@ class Project:
         self.capture_swift_files: list[str] = []
         # Sources shared by the app target and the capture extension (Shared/).
         self.shared_swift_files: list[str] = []
+        # App sources compiled into both targets (CAPTURE_SHARED_APP_SOURCES).
+        self.capture_shared_files: list[str] = []
         # Objective-C / Objective-C++ / C / C++ sources (vendored LibRaw + bridge).
         self.other_sources: list[str] = []
         self.resource_files: list[str] = []   # relative to LumaFilm/
@@ -152,6 +186,14 @@ class Project:
             raise SystemExit(f"missing shared source folder {shared}")
         for path in sorted(shared.glob("*.swift"), key=lambda p: p.name.casefold()):
             self.shared_swift_files.append(path.name)
+        missing = [rel for rel in CAPTURE_SHARED_APP_SOURCES
+                   if rel not in self.swift_files and rel not in self.other_sources]
+        if missing:
+            raise SystemExit(f"capture shared sources missing: {missing}")
+        self.capture_shared_files = list(CAPTURE_SHARED_APP_SOURCES)
+        for rel in CAPTURE_RESOURCE_FILES + CAPTURE_FOLDER_RESOURCES:
+            if not (app / rel).exists():
+                raise SystemExit(f"missing capture extension resource {app / rel}")
 
         for rel in ROOT_RESOURCE_FILES + FOLDER_RESOURCES:
             if not (app / rel).exists():
@@ -248,6 +290,15 @@ class Project:
         def shared_build_capture_id(name: str) -> str:
             return uid("build-shared-capture", name)
 
+        def cap_shared_build_id(rel: str) -> str:
+            return uid("build-capture-app", rel)
+
+        def cap_res_file_id(rel: str) -> str:
+            return uid("file-capture-res", rel)
+
+        def cap_res_build_id(rel: str) -> str:
+            return uid("build-capture-res", rel)
+
         # PBXBuildFile
         a("/* Begin PBXBuildFile section */")
         for rel in self.swift_files + self.other_sources:
@@ -257,6 +308,12 @@ class Project:
             a(f"\t\t{self.build_id(rel)} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {self.file_id(rel)} /* {name} */; }};")
         for name in self.capture_swift_files:
             a(f"\t\t{cap_build_id(name)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {cap_file_id(name)} /* {name} */; }};")
+        for rel in self.capture_shared_files:
+            name = rel.rsplit("/", 1)[-1]
+            a(f"\t\t{cap_shared_build_id(rel)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {self.file_id(rel)} /* {name} */; }};")
+        for rel in CAPTURE_RESOURCE_FILES + CAPTURE_FOLDER_RESOURCES:
+            name = rel.rsplit("/", 1)[-1]
+            a(f"\t\t{cap_res_build_id(rel)} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {cap_res_file_id(rel)} /* {name} */; }};")
         for name in self.shared_swift_files:
             # Same file reference compiled into both targets (separate build files).
             a(f"\t\t{shared_build_app_id(name)} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {shared_file_id(name)} /* {name} */; }};")
@@ -300,6 +357,13 @@ class Project:
         for name in self.capture_swift_files:
             a(f"\t\t{cap_file_id(name)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {name}; sourceTree = \"<group>\"; }};")
         a(f"\t\t{cap_file_id('Info.plist')} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};")
+        for rel in CAPTURE_RESOURCE_FILES + CAPTURE_FOLDER_RESOURCES:
+            name = rel.rsplit("/", 1)[-1]
+            ref_path = "../" + APP_DIR_NAME + "/" + rel
+            if rel in CAPTURE_FOLDER_RESOURCES:
+                a(f"\t\t{cap_res_file_id(rel)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = folder; path = {quote(ref_path)}; sourceTree = \"<group>\"; }};")
+            else:
+                a(f"\t\t{cap_res_file_id(rel)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = {file_type(rel)}; path = {quote(ref_path)}; sourceTree = \"<group>\"; }};")
         for name in self.shared_swift_files:
             a(f"\t\t{shared_file_id(name)} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = {name}; sourceTree = \"<group>\"; }};")
         for rel in self.swift_files + self.other_sources + self.resource_files + self.folder_resources + self.other_files:
@@ -376,6 +440,8 @@ class Project:
                 emit_group(rel, False)
         capture_children = [f"{cap_file_id(name)} /* {name} */" for name in self.capture_swift_files]
         capture_children.append(f"{cap_file_id('Info.plist')} /* Info.plist */")
+        for rel in CAPTURE_RESOURCE_FILES + CAPTURE_FOLDER_RESOURCES:
+            capture_children.append(f"{cap_res_file_id(rel)} /* {rel.rsplit('/', 1)[-1]} */")
         a(f"\t\t{capture_group} /* {CAPTURE_DIR_NAME} */ = {{")
         a("\t\t\tisa = PBXGroup;")
         a("\t\t\tchildren = (")
@@ -493,6 +559,9 @@ class Project:
         a("\t\t\tisa = PBXResourcesBuildPhase;")
         a("\t\t\tbuildActionMask = 2147483647;")
         a("\t\t\tfiles = (")
+        for rel in CAPTURE_RESOURCE_FILES + CAPTURE_FOLDER_RESOURCES:
+            name = rel.rsplit("/", 1)[-1]
+            a(f"\t\t\t\t{cap_res_build_id(rel)} /* {name} in Resources */,")
         a("\t\t\t);")
         a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
         a("\t\t};")
@@ -521,6 +590,9 @@ class Project:
             a(f"\t\t\t\t{cap_build_id(name)} /* {name} in Sources */,")
         for name in self.shared_swift_files:
             a(f"\t\t\t\t{shared_build_capture_id(name)} /* {name} in Sources */,")
+        for rel in self.capture_shared_files:
+            name = rel.rsplit("/", 1)[-1]
+            a(f"\t\t\t\t{cap_shared_build_id(rel)} /* {name} in Sources */,")
         a("\t\t\t);")
         a("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
         a("\t\t};")
@@ -609,6 +681,9 @@ class Project:
 
         capture_common = {
             "APPLICATION_EXTENSION_API_ONLY": "YES",
+            # Compiles the shared render/camera files for the extension (guards
+            # out LibRaw + UIApplication usage in ColorSpaceSetting/RenderService).
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS": '"CAPTURE_EXTENSION"',
             "CODE_SIGN_STYLE": "Automatic",
             "CURRENT_PROJECT_VERSION": BUILD_NUMBER,
             "GENERATE_INFOPLIST_FILE": "YES",
@@ -793,7 +868,8 @@ def main() -> int:
             return 1
         print(f"Xcode project is up to date ({len(project.swift_files)} Swift files + "
               f"{len(project.capture_swift_files)} capture-ext Swift files + "
-              f"{len(project.shared_swift_files)} shared Swift files, "
+              f"{len(project.shared_swift_files)} shared Swift files + "
+              f"{len(project.capture_shared_files)} app files reused by the extension, "
               f"{len(project.other_sources)} ObjC/C++ files, "
               f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder refs).")
         return 0
@@ -805,7 +881,8 @@ def main() -> int:
     print(f"{len(project.swift_files)} Swift files, {len(project.other_sources)} ObjC/C++ files, "
           f"{len(project.resource_files)} resources, {len(project.folder_resources)} folder references, "
           f"{len(project.capture_swift_files)} capture-ext Swift files, "
-          f"{len(project.shared_swift_files)} shared Swift files")
+          f"{len(project.shared_swift_files)} shared Swift files, "
+          f"{len(project.capture_shared_files)} app files reused by the extension")
     return 0
 
 

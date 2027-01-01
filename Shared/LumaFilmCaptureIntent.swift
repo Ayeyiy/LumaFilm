@@ -17,16 +17,40 @@ enum LumaFilmCameraControlLaunch {
     static let didRequestNotification = Notification.Name("com.lumafilm.app.cameraControlLaunch")
 }
 
-/// App context shared between LumaFilm and its Locked Camera Capture extension.
+/// Capture preferences the app hands to the Locked Camera Capture extension.
 ///
-/// Kept deliberately dependency-free: this file is compiled into both the app
-/// target and the `LumaFilmCapture` extension target.
-@available(iOS 18.0, *)
+/// The extension runs in its own container and cannot read the app's
+/// `UserDefaults`, so the app mirrors the capture format / film-edge choices
+/// here through the intent's `appContext` (capped at 4 KB by the system).
+struct LumaFilmCapturePreferences: Codable, Sendable, Equatable {
+    /// `ExportFormat` raw value: "jpeg" / "heic" / "png".
+    var outputFormat: String = "jpeg"
+    /// Shoot Apple ProRAW DNG when the active lens supports it.
+    var preferRAW: Bool = true
+    /// Explicit ProRAW resolution choice in MP (0 = largest bucket).
+    var rawMegapixels: Int = 0
+    /// Explicit standard resolution choice in MP (0 = largest bucket).
+    var standardMegapixels: Int = 0
+    /// Save the untouched original next to the film render.
+    var keepOriginal: Bool = true
+    /// Three-frame in-app HDR bracket instead of a single capture.
+    var hdrEnabled: Bool = false
+    /// Film-edge (片边) treatment on the film render.
+    var filmEdgeEnabled: Bool = true
+    /// `FilmEdgeSettings.Gauge` raw value: "135" / "120".
+    var filmEdgeGauge: String = "135"
+    var filmEdgeDate: Bool = false
+    /// Rolling frame number (1…36) the next shot prints on the edge.
+    var frameNumber: Int = 1
+}
+
+/// State passed from the app to the capture extension through the
+/// `CameraCaptureIntent` `appContext`.
 struct LumaFilmCaptureContext: Codable, Sendable {
-    /// Identifier of the film look selected last in the app (for example
-    /// `portra400`), so a capture started from the Camera Control button can
-    /// begin with the same look.
-    var lookID: String?
+    /// JSON-encoded `LookSettings`: the app's current viewfinder look, so a
+    /// lock-screen capture uses exactly the same film, strength and effects.
+    var lookSettingsJSON: Data? = nil
+    var preferences: LumaFilmCapturePreferences? = nil
 }
 
 /// The `CameraCaptureIntent` that registers LumaFilm as a Camera Control
@@ -54,6 +78,11 @@ struct LumaFilmCaptureIntent: CameraCaptureIntent {
     /// a notification for a warm app) so the UI switches to the viewfinder
     /// tab and starts the capture session, ready for the next button press to
     /// shoot (`CameraScreen` handles `onCameraCaptureEvent`).
+    ///
+    /// While the device is locked the system starts the capture extension
+    /// instead, which shoots without unlocking (see `LockedCaptureView`);
+    /// `appContext` is how it receives the current look and capture
+    /// preferences.
     @MainActor
     func perform() async throws -> some IntentResult {
         UserDefaults.standard.set(true, forKey: LumaFilmCameraControlLaunch.pendingKey)

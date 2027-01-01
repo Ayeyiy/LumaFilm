@@ -33,6 +33,7 @@ RES = APP / "Resources"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lut_io import load_cube, swatch_for  # noqa: E402
+import gen_xcodeproj  # noqa: E402
 
 SOURCE_EXTS = (".swift", ".mm", ".m", ".cpp", ".c", ".metal")
 
@@ -435,6 +436,19 @@ def check_project(swift_files: list[Path]) -> None:
             fail(f"pbxproj: {rel} not in Resources build phase")
     if "Info.plist in Resources" in pbx:
         fail("pbxproj: Info.plist must not be copied as a resource")
+    # The lock-screen capture extension reuses the app's camera + film pipeline:
+    # every shared app source must be built into both targets, and the LUT
+    # manifest + cube folder must be bundled in both bundles.
+    for rel in gen_xcodeproj.CAPTURE_SHARED_APP_SOURCES:
+        name = rel.rsplit("/", 1)[-1]
+        if pbx.count(f"/* {name} in Sources */") < 2:
+            fail(f"pbxproj: {rel} must be compiled into both the app and the capture extension")
+    for rel in list(gen_xcodeproj.CAPTURE_RESOURCE_FILES) + list(gen_xcodeproj.CAPTURE_FOLDER_RESOURCES):
+        name = rel.rsplit("/", 1)[-1]
+        if pbx.count(f"/* {name} in Resources */") < 2:
+            fail(f"pbxproj: {name} must be bundled in both the app and the capture extension")
+    if 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "CAPTURE_EXTENSION";' not in pbx:
+        fail("pbxproj: capture extension must define CAPTURE_EXTENSION")
     # Camera Control launch list is built from CameraCaptureIntent metadata:
     # the intent must exist and be compiled into the app target.
     intent_path = SHARED / "LumaFilmCaptureIntent.swift"

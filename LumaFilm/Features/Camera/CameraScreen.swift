@@ -71,6 +71,7 @@ struct CameraScreen: View {
             camera.syncPreview(settings: settings, cubes: library.resolve(settings))
             camera.start()
             prepareCapturePipeline()
+            app.syncLockedCaptureContext()
         }
         // 48 MP ProRAW: switch the back input to the physical main camera
         // (48 MP bucket, main-camera digital zoom); picking 12 / 24 MP, the
@@ -90,6 +91,11 @@ struct CameraScreen: View {
         // stale look / strength (e.g. intensity slider moves).
         .onChange(of: app.cameraSettings) { _, newValue in
             camera.syncPreview(settings: newValue, cubes: library.resolve(newValue))
+        }
+        // Mirror capture format / film-edge preferences to the lock-screen
+        // capture extension (it cannot read the app's UserDefaults).
+        .onChange(of: lockedCapturePrefsSignature) { _, _ in
+            app.syncLockedCaptureContext()
         }
         // Hardware shutter: a full press of the Camera Control button (and the
         // Action button / volume keys) exposes a photo exactly like tapping the
@@ -186,6 +192,12 @@ struct CameraScreen: View {
     }
 
     // MARK: - Capture format
+
+    /// Snapshot of every `@AppStorage` capture preference; any change pushes a
+    /// fresh `CameraCaptureIntent` app context for the lock-screen extension.
+    private var lockedCapturePrefsSignature: String {
+        "\(preferProRAW)|\(rawMegapixelsChoice)|\(standardMegapixelsChoice)|\(outputFormatRaw)|\(keepOriginal)|\(hdrEnabled)|\(filmEdgeEnabled)|\(filmEdgeGaugeRaw)|\(filmEdgeDate)|\(filmEdgeFrame)"
+    }
 
     private var outputFormat: ExportFormat {
         ExportFormat(rawValue: outputFormatRaw) ?? .jpeg

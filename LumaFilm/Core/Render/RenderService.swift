@@ -382,9 +382,17 @@ final class RenderService {
     /// LibRaw 0.21.4 decoder (vendored C++ sources behind `LibRawBridge`).
     /// Outputs a 16-bit sRGB image which Core Image converts into the active
     /// working space.
+    ///
+    /// The capture extension ships without the LibRaw C++ sources (to keep the
+    /// appex small); ProRAW / DNG there always goes through Apple's
+    /// `CIRAWFilter`, which handles Apple ProRAW natively.
     static func decodeWithLibRaw(_ data: Data) -> CIImage? {
+#if CAPTURE_EXTENSION
+        return nil
+#else
         guard let image = try? LibRawBridge.decode(data), let ciImage = CIImage(image: image) else { return nil }
         return ciImage
+#endif
     }
 
     /// UTIs that Core Image's RAW decoder should handle (DNG, Apple ProRAW, camera RAW).
