@@ -938,3 +938,26 @@ v1.0.46 后真机仍反馈「还是抽动闪烁」（场景：无人物、自动
 - 对焦完成时的那一下应比之前柔和、连贯（与系统相机观感接近），不再生硬卡顿；整体预览应更跟手（移动手机/变焦时）。
 - 胶片 LUT 颜色与之前一致（同一算法）、取景清晰度可接受。
 - 若仍觉得这一下偏硬：下一步可把预览降分辨率到 960 或引入隔帧跳过 LUT 的过渡策略，但需真机观感权衡。
+
+---
+
+## 40. v1.0.49（build 60，`3dc0406`，run `53110663713` success）：预览 LUT 下沉 Metal 3D 纹理（带自检自动回退）
+
+需求（用户）：把预览 LUT 彻底改回 GPU（Metal 3D 纹理）试一版，不行就滚回。
+
+实现（仅预览路径使用 GPU，成片导出仍走 `CPUColorLUT` 参考路径）：
+- **`RenderPipeline.applyLUT`**：当调用方带 `commandBuffer`（`PreviewRenderer.draw` 的取景命令行）时，先 `LUTRenderer.shared.canApply(cube:)`，通过后 `LUTRenderer.shared.apply(biased, cube:, intensity:, commandBuffer:)`；否则/失败时回退 `CPUColorLUT`。原片（强度 0）提前返回不变。
+- **`LUTRenderer`（重写）**：
+  - 复用每尺寸源/输出 BGRA8 纹理（`frameTextures`，≤3 组），不再每帧分配；`NSRecursiveLock` 保护。
+  - 流程与旧 GPU 版一致：pre-LUT 图经 `CIContext.render(_:to:commandBuffer:bounds:colorSpace: sRGB)` 渲到 sRGB BGRA8 纹理 → `lumaLUTFragment` 采样 `rgba16Float` 3D LUT 纹理（硬件三线性，坐标 `(rgb*(n-1)+0.5)/n`，红最快，与 `.cube` 布局一致）+ 按强度混合 → 输出纹理包成 `CIImage(mtlTexture:options:.colorSpace sRGB)` 回 CI 图继续后段滤镜；整条命令同一 `MTLCommandBuffer`，无 CPU 等待。
+  - **自检**：每个 cube 首次启用前，用 16×16 sRGB 测试网格分别跑 `CPUColorLUT` 与 GPU 路径，逐像素比较；均值偏差 >3 或峰值 >18 判定不一致 → 该 cube 永久回退 CPU（`statusText` 显示原因）。防止历史上 v1.0.15–17 的“压暗/偏红”域错误悄悄上线。
+  - 用户开关：`render.gpuPreviewLUT`（默认开），设置 → 色彩空间 新增「预览 LUT 使用 Metal 3D 纹理（GPU）」开关与状态诊断行；关闭即强制 CPU，无需重装。旧状态行更新为「预览 LUT：…；成片导出：CPU 参考路径」。
+- README 已知限制更新（GPU 预览 LUT + 自检回退说明）。
+
+产物：v1.0.49 IPA 18,352,000 B，SHA-256 `24d4e41bd7613241eaf01d39cdaf1645752673e6cea7ecd705ff9e8c9029168a`，版本 1.0.49 (60)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.49 (60)、两 bundle 的 `default.metallib` 均含 `lumaLUTFragment` / `lumaLUTVertex`，二进制含 `render.gpuPreviewLUT` / `canApply`，13 LUT + CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.49（关于应为 `1.0.49 (60)`）。
+- 设置 → 色彩空间：查看「预览 LUT：Metal 3D 纹理（已启用并通过自检）」；若显示自检未通过会自动用 CPU（颜色仍正确，只是不提速）。
+- 取景（选任意胶片）：颜色应与之前 CPU 版一致（同一 LUT 结果）；对焦/变焦/移动手机应明显更顺滑；锁屏拍摄界面同样生效。
+- 若颜色异常（偏色/压暗）或仍卡顿：把 设置里该状态行截图发我，或先关掉该开关用 CPU；确认不行就回滚到 v1.0.48 的纯 CPU 路径（回退方法：`LUTRenderer.canApply` 恒 false / 删除 `applyLUT` 的 GPU 分支；本次提交 `3dc0406` 之前的 `89eaba9` 即纯 CPU 预览版）。
