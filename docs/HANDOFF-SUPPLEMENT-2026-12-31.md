@@ -779,3 +779,27 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 之前开过 HDR 的机器：装完直接按单帧拍摄（ProRAW / 标准、12/24/48 MP、闪光灯恢复可用），无 HDR 选项残留。
 - 拍摄记录里的旧照片仍能打开（归档兼容），新照片照旧正常。
 - 锁屏拍摄界面闪光灯不再显示 HDR 置灰逻辑（行为同 v1.0.38 界面 + v1.0.39 无 HDR）。
+
+---
+
+## 32. v1.0.41（build 52，`09de68a`，run `53097346952` success）：原生主体对焦锁定跟踪 + 对焦可靠性重做
+
+需求（用户）：自动对焦偶尔对不上、要手点物体；要求「加对焦锁定跟踪：识别人就锁定人、车/鸟/小动物也要，但优先人」→ 随后确认「只做原生的（人脸 / 人体 / 猫狗）」，并把此前列的 5 条对焦短板一起做；系统版本 iOS 27，问老系统怎么办。明确「先不构建」后才批准出包。
+
+实现（`CameraModel` 为主，`CameraScreen` / `LockedCaptureView` 界面，新增 `Shared/FocusSubject.swift` 双目标共用）：
+- **原生主体检测**：新增 `AVCaptureMetadataOutput`（`metadataQueue` 回调，进 `sessionQueue` 串行处理 `processMetadata`）。订阅 `.face`、`.humanBody`、`.humanFullBody`（iOS 17+）、`.catBody`、`.dogBody`、iOS 26+ `.catHead` / `.dogHead`；每次按 `availableMetadataObjectTypes` 过滤后再赋值（未支持类型会抛异常），`configureSession` 加输出后与 commit 后、`reconfigureInput` 配置块内与 commit 后都调用 `applyMetadataObjectTypes()`。
+- **优先级与防抖**：脸 > 人体 > 猫狗；同类取面积最大框；最小面积门槛 脸 0.25% / 人体·动物 1%；同类切换需连续命中 2 次（脸立即生效）；丢失 0.7s 才释放并回到中心连续 AF；点按手动优先 4 秒（`focus(atDevicePoint:)` 记 `lastManualFocusAt` 并清锁定）；框位置/大小 0.45 指数平滑，发布去抖（<0.004 不重绘）。
+- **对焦跟随**：锁定新主体时把 `focusPointOfInterest` 移到主体中心并 `.autoFocus` 重新对一次；iOS 27 且 `activeFormat` 支持时启用**系统连续自动对焦跟踪**（`isContinuousAutoFocusTrackingEnabled`，之后仅大幅位移 >10% 且间隔 >0.3s 才重设），旧系统用软件跟随（位移 >2% 且间隔 >0.22s 移动 POI，连续 AF）。为兼容 Xcode 26 / iOS 26 SDK（CI `macos-26` 只有 Xcode 26.6），iOS 27 接口全部用运行时 selector + KVC（先 `responds(to:)` 再 `value/setValue`）。
+- **锁定框**：`Shared/FocusSubject.swift` 新增 `FocusSubject`（kind + 竖屏预览归一化 rect）、`FocusSubjectReadout`（只被独立覆盖层观察，不重绘整页）、`FocusSubjectOverlay`（琥珀圆角框 1.6pt，与 `FocusReticle` 同风格）；App 与锁屏取景框都显示；前摄镜像在 `previewRect` / `devicePoint` 里换算。
+- **对焦可靠性 5 条**：① `isSubjectAreaChangeMonitoringEnabled = true` + 观察 `AVCaptureDevice.subjectAreaDidChangeNotification`（按设备重新注册，`deinit` 释放），场景突变且距上次点按 >0.6s 时清锁定、回中心连续 AF/AE；② `applyDeviceDefaults` 与切镜头/切前后摄/模式切换时焦点、测光点归中并清状态；③ 点按坐标统一走 `focus(atPreviewUnit:)`，修正前摄镜像（前摄 device=(v,u)，后摄 (v,1-u)）；④ 拍照前 `waitForFocusSettle()`：仅在 `isAdjustingFocus` 时轮询等待，最多 0.4s；⑤ 锁屏取景器加点按对焦 + `LockedFocusReticle`，双指缩放移到点按层上。
+- **防抖**：核查后不改——普通照片 `isAutoStillImageStabilizationEnabled` 默认已为 true（自动电子 + OIS），ProRAW 不支持、闪光灯开时系统忽略，预览流不推荐开视频防抖（裁切/延迟）；HDR 的镜头防抖随 HDR 已删。
+- 构建中一处编译错误：`if let subjectAreaToken { ... subjectAreaToken = nil }` 简写遮蔽导致赋值报错 → 改名 `if let token = subjectAreaToken` 修正（`09de68a`），重打 tag 后 CI 成功。README 功能列表加入「自动对焦与主体跟踪」。
+
+产物：v1.0.41 IPA 18,337,052 B，SHA-256 `94655d3fb7e3ec208ca55f24edde5783155b9b2f90c0a9ac5c8355d7a47c3f61`，版本 1.0.41 (52)，`dist/LumaFilm.ipa` 已替换；解包核对 App/appex 均含 `FocusSubjectOverlay` 与运行时 selector 字符串 `continuousAutoFocusTrackingEnabled` / `isContinuousAutoFocusTrackingSupported`，appex 另含 `LockedFocusReticle`；13 LUT + manifest + metallib + CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖装 v1.0.41（关于应为 `1.0.41 (52)`）。
+- 人：对准人 → 取景出现琥珀锁定框（优先脸，其次人体），移动时框与对焦跟随；多人取最近最大；点按某处 4 秒内手点优先，之后自动恢复。
+- 猫狗：对准猫或狗 → 出现锁定框并跟随（小/远目标不追属预期）。
+- 对焦可靠性：暗处/近拍到远物切换、晃向新场景不再需要手点；按快门时若仍在拉风箱会略等（最多 0.4 秒）；前摄点脸对焦位置正确；锁屏取景点按有琥珀对焦框。
+- iOS 27 上系统级连续跟踪生效（跟手更顺滑）；如需验证老系统回退，iOS 26 设备应仍能检测锁定并软件跟随。
