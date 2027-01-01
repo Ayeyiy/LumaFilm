@@ -233,10 +233,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     private var lastPublishedSubject: FocusSubject?
     private var lastPOIPushAt: CFAbsoluteTime = 0
     private var lastPushedPOI = CGPoint(x: 0.5, y: 0.5)
-    /// True when the iOS 27+ system continuous-AF tracking is engaged on the
-    /// active device (the camera then follows the subject itself after the
-    /// first seed; older systems use the software follow loop below).
-    private var systemTrackingActive = false
     /// True while a manual tap-to-focus holds priority (box hidden, subject
     /// lock paused); cleared when the four-second window expires.
     private var manualWindowActive = false
@@ -857,13 +853,12 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
     private func applyDeviceDefaults(_ device: AVCaptureDevice, zoom: Double? = nil) {
         guard let _ = try? device.lockForConfiguration() else { return }
-        // iOS 27+ system continuous autofocus tracking: follows the subject at
-        // `focusPointOfInterest` and keeps it in focus while it moves. The
-        // selectors are resolved at runtime so the same build still compiles
-        // with the iOS 26 SDK and simply skips this on older systems (the
-        // software follow loop in `processMetadata` covers them). Re-applying
-        // continuous focus below engages it.
-        systemTrackingActive = enableSystemAutoFocusTracking(on: device)
+        // Do NOT opt into the iOS 27 system continuous-AF tracking
+        // (`continuousAutoFocusTrackingEnabled`). The device tracks its own
+        // saliency subject even with no face / pet in frame and re-focuses a
+        // couple of seconds after the initial focus settles — that showed up
+        // as the picture twitching / flickering. Subject lock is driven purely
+        // by the native metadata detections in `processMetadata` instead.
         if device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
@@ -896,22 +891,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
         device.unlockForConfiguration()
         clearTrackedSubjectState()
-    }
-
-    /// Opts the device into the iOS 27+ system continuous autofocus tracking
-    /// when its active format supports it. Must run inside `lockForConfiguration`.
-    /// Uses runtime selectors so the build works with the iOS 26 SDK too.
-    private func enableSystemAutoFocusTracking(on device: AVCaptureDevice) -> Bool {
-        let format = device.activeFormat
-        let supportedSelector = NSSelectorFromString("isContinuousAutoFocusTrackingSupported")
-        guard format.responds(to: supportedSelector),
-              (format.value(forKey: "continuousAutoFocusTrackingSupported") as? Bool) == true else {
-            return false
-        }
-        let enableSelector = NSSelectorFromString("setContinuousAutoFocusTrackingEnabled:")
-        guard device.responds(to: enableSelector) else { return false }
-        device.setValue(true, forKey: "continuousAutoFocusTrackingEnabled")
-        return true
     }
 
     // MARK: - Lens discovery
@@ -1625,18 +1604,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
     }
 
-    /// True when the iOS 27+ system continuous-AF tracking has acquired the
-    /// subject and is following it by itself (so the software loop must not
-    /// move the focus point). Runtime selector: the build also targets older
-    /// SDKs where the property does not exist.
-    private func systemTrackingAcquired(_ device: AVCaptureDevice) -> Bool {
-        guard systemTrackingActive,
-              device.responds(to: NSSelectorFromString("isContinuousAutoFocusTrackingSubjectAcquired")) else {
-            return false
-        }
-        return (device.value(forKey: "continuousAutoFocusTrackingSubjectAcquired") as? Bool) ?? false
-    }
-
     /// Runs on `sessionQueue` from the (throttled) metadata output delegate.
     /// Picks the highest-priority subject (face > person > cat / dog), locks
     /// the focus point onto it and follows it as it moves.
@@ -1770,21 +1737,11 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         let dx = center.x - lastPushedPOI.x
         let dy = center.y - lastPushedPOI.y
         let moved = (dx * dx + dy * dy).squareRoot()
-        // On iOS 27+ the system tracks the acquired subject itself. Nudging the
-        // focus point while it does re-seeds that tracking and makes the lens
-        // pulse, so leave it completely alone unless the subject jumped far.
-        if systemTrackingAcquired(device) {
-            guard moved >= 0.18, now - lastPOIPushAt >= 0.8 else { return }
-            lastPOIPushAt = now
-            lastPushedPOI = center
-            moveFocusPoint(device, to: center, minimumShift: 0.10, forceContinuous: true)
-            return
-        }
-        // Software follow (iOS 17-26, or before the system acquires): a 5%
-        // deadband keeps micro-drift off the lens, moderate drift nudges every
-        // 0.40 s, and a fast move (>= 8%) every 0.16 s. Every lens move can be
-        // seen as a small refocus pulse, so staying put unless the subject
-        // really travelled is what keeps the picture calm after focus settles.
+        // Software follow: a 5% deadband keeps micro-drift off the lens,
+        // moderate drift nudges every 0.40 s, and a fast move (>= 8%) every
+        // 0.16 s. Every lens move can be seen as a small refocus pulse, so
+        // staying put unless the subject really travelled is what keeps the
+        // picture calm after focus settles.
         let minInterval: CFAbsoluteTime
         let step: CGFloat
         if moved >= 0.08 {
