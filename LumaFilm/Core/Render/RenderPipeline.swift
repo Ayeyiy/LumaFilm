@@ -7,7 +7,9 @@ import Metal
 /// Filters run in Core Image's standard **extended linear sRGB working space**
 /// (`ColorSpaceResolver.workingSpace`); the inputs are display-referred sRGB
 /// (camera feed, decoded photos). The film `.cube` LUTs are baked sRGB → sRGB
-/// and are applied in that encoded domain by `CPUColorLUT`.
+/// and are applied in that encoded domain: `LUTRenderer` (Metal 3D texture)
+/// for the live preview, `CPUColorLUT` as the reference for stills and as the
+/// automatic fallback.
 ///
 /// Pipeline order:
 ///
@@ -249,6 +251,22 @@ enum RenderPipeline {
         let biased = image.applyingFilter("CIExposureAdjust", parameters: [
             "inputEV": LookSettings.filmExposureBias,
         ])
+        // Live viewfinder (a Metal command buffer is being encoded): run the
+        // lookup on the GPU with a 3D texture — no GPU→CPU readback and no
+        // CPU trilinear pass. Only after `canApply` has compared the GPU
+        // output against the CPU reference on a test grid (a mismatch, e.g. a
+        // wrong domain, disables the GPU path and falls back automatically).
+        // Stills always use the CPU reference path below.
+        if let commandBuffer,
+           LUTRenderer.shared.canApply(cube: cube),
+           let rendered = LUTRenderer.shared.apply(
+               biased,
+               cube: cube,
+               intensity: Double(level),
+               commandBuffer: commandBuffer
+           ) {
+            return rendered
+        }
         if let rendered = CPUColorLUT.apply(
             biased,
             cube: cube,

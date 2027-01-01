@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @AppStorage("camera.showGrid") private var showGrid = true
     @AppStorage(RawDecoderMode.storageKey) private var rawDecoderRaw = RawDecoderMode.auto.rawValue
     @AppStorage(ColorSpaceMode.storageKey) private var colorSpaceRaw = ColorSpaceMode.auto.rawValue
+    @AppStorage(LUTRenderer.userDefaultsKey) private var gpuPreviewLUT = true
 
     @State private var showLicenses = false
     @State private var toastText: String?
@@ -266,8 +267,8 @@ struct SettingsScreen: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(L("胶片 LUT 通道：CPU sRGB 三线性查表（Metal 备用：\(LUTRenderer.shared.statusText)）",
-                           "Film LUT path: CPU sRGB trilinear lookup (Metal backup: \(LUTRenderer.shared.statusText))"))
+                    Text(L("预览 LUT：\(gpuPreviewLUT ? "Metal 3D 纹理" : "CPU 三线性")（\(LUTRenderer.shared.statusText)）；成片导出：CPU 参考路径",
+                           "Preview LUT: \(gpuPreviewLUT ? "Metal 3D texture" : "CPU trilinear") (\(LUTRenderer.shared.statusText)); exports: CPU reference path"))
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -285,6 +286,13 @@ struct SettingsScreen: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                rowDivider
+                toggleRow(
+                    title: L("预览 LUT 使用 Metal 3D 纹理（GPU）", "Metal 3D-texture LUT for the viewfinder (GPU)"),
+                    subtitle: L("开启后取景预览的胶片查表在 GPU 上完成，不再每帧读回 CPU（更流畅、更省电）；首次使用会与 CPU 参考结果做像素比对，不一致自动回退 CPU。成片导出始终走 CPU 参考路径。关闭则强制 CPU。",
+                                "Applies the film lookup to the live viewfinder on the GPU instead of a per-frame CPU readback (smoother, less power). On first use the GPU output is pixel-compared against the CPU reference and falls back to CPU on mismatch. Exports always use the CPU reference path. Turn off to force CPU."),
+                    isOn: $gpuPreviewLUT
+                )
             }
             .cardBackground(cornerRadius: 18)
         }

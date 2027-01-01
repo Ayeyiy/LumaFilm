@@ -56,7 +56,7 @@ LumaFilm（流光胶片）是一款面向 iPhone / iPad 的**胶片模拟相机�
 
 GitHub Actions 在 macOS 运行器上编译出未签名的 `LumaFilm.ipa`，在 Windows 上通过 [iloader](https://github.com/nab138/iloader) 登录自己的 Apple ID 签名并经 USB 安装。免费账号签名有效期 7 天，到期覆盖安装即可续签。
 
-1. **下载 IPA**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 `LumaFilm.ipa`（当前 [`v1.0.48`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.48)，build 59），或使用仓库内 `dist/LumaFilm.ipa`。
+1. **下载 IPA**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 `LumaFilm.ipa`（当前 [`v1.0.49`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.49)，build 60），或使用仓库内 `dist/LumaFilm.ipa`。
 2. **准备环境**：安装 Apple 移动设备驱动（Microsoft Store「Apple 设备」或 iTunes）；iPhone 解锁并「信任」电脑；开启 **开发者模式**（设置 → 隐私与安全性 → 开发者模式）。
 3. **打开 iloader**：`dist/sideload-iloader/iloader-windows-x64.exe`（v2.4.9，官方 Release 原文件；同目录 `.sig` 为发布校验文件）。
 4. **登录 Apple ID**：输入邮箱、密码与双重认证验证码。
@@ -158,7 +158,7 @@ docs/                      安装指南、交接文档、离线效果对照页
 
 ## 已知限制
 
-- 实时 LUT 在 CPU 上完成（1024 px 长边预览每帧一次读回 + 三线性查表），低端设备帧率可能受限；预览分辨率与处理开销可在 `PreviewRenderer.previewMaxDimension` 调整。
+- 取景预览的胶片 LUT 默认在 GPU 上用 Metal 3D 纹理查表（首次使用会与 CPU 参考结果做像素比对，不一致自动回退 CPU；可在 设置 → 色彩空间 关闭改为强制 CPU）；成片导出始终走 CPU 参考路径（sRGB 三线性查表）。预览处理长边 1024 px，可在 `PreviewRenderer.previewMaxDimension` 调整。
 - 48 MP 模式下会话输入为物理主摄，变焦为主摄数码变焦（1× / 2× / 4× / 8×）。
 - 标准格式 24 MP 需多帧融合（`.quality`），快门耗时高于 12 / 48 MP。
 - 拍摄记录依赖系统相册：用户在相册删除成片后，App 内对应记录同时移除。
