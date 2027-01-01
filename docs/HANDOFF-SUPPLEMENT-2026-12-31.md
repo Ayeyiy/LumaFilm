@@ -701,3 +701,33 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 工具行：闪光灯切换图标（HDR 开启时置灰）；EV ± 使取景明暗变化并可拍出；定时选 3s/10s 后按快门出现倒计时并可取消/自动拍；画幅 135/120 切换成片片边画幅（片边开启时）。
 - 变焦：点档位切换 0.5×/1×/2×…、双指捏合变焦、前后摄切换后档位随镜头更新。
 - 无回归：锁屏拍摄成片仍带当前胶片/片边/ProRAW/HDR 设置；解锁路径与硬件快门同 v1.0.36。
+
+---
+
+## 29. v1.0.38（build 49，`0c5ecf5`，run `53090164085` success）：锁屏拍摄界面按 App 相机页重做（跟随暗房 / 米白主题）
+
+真机截图反馈：锁屏拍摄界面纯黑底 + 半透明黑胶囊，跟应用内相机页不是一套设计（用户：「界面能美化吗，像应用内那样的」）。
+
+改动（仅扩展界面 + 主题同步，不碰拍摄/渲染逻辑）：
+- **主题同步**：`LumaFilmCaptureContext` 新增 `theme: String?`（`AppTheme.rawValue`，`"dark"` / `"cream"`）；`AppModel.syncLockedCaptureContext()` 写入 `theme.rawValue`，`theme.didSet` 也调用同步。`LockedCaptureView` 根视图 `.preferredColorScheme(theme.colorScheme)`，全部改用 `Palette` 动态 token（画布 / 卡片 / 文字 / 琥珀 / onAccent / hairline），暗房与米白主题下都与 App 一致；`Palette.ink` 画布与 Metal 取景底色 `#0C0C0F` 无缝。
+- **布局对齐 App `CameraScreen`**：`VStack { topBar / viewfinder / controls }`，`Palette.ink` 背景；取景框按拍摄画幅 `fittedSize`（复用 App 的 `viewfinderAspect` 规则：旋转 + 裁切比）居中、圆角 24 + `Palette.hairline` 描边（原先全屏 letterbox 黑底消失）；硬件快门 `onCameraCaptureEvent`、双指变焦、倒计时、状态条保留在取景框内。
+- **顶栏**：左 — 胶片胶囊（琥珀圆点 + `Portra 800 · 100%` + 滑杆图标，`glassPill`，仅选中胶片时显示，同 App 的 look 徽章）；右 — 「LumaFilm」解锁胶囊改为琥珀填充 `onAccent` 文字（主操作）。点击胶片胶囊打开风格强度面板。
+- **控件区（取景框下方，App 同款顺序）**：
+  - `exposureRow`：`EV` 小标 + 圆形玻璃 ± 按钮（28/38）+ 琥珀滑杆（-2…+2）+ 等宽读数（非零变琥珀），照搬 App。
+  - 胶片条：`LookStrip` 同款横向 chips（原片 + 13 枚，34pt 高，选中琥珀填充 `onAccent`，其余 `raised` 玻璃胶囊），自动滚到当前胶片。
+  - 工具行（锁屏自有，同 App 组件）：闪光灯圆形玻璃按钮（开启 = 琥珀；HDR 时 0.35 置灰）、定时胶囊（关 = 圆形图标；3s/10s = 琥珀填充胶囊）、片边画幅胶囊（135 中性；120 琥珀 = 「改动即琥珀」约定；片边关闭时 0.35）。
+  - `shutterRow`：左 `raised` 圆角 13 缩略图框（`hairlineStrong` 描边，冲洗中叠 26pt 转圈，同 App）；中快门 78/62（`Palette.textPrimary`，拍摄中 `textTertiary` + `onAccent` 转圈）；右圆形翻转按钮（`glassCircle`，19pt 图标，50pt 热区）。
+- **变焦条**：`LockedZoomBar` 重写为 App `CameraZoomBar` 同款圆形档位（38pt 圆、8 间距、`finderFill`/`finderStroke`、选中琥珀 + `onAccent`、档间显示实时值），并移植 `ZoomStopScale` 的对数标尺拖动微调（`LockedZoomScale` + 过档触感）；仍位于取景框底部 12pt，只观察 `zoomReadout` 避免整页重绘。
+- **风格强度面板**：照搬 App `intensityOverlay`——暗幕 0.42 点击关闭；卡片（`glassRoundedRect(24)`、`Palette.surface`、`hairlineStrong`、阴影 26/12）含标题（琥珀点 + 风格强度 + 胶片名 + 18pt 等宽琥珀百分比）、− / 滑杆 / +、0/25/50/75/100% 预设块（10pt 圆角）、说明与琥珀「完成」胶囊。面板打开时屏幕与硬件快门均忽略（`shutter()` guard `!showIntensity`）。
+- **状态与提示**：冲洗 / 已存入相册 / 报错改为取景框顶部居中 `solidPill(finderFill/finderStroke)` 胶囊，冲洗时带小转圈；倒计时数字 `Palette.finderText`。
+- **权限 / 不可用页**：照 App `statusCard` 风格——`Palette.ink` 画布 + `camera.fill` 图标（`textTertiary`）、「需要相机权限」16 semibold、说明 13 `textSecondary`、琥珀「打开 LumaFilm」胶囊、底部 11pt 提示「在 App 中允许相机权限后，锁屏即可直接拍摄」。
+- **本次会话相册（`LockedSessionGallery`）**：照 App 「成片」复核页——`Palette.ink` + 衬线 22pt 标题「本次拍摄」+ 12pt 副标题、玻璃圆形关闭按钮（36）、圆角 18 图片卡片（`TabView` 分页，`LockedShotImage` 背景改为 `Palette.ink` 画布）、顶部 `n / N` 胶囊、底部琥珀 48pt「解锁进入 LumaFilm」按钮；加载圈改琥珀。
+- `Tools/gen_xcodeproj.py` / `project.yml` 版本 1.0.38 (49)；README / INSTALL-IPA 同步（锁屏界面说明与 FAQ）。
+
+产物：v1.0.38 IPA 18,341,857 B，SHA-256 `50191c1ea16ac35da356d01458f56e8e13790ecaae0c52beb2f02033339c5597`，版本 1.0.38 (49)，`dist/LumaFilm.ipa` 已替换；解包核对：App `com.lumafilm.app` 1.0.38 (49) minOS 17.0、`LockedCameraCapture` 仍 `LC_LOAD_WEAK_DYLIB`、`Metadata.appintents` 含 `LumaFilmCaptureIntent`（CameraCapture）；扩展 `com.lumafilm.app.capture` 1.0.38 (49) minOS 18.0，13 枚 LUT + `LUTManifest.json` + `default.metallib`，二进制 2,408,880 B（含 `风格强度` / `本次拍摄` / `解锁进入 LumaFilm` / `需要相机权限` / `LockedZoomScale` 符号）。
+
+真机验证：
+- iloader 覆盖安装 v1.0.38（设置 → 关于 应为 `1.0.38 (49)`）。
+- 锁屏按 Camera Control：界面应为 App 相机页风格（暗房主题 = 深色画布 + 圆角取景框 + 玻璃胶囊 + 琥珀点缀；若 App 设为米白主题，锁屏界面应同为米白纸感）。先打开一次 App 让主题同步（切换主题后锁屏生效）。
+- 逐项确认：顶栏胶片胶囊 → 风格强度面板（滑杆 / ± / 预设 / 完成）；胶片条切换胶片实时变化；EV 滑杆与 ±；闪光灯 / 定时 3s / 画幅 120；圆形变焦档点按与左右拖动微调、双指变焦；快门 / 翻转 / 左下缩略图 → 本次拍摄相册（滑动、双指缩放、n/N、关闭、琥珀解锁按钮）。
+- 无回归：拍摄成片（胶片 / 片边 / ProRAW / HDR）照旧；解锁进 App 路径照旧。
