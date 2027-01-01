@@ -353,6 +353,10 @@ struct CameraScreen: View {
                     .position(focusPoint)
             }
 
+            // Subject lock box: follows the native face / body / pet detection
+            // the autofocus is currently locked onto (nil when none).
+            FocusSubjectOverlay(readout: camera.focusReadout)
+
             if camera.status == .running {
                 lookBadgeOverlay
                 bottomOverlay
@@ -848,9 +852,9 @@ struct CameraScreen: View {
         guard camera.status == .running, size.width > 0, size.height > 0 else { return }
         let u = min(max(point.x / size.width, 0), 1)
         let v = min(max(point.y / size.height, 0), 1)
-        // Portrait preview (u right, v down) → landscape device space (top-left origin).
-        let devicePoint = CGPoint(x: v, y: 1 - u)
-        camera.focus(atDevicePoint: devicePoint)
+        // Portrait preview (u right, v down) → the camera maps it to sensor
+        // coordinates (including the front-camera mirror).
+        camera.focus(atPreviewUnit: CGPoint(x: u, y: v))
         Haptics.selection()
 
         withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {

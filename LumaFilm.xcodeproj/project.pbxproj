@@ -150,6 +150,8 @@
 		5F69F899221E6027FC9C3AF1 /* RollArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3261AC28451C1782AD5FE277 /* RollArchive.swift */; };
 		8FDE894FFD2313F39C81A0C0 /* LUTManifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 01C90677425323C9C0B5F022 /* LUTManifest.json */; };
 		95936BE18FFB7D1A421378B9 /* LUTs in Resources */ = {isa = PBXBuildFile; fileRef = A503E04E0EF902957A7D66A3 /* LUTs */; };
+		3B7724BDC51DA89D23C08609 /* FocusSubject.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413AA004A8CBBAEAC1C62677 /* FocusSubject.swift */; };
+		AA781A2B5895DA47420C9086 /* FocusSubject.swift in Sources */ = {isa = PBXBuildFile; fileRef = 413AA004A8CBBAEAC1C62677 /* FocusSubject.swift */; };
 		B057142E6F8CEDEEEAEF0955 /* LumaFilmCaptureIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19D50FB01DBF2C88A051FFC7 /* LumaFilmCaptureIntent.swift */; };
 		62C174F628A846CA5606D163 /* LumaFilmCaptureIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19D50FB01DBF2C88A051FFC7 /* LumaFilmCaptureIntent.swift */; };
 		19A2265C4531C72B547B2837 /* LumaFilmCapture.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = 31F8DB8443E0C421F6E3699E /* LumaFilmCapture.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -188,6 +190,7 @@
 		FB54A5676B370A7FC1487A82 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		01C90677425323C9C0B5F022 /* LUTManifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = ../LumaFilm/Resources/LUTManifest.json; sourceTree = "<group>"; };
 		A503E04E0EF902957A7D66A3 /* LUTs */ = {isa = PBXFileReference; lastKnownFileType = folder; path = ../LumaFilm/Resources/LUTs; sourceTree = "<group>"; };
+		413AA004A8CBBAEAC1C62677 /* FocusSubject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSubject.swift; sourceTree = "<group>"; };
 		19D50FB01DBF2C88A051FFC7 /* LumaFilmCaptureIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaFilmCaptureIntent.swift; sourceTree = "<group>"; };
 		9C5660576F12049C54E11ECA /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		11002FBF48D28BBD3C6707E0 /* LumaFilmApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LumaFilmApp.swift; sourceTree = "<group>"; };
@@ -714,6 +717,7 @@
 		E889FCFA079D463071AAC6E1 /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				413AA004A8CBBAEAC1C62677 /* FocusSubject.swift */,
 				19D50FB01DBF2C88A051FFC7 /* LumaFilmCaptureIntent.swift */,
 			);
 			path = Shared;
@@ -938,6 +942,7 @@
 				7587AED3A77BA0CB9CB9DE3E /* tiff_writer.cpp in Sources */,
 				722945DE655D43D51FC6E11D /* x3f_parse_process.cpp in Sources */,
 				BDAC6F0DD842E648B09DFE25 /* x3f_utils_patched.cpp in Sources */,
+				3B7724BDC51DA89D23C08609 /* FocusSubject.swift in Sources */,
 				B057142E6F8CEDEEEAEF0955 /* LumaFilmCaptureIntent.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -949,6 +954,7 @@
 				7BEE175D447706805AF61539 /* LockedCaptureView.swift in Sources */,
 				03DB72A94FE2795A2C891143 /* LockedSessionGallery.swift in Sources */,
 				6B25A9C863919EDDFDCFABFB /* LumaFilmCaptureExtension.swift in Sources */,
+				AA781A2B5895DA47420C9086 /* FocusSubject.swift in Sources */,
 				62C174F628A846CA5606D163 /* LumaFilmCaptureIntent.swift in Sources */,
 				92AFA0C707B296E0E286732A /* L10n.swift in Sources */,
 				95C95B7F03A3A59D43A0743C /* AppDirectories.swift in Sources */,
@@ -1055,7 +1061,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 51;
+				CURRENT_PROJECT_VERSION = 52;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -1072,7 +1078,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.40;
+				MARKETING_VERSION = 1.0.41;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -1098,7 +1104,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 51;
+				CURRENT_PROJECT_VERSION = 52;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -1115,7 +1121,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.40;
+				MARKETING_VERSION = 1.0.41;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -1139,7 +1145,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 51;
+				CURRENT_PROJECT_VERSION = 52;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LumaFilmCapture/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "LumaFilm 拍摄";
@@ -1150,7 +1156,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.40;
+				MARKETING_VERSION = 1.0.41;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app.capture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1171,7 +1177,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 51;
+				CURRENT_PROJECT_VERSION = 52;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LumaFilmCapture/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "LumaFilm 拍摄";
@@ -1182,7 +1188,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.40;
+				MARKETING_VERSION = 1.0.41;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app.capture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

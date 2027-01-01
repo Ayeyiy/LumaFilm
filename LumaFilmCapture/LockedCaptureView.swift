@@ -39,6 +39,8 @@ struct LockedCaptureView: View {
     @State private var countdownTask: Task<Void, Never>?
     @State private var showIntensity = false
     @State private var pinchStartZoom: Double?
+    @State private var focusPoint: CGPoint?
+    @State private var focusHideTask: Task<Void, Never>?
 
     // Session gallery
     @State private var showGallery = false
@@ -87,6 +89,7 @@ struct LockedCaptureView: View {
         .onDisappear {
             noteTask?.cancel()
             countdownTask?.cancel()
+            focusHideTask?.cancel()
             camera.stop()
         }
         .onChange(of: camera.roll.filter { $0.phase == .ready }.count) { _, newValue in
@@ -202,7 +205,26 @@ struct LockedCaptureView: View {
                     guard event.phase == .ended else { return }
                     shutter()
                 }
-                .gesture(pinchGesture)
+
+            // Tap-to-focus layer above the preview (same idea as the app):
+            // taps focus / meter there, pinch keeps zooming.
+            GeometryReader { geo in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 1, coordinateSpace: .local) { location in
+                        handleTap(at: location, in: geo.size)
+                    }
+                    .gesture(pinchGesture)
+            }
+
+            if let focusPoint {
+                LockedFocusReticle()
+                    .position(focusPoint)
+            }
+
+            // Subject lock box: follows the native face / body / pet detection
+            // the autofocus is currently locked onto (nil when none).
+            FocusSubjectOverlay(readout: camera.focusReadout)
 
             if let countdown {
                 countdownBadge(countdown)
@@ -987,6 +1009,29 @@ struct LockedCaptureView: View {
         return edge
     }
 
+    // MARK: - Tap to focus
+
+    /// Tap-to-focus / tap-to-meter inside the viewfinder. `point` is local to
+    /// the viewfinder content (`size`), converted to normalised preview units.
+    private func handleTap(at point: CGPoint, in size: CGSize) {
+        guard camera.status == .running, size.width > 0, size.height > 0 else { return }
+        let u = min(max(point.x / size.width, 0), 1)
+        let v = min(max(point.y / size.height, 0), 1)
+        camera.focus(atPreviewUnit: CGPoint(x: u, y: v))
+        Haptics.selection()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+            focusPoint = point
+        }
+        focusHideTask?.cancel()
+        focusHideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                focusPoint = nil
+            }
+        }
+    }
+
     // MARK: - Zoom gesture
 
     private var pinchGesture: some Gesture {
@@ -1031,6 +1076,25 @@ struct LockedCaptureView: View {
             guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.2)) { note = nil }
         }
+    }
+}
+
+// MARK: - Tap-to-focus reticle
+
+/// Animated square shown where the person tapped to focus / meter — the same
+/// treatment as the app's `FocusReticle`.
+private struct LockedFocusReticle: View {
+    @State private var settled = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .stroke(Palette.amber, lineWidth: 1.6)
+            .frame(width: settled ? 64 : 84, height: settled ? 64 : 84)
+            .shadow(color: Color.black.opacity(0.45), radius: 3)
+            .allowsHitTesting(false)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.2)) { settled = true }
+            }
     }
 }
 

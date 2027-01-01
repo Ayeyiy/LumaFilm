@@ -215,6 +215,31 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     private var isConfigured = false
     private var observers: [NSObjectProtocol] = []
 
+    // MARK: Native subject tracking (focus priority)
+
+    /// Native subject detections (face / body / cat / dog) drive the focus
+    /// lock. `focusReadout` is observed only by the overlay box, so metadata
+    /// updates at detection rate never re-render the whole camera screen.
+    let focusReadout = FocusSubjectReadout()
+    private let metadataOutput = AVCaptureMetadataOutput()
+    private let metadataQueue = DispatchQueue(label: "com.lumifilm.camera.metadata", qos: .userInitiated)
+    /// sessionQueue-confined tracking state.
+    private var lastManualFocusAt: CFAbsoluteTime = 0
+    private var trackedSubjectKind: FocusSubject.Kind?
+    private var trackedDeviceRect: CGRect?
+    private var trackedLastSeenAt: CFAbsoluteTime = 0
+    private var pendingSubjectKind: FocusSubject.Kind?
+    private var pendingSubjectHits = 0
+    private var lastPublishedSubject: FocusSubject?
+    private var lastPOIPushAt: CFAbsoluteTime = 0
+    private var lastPushedPOI = CGPoint(x: 0.5, y: 0.5)
+    /// True when the iOS 27+ system continuous-AF tracking is engaged on the
+    /// active device (the camera then follows the subject itself after the
+    /// first seed; older systems use the software follow loop below).
+    private var systemTrackingActive = false
+    private var subjectAreaToken: NSObjectProtocol?
+    private var observedSubjectDeviceID: String?
+
     // Stepless zoom state (session queue). `setZoom` coalesces rapid gesture
     // updates through `pendingZoom` so a pinch or scrub never queues a backlog
     // of lockForConfiguration / lens-switch work behind the camera pipeline.
@@ -247,6 +272,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     deinit {
         PHPhotoLibrary.shared().unregisterChangeObserver(self)
         observers.forEach { NotificationCenter.default.removeObserver($0) }
+        if let subjectAreaToken { NotificationCenter.default.removeObserver(subjectAreaToken) }
     }
 
     // MARK: - Lifecycle
@@ -281,6 +307,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             if self.session.isRunning {
                 self.session.stopRunning()
             }
+            self.clearTrackedSubjectState()
             self.previewStore.clear()
             self.publish {
                 if self.status == .running || self.status == .interrupted {
@@ -676,6 +703,14 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
             guard session.canAddOutput(photoOutput) else { throw CameraError.configurationFailed }
             session.addOutput(photoOutput)
+
+            // Native subject metadata (faces, human bodies, cats / dogs)
+            // drives the autofocus subject lock — see `processMetadata`.
+            if session.canAddOutput(metadataOutput) {
+                session.addOutput(metadataOutput)
+                metadataOutput.setMetadataObjectsDelegate(self, queue: metadataQueue)
+                applyMetadataObjectTypes()
+            }
             // Apple ProRAW must be enabled before the session starts (it adds an
             // entry to availableRawPhotoPixelFormatTypes on supported lenses).
             if photoOutput.isAppleProRAWSupported {
@@ -714,6 +749,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         // Everything below runs after the configuration is committed.
         configureConnections(position: chosen.position)
         applyDeviceDefaults(chosen.device, zoom: Self.rawZoom(forDisplay: 1.0, lens: chosen))
+        applyMetadataObjectTypes()
         syncPhotoOutputMaxDimensions()
         let state = currentStateSnapshot()
         DispatchQueue.main.async { [weak self] in
@@ -812,22 +848,59 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     }
 
     private func applyDeviceDefaults(_ device: AVCaptureDevice, zoom: Double? = nil) {
+        observeSubjectAreaChanges(for: device)
         guard let _ = try? device.lockForConfiguration() else { return }
+        // iOS 27+ system continuous autofocus tracking: follows the subject at
+        // `focusPointOfInterest` and keeps it in focus while it moves. The
+        // selectors are resolved at runtime so the same build still compiles
+        // with the iOS 26 SDK and simply skips this on older systems (the
+        // software follow loop in `processMetadata` covers them). Re-applying
+        // continuous focus below engages it.
+        systemTrackingActive = enableSystemAutoFocusTracking(on: device)
         if device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
+        }
+        // A focus point left over from another lens / camera side must not
+        // leak into the new input: start centred.
+        if device.isFocusPointOfInterestSupported {
+            device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
         }
         if device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
         }
+        if device.isExposurePointOfInterestSupported {
+            device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
         if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
         }
+        // Scene-change monitoring: when the scene shifts drastically (near →
+        // far, light swing) iOS asks the camera to re-run autofocus instead of
+        // staying on the old distance; see `subjectAreaDidChange()`.
+        device.isSubjectAreaChangeMonitoringEnabled = true
         if let zoom {
             let upper = Double(device.maxAvailableVideoZoomFactor)
             let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
             device.videoZoomFactor = CGFloat(min(max(zoom, lower), upper))
         }
         device.unlockForConfiguration()
+        clearTrackedSubjectState()
+    }
+
+    /// Opts the device into the iOS 27+ system continuous autofocus tracking
+    /// when its active format supports it. Must run inside `lockForConfiguration`.
+    /// Uses runtime selectors so the build works with the iOS 26 SDK too.
+    private func enableSystemAutoFocusTracking(on device: AVCaptureDevice) -> Bool {
+        let format = device.activeFormat
+        let supportedSelector = NSSelectorFromString("isContinuousAutoFocusTrackingSupported")
+        guard format.responds(to: supportedSelector),
+              (format.value(forKey: "continuousAutoFocusTrackingSupported") as? Bool) == true else {
+            return false
+        }
+        let enableSelector = NSSelectorFromString("setContinuousAutoFocusTrackingEnabled:")
+        guard device.responds(to: enableSelector) else { return false }
+        device.setValue(true, forKey: "continuousAutoFocusTrackingEnabled")
+        return true
     }
 
     // MARK: - Lens discovery
@@ -1218,6 +1291,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             // a second begin/commit after the swap used to double the switch
             // latency.
             applyPhotoOutputMaxDimensions()
+            applyMetadataObjectTypes()
             configureVideoConnection()
             configurePhotoConnection()
         } catch {
@@ -1235,6 +1309,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         refreshCaptureSpec()
         configureConnections(position: lens.position)
         applyDeviceDefaults(lens.device, zoom: zoom.map { Self.rawZoom(forDisplay: $0, lens: lens) })
+        applyMetadataObjectTypes()
         return true
     }
 
@@ -1359,13 +1434,32 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
     }
 
+    /// Tap-to-focus / tap-to-meter from the portrait viewfinder: `point` is
+    /// normalised preview coordinates (0...1, origin top-left of the portrait
+    /// preview, mirrored front preview included). Owns the orientation and
+    /// front-mirroring maths so callers never pass sensor coordinates by hand.
+    func focus(atPreviewUnit point: CGPoint) {
+        let front = activeDevice?.position == .front
+        let u = min(max(point.x, 0), 1)
+        let v = min(max(point.y, 0), 1)
+        focus(atDevicePoint: Self.devicePoint(fromPreviewUnit: CGPoint(x: u, y: v), front: front))
+    }
+
     /// Tap-to-focus / tap-to-meter. `point` uses capture-device coordinates
     /// (0...1, origin top-left in the sensor's landscape orientation).
+    /// Manual focus wins over the automatic subject lock for four seconds.
     func focus(atDevicePoint point: CGPoint) {
         let x = min(max(point.x, 0.02), 0.98)
         let y = min(max(point.y, 0.02), 0.98)
         let device = activeDevice
-        sessionQueue.async {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.lastManualFocusAt = CFAbsoluteTimeGetCurrent()
+            self.trackedSubjectKind = nil
+            self.trackedDeviceRect = nil
+            self.pendingSubjectKind = nil
+            self.pendingSubjectHits = 0
+            self.publishSubject(nil)
             guard let device, let _ = try? device.lockForConfiguration() else { return }
             defer { device.unlockForConfiguration() }
 
@@ -1376,7 +1470,9 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                     // focus is a no-op on some devices; step through continuous
                     // first so every tap starts a fresh focus scan.
                     if device.focusMode == .autoFocus || device.focusMode == .locked {
-                        device.focusMode = .continuousAutoFocus
+                        if device.isFocusModeSupported(.continuousAutoFocus) {
+                            device.focusMode = .continuousAutoFocus
+                        }
                     }
                     device.focusMode = .autoFocus
                 } else if device.isFocusModeSupported(.continuousAutoFocus) {
@@ -1397,19 +1493,310 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
     }
 
-    /// Returns focus and metering to the centre with continuous autofocus.
+    /// Returns focus, metering and the automatic subject lock to the centre.
     func resetFocusAndExposure() {
-        focus(atDevicePoint: CGPoint(x: 0.5, y: 0.5))
         let device = activeDevice
-        sessionQueue.async {
-            guard let device, let _ = try? device.lockForConfiguration() else { return }
-            if device.isFocusModeSupported(.continuousAutoFocus) {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.clearTrackedSubjectState()
+            guard let device else { return }
+            self.recenterFocusAndExposure(device)
+        }
+    }
+
+    // MARK: - Subject tracking (native face / body / pet detection → focus lock)
+
+    private static func devicePoint(fromPreviewUnit p: CGPoint, front: Bool) -> CGPoint {
+        // Portrait preview (u right, v down) → normalised sensor coordinates.
+        // The front preview is mirrored on screen, so its mapping swaps the
+        // horizontal complement: a tap on the face lands on the face.
+        front ? CGPoint(x: p.y, y: p.x) : CGPoint(x: p.y, y: 1 - p.x)
+    }
+
+    private static func previewPoint(fromDevice p: CGPoint, front: Bool) -> CGPoint {
+        front ? CGPoint(x: p.y, y: p.x) : CGPoint(x: 1 - p.y, y: p.x)
+    }
+
+    private static func previewRect(fromDeviceRect r: CGRect, front: Bool) -> CGRect {
+        let a = previewPoint(fromDevice: CGPoint(x: r.minX, y: r.minY), front: front)
+        let b = previewPoint(fromDevice: CGPoint(x: r.maxX, y: r.maxY), front: front)
+        return CGRect(
+            x: min(a.x, b.x),
+            y: min(a.y, b.y),
+            width: abs(b.x - a.x),
+            height: abs(b.y - a.y)
+        )
+    }
+
+    /// Maps a metadata object to its subject kind (nil for anything we do not
+    /// track). Native detector classes only: face, human body (full + upper),
+    /// cat / dog body (and head on iOS 26+).
+    private static func subjectKind(of object: AVMetadataObject) -> FocusSubject.Kind? {
+        if object is AVMetadataFaceObject { return .face }
+        let type = object.type
+        if type == .humanFullBody || type == .humanBody { return .person }
+        if type == .catBody || type == .dogBody { return .animal }
+        if #available(iOS 26.0, *), type == .catHead || type == .dogHead { return .animal }
+        return nil
+    }
+
+    /// Subscribes the metadata output to every native detector the active
+    /// device/format lets us use. Types missing from
+    /// `availableMetadataObjectTypes` are skipped — assigning one that is not
+    /// available raises an exception.
+    private func applyMetadataObjectTypes() {
+        let available = metadataOutput.availableMetadataObjectTypes
+        guard !available.isEmpty else { return }
+        var wanted: [AVMetadataObject.ObjectType] = [.face, .humanBody, .humanFullBody, .catBody, .dogBody]
+        if #available(iOS 26.0, *) {
+            wanted += [.catHead, .dogHead]
+        }
+        let supported = wanted.filter { available.contains($0) }
+        guard !supported.isEmpty else { return }
+        let current = metadataOutput.metadataObjectTypes ?? []
+        if current != supported {
+            metadataOutput.metadataObjectTypes = supported
+        }
+    }
+
+    /// Watches the active device for large scene changes (pointing from a
+    /// near subject to a far one, light swings). iOS asks the camera to
+    /// re-run autofocus there; we also drop the subject lock and recentre.
+    private func observeSubjectAreaChanges(for device: AVCaptureDevice) {
+        guard observedSubjectDeviceID != device.uniqueID else { return }
+        if let subjectAreaToken {
+            NotificationCenter.default.removeObserver(subjectAreaToken)
+            subjectAreaToken = nil
+        }
+        observedSubjectDeviceID = device.uniqueID
+        subjectAreaToken = NotificationCenter.default.addObserver(
+            forName: AVCaptureDevice.subjectAreaDidChangeNotification,
+            object: device,
+            queue: nil
+        ) { [weak self] _ in
+            self?.subjectAreaDidChange()
+        }
+    }
+
+    private func subjectAreaDidChange() {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.activeDevice else { return }
+            // A tap-to-focus issued a moment ago is not yanked back.
+            if CFAbsoluteTimeGetCurrent() - self.lastManualFocusAt < 0.6 { return }
+            self.clearTrackedSubjectState()
+            self.recenterFocusAndExposure(device)
+        }
+    }
+
+    private func recenterFocusAndExposure(_ device: AVCaptureDevice) {
+        guard let _ = try? device.lockForConfiguration() else { return }
+        defer { device.unlockForConfiguration() }
+        if device.isFocusPointOfInterestSupported {
+            device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
+        if device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+        }
+        if device.isExposurePointOfInterestSupported {
+            device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5)
+        }
+        if device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposureMode = .continuousAutoExposure
+        }
+    }
+
+    /// Moves the focus point onto a detected subject. `rescan` triggers a
+    /// fresh single-shot sweep (new subject); otherwise continuous AF just
+    /// follows the moved point.
+    private func focusDevice(_ device: AVCaptureDevice, point: CGPoint, rescan: Bool) {
+        let p = CGPoint(x: min(max(point.x, 0.02), 0.98), y: min(max(point.y, 0.02), 0.98))
+        guard let _ = try? device.lockForConfiguration() else { return }
+        defer { device.unlockForConfiguration() }
+        guard device.isFocusPointOfInterestSupported else { return }
+        device.focusPointOfInterest = p
+        if rescan, device.isFocusModeSupported(.autoFocus) {
+            if device.focusMode == .autoFocus || device.focusMode == .locked,
+               device.isFocusModeSupported(.continuousAutoFocus) {
                 device.focusMode = .continuousAutoFocus
             }
-            if device.isExposureModeSupported(.continuousAutoExposure) {
-                device.exposureMode = .continuousAutoExposure
+            device.focusMode = .autoFocus
+        } else if device.focusMode != .autoFocus, device.isFocusModeSupported(.continuousAutoFocus) {
+            if device.focusMode != .continuousAutoFocus {
+                device.focusMode = .continuousAutoFocus
             }
-            device.unlockForConfiguration()
+        }
+    }
+
+    /// Runs on `sessionQueue` from the metadata output delegate. Picks the
+    /// highest-priority subject (face > person > cat / dog), locks the focus
+    /// point onto it and follows it as it moves.
+    private func processMetadata(_ objects: [AVMetadataObject], now: CFAbsoluteTime) {
+        // Manual tap-to-focus wins for a few seconds; the lock box hides
+        // meanwhile and comes back afterwards if a subject is still there.
+        if lastManualFocusAt > 0, now - lastManualFocusAt < 4.0 {
+            pendingSubjectKind = nil
+            pendingSubjectHits = 0
+            publishSubject(nil)
+            return
+        }
+
+        // 1. Group detections by kind, keeping the largest box above a
+        //    minimum size (a tiny distant speck is not worth locking onto).
+        var bestByKind: [FocusSubject.Kind: CGRect] = [:]
+        for object in objects {
+            guard let kind = Self.subjectKind(of: object) else { continue }
+            let rect = object.bounds
+            guard rect.width > 0.02, rect.height > 0.02 else { continue }
+            let area = rect.width * rect.height
+            let minArea: CGFloat = kind == .face ? 0.0025 : 0.01
+            guard area >= minArea else { continue }
+            if let existing = bestByKind[kind], existing.width * existing.height >= area { continue }
+            bestByKind[kind] = rect
+        }
+
+        // 2. Priority: face > person > animal.
+        var candidate: (kind: FocusSubject.Kind, rect: CGRect)?
+        for kind in [FocusSubject.Kind.face, .person, .animal] {
+            if let rect = bestByKind[kind] {
+                candidate = (kind, rect)
+                break
+            }
+        }
+
+        guard let candidate else {
+            // Nothing seen: keep the lock through brief detector dropouts,
+            // then release the box and fall back to centre AF.
+            pendingSubjectKind = nil
+            pendingSubjectHits = 0
+            if trackedSubjectKind != nil, now - trackedLastSeenAt > 0.7 {
+                clearTrackedSubjectState()
+                if let device = activeDevice {
+                    focusDevice(device, point: CGPoint(x: 0.5, y: 0.5), rescan: false)
+                }
+            }
+            return
+        }
+
+        // 3. Kind changes need two consecutive hits (a face locks at once:
+        //    people have priority). This stops a stray body / pet hit from
+        //    stealing the lock for a single frame.
+        if candidate.kind != trackedSubjectKind {
+            let accepted: Bool
+            if candidate.kind == .face {
+                accepted = true
+            } else if pendingSubjectKind == candidate.kind {
+                pendingSubjectHits += 1
+                accepted = pendingSubjectHits >= 2
+            } else {
+                pendingSubjectKind = candidate.kind
+                pendingSubjectHits = 1
+                accepted = false
+            }
+            guard accepted else {
+                if trackedSubjectKind != nil, now - trackedLastSeenAt > 0.7 {
+                    clearTrackedSubjectState()
+                }
+                return
+            }
+            pendingSubjectKind = nil
+            pendingSubjectHits = 0
+            trackedSubjectKind = candidate.kind
+            trackedDeviceRect = candidate.rect
+            trackedLastSeenAt = now
+            lastPOIPushAt = now
+            let center = CGPoint(x: candidate.rect.midX, y: candidate.rect.midY)
+            lastPushedPOI = center
+            if let device = activeDevice {
+                focusDevice(device, point: center, rescan: true)
+            }
+            publishPreviewSubject(kind: candidate.kind, deviceRect: candidate.rect)
+            return
+        }
+
+        // 4. Same subject kind: follow it.
+        pendingSubjectKind = nil
+        pendingSubjectHits = 0
+        let smoothed = Self.smoothedRect(previous: trackedDeviceRect, next: candidate.rect)
+        trackedDeviceRect = smoothed
+        trackedLastSeenAt = now
+        publishPreviewSubject(kind: candidate.kind, deviceRect: smoothed)
+
+        // 5. Drive the focus point. With iOS 27+ system tracking the camera
+        //    follows the subject itself after the seed; only a large jump
+        //    re-seeds it. Older systems get a throttled software follow.
+        guard let device = activeDevice else { return }
+        let center = CGPoint(x: smoothed.midX, y: smoothed.midY)
+        let dx = center.x - lastPushedPOI.x
+        let dy = center.y - lastPushedPOI.y
+        let moved = (dx * dx + dy * dy).squareRoot()
+        if systemTrackingActive {
+            if moved > 0.10, now - lastPOIPushAt > 0.3 {
+                lastPOIPushAt = now
+                lastPushedPOI = center
+                focusDevice(device, point: center, rescan: true)
+            }
+        } else if moved > 0.02, now - lastPOIPushAt > 0.22 {
+            lastPOIPushAt = now
+            lastPushedPOI = center
+            focusDevice(device, point: center, rescan: false)
+        }
+    }
+
+    private static func smoothedRect(previous: CGRect?, next: CGRect) -> CGRect {
+        guard let previous else { return next }
+        // Exponential smoothing keeps the box and focus point from jittering
+        // on detection noise while still tracking a moving subject quickly.
+        let a: CGFloat = 0.45
+        return CGRect(
+            x: previous.minX + (next.minX - previous.minX) * a,
+            y: previous.minY + (next.minY - previous.minY) * a,
+            width: previous.width + (next.width - previous.width) * a,
+            height: previous.height + (next.height - previous.height) * a
+        )
+    }
+
+    private func publishPreviewSubject(kind: FocusSubject.Kind, deviceRect: CGRect) {
+        let front = activeDevice?.position == .front
+        let rect = Self.previewRect(fromDeviceRect: deviceRect, front: front)
+        publishSubject(FocusSubject(kind: kind, rect: rect))
+    }
+
+    private func publishSubject(_ subject: FocusSubject?) {
+        if let last = lastPublishedSubject, let subject,
+           last.kind == subject.kind,
+           abs(last.rect.minX - subject.rect.minX) < 0.004,
+           abs(last.rect.minY - subject.rect.minY) < 0.004,
+           abs(last.rect.width - subject.rect.width) < 0.004,
+           abs(last.rect.height - subject.rect.height) < 0.004 {
+            return
+        }
+        if lastPublishedSubject == subject { return }
+        lastPublishedSubject = subject
+        DispatchQueue.main.async { [weak self] in
+            self?.focusReadout.subject = subject
+        }
+    }
+
+    /// Clears the subject lock, readout and manual-focus override. Runs on
+    /// `sessionQueue` (or before the queue is needed, e.g. from `stop()`).
+    private func clearTrackedSubjectState() {
+        trackedSubjectKind = nil
+        trackedDeviceRect = nil
+        pendingSubjectKind = nil
+        pendingSubjectHits = 0
+        lastManualFocusAt = 0
+        lastPushedPOI = CGPoint(x: 0.5, y: 0.5)
+        publishSubject(nil)
+    }
+
+    /// Lets an in-flight focus sweep settle for a moment before the shutter
+    /// exposes, so a photo is not taken mid-hunt. Returns immediately when the
+    /// lens is already focused; gives up after `timeout` seconds.
+    private func waitForFocusSettle(timeout: CFTimeInterval = 0.4) {
+        guard let device = activeDevice, device.isAdjustingFocus else { return }
+        let deadline = CFAbsoluteTimeGetCurrent() + timeout
+        while device.isAdjustingFocus, CFAbsoluteTimeGetCurrent() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
         }
     }
 
@@ -1548,6 +1935,9 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             )
             self.processors[settingsID] = processor
             self.preparePhotoConnection(forRaw: capturesRAW)
+            // Give an in-flight autofocus sweep a short moment to settle so
+            // the shutter does not expose while the lens is still hunting.
+            self.waitForFocusSettle()
             self.photoOutput.capturePhoto(with: photoSettings, delegate: processor)
         }
     }
@@ -1830,6 +2220,21 @@ enum CameraError: LocalizedError {
             return L("无法配置相机会话。", "The capture session could not be configured.")
         case .cannotUseLens:
             return L("无法启用所选镜头。", "The selected lens could not be activated.")
+        }
+    }
+}
+
+// MARK: - Native subject metadata
+
+extension CameraModel: AVCaptureMetadataOutputObjectsDelegate {
+    func metadataOutput(
+        _ output: AVCaptureMetadataOutput,
+        didOutput metadataObjects: [AVMetadataObject],
+        from connection: AVCaptureConnection
+    ) {
+        let now = CFAbsoluteTimeGetCurrent()
+        sessionQueue.async { [weak self] in
+            self?.processMetadata(metadataObjects, now: now)
         }
     }
 }
