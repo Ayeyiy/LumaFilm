@@ -902,3 +902,21 @@ v1.0.44 后真机仍反馈抽动。再定位 3 处会在对焦稳定前后触发
 - 对准无主体的静态场景：自动对焦对上后保持静止 5 秒以上，画面应不再在约 2 秒处向上抽动。
 - 点按对焦后静止同样不应抽动。
 - 对准人/宠物：锁定框与跟踪同前；无回归。
+
+---
+
+## 38. v1.0.47（build 58，`de89476`，run `53107534672` success）：关闭 iOS 27 系统连续 AF 跟踪 —— 继续修「无主体对焦后 2 秒抽动闪烁」
+
+v1.0.46 后真机仍反馈「还是抽动闪烁」（场景：无人物、自动对焦对上静止约 2 秒）。
+
+排查 v1.0.40（用户验收无此现象）与当前的设备级差异，只剩两项：`AVCaptureMetadataOutput` 检测管线，以及 v1.0.41 用 KVC 打开的 iOS 27 `continuousAutoFocusTrackingEnabled`（系统级连续自动对焦跟踪）。后者即使画面里没有我们订阅的人脸/猫狗，也会由系统自行寻找「显著主体」并在稳定后重新对焦，正好对应「约 2 秒后画面向上抽动/闪烁」。
+
+改动（`CameraModel.swift`）：完全移除系统跟踪开关——删 `enableSystemAutoFocusTracking(on:)`（不再 KVC 设置 `continuousAutoFocusTrackingEnabled`）、`systemTrackingActive` 属性、`systemTrackingAcquired(_:)` 及 follow 中的系统跟踪分支；主体锁定只依赖原生元数据检测 + 软件连续 AF 跟随（5% 死区 / 中移 0.40 s / 快移 0.16 s）。
+
+产物：v1.0.47 IPA 18,335,894 B，SHA-256 `8e0836d567846744c67a26d00c1e4f5dbd3ad74f602acac2f1130a7357194177`，版本 1.0.47 (58)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.47 (58)，二进制不再含 `continuousAutoFocusTrackingEnabled` 字符串，13 LUT + CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.47（关于应为 `1.0.47 (58)`）。
+- 对准无主体静态场景：自动对焦对上后静止 5 秒以上，观察 2 秒处是否还抽动/闪烁。
+- 若仍有：请对照同一场景用系统自带相机看是否也有此现象（区分硬件 OIS/系统相机管线 vs 本 App）；并告知是预览如此还是成片也有（成片抽动 = 对焦；仅预览 = 渲染/渲染帧），下一步将隔离 `AVCaptureMetadataOutput` 管线。
+- 人/宠物锁定跟踪应无回归。
