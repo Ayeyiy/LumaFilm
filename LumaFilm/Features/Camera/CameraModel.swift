@@ -1478,17 +1478,16 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
             if device.isFocusPointOfInterestSupported {
                 device.focusPointOfInterest = CGPoint(x: x, y: y)
+                // Changing the point of interest already starts a fresh scan
+                // in both autoFocus and continuousAutoFocus, so do not bounce
+                // through continuousAutoFocus first: that extra mode change
+                // gave the preview a visible blip right as the focus settled.
                 if device.isFocusModeSupported(.autoFocus) {
-                    // Re-assigning `.autoFocus` while already in single-shot
-                    // focus is a no-op on some devices; step through continuous
-                    // first so every tap starts a fresh focus scan.
-                    if device.focusMode == .autoFocus || device.focusMode == .locked {
-                        if device.isFocusModeSupported(.continuousAutoFocus) {
-                            device.focusMode = .continuousAutoFocus
-                        }
+                    if device.focusMode != .autoFocus {
+                        device.focusMode = .autoFocus
                     }
-                    device.focusMode = .autoFocus
-                } else if device.isFocusModeSupported(.continuousAutoFocus) {
+                } else if device.isFocusModeSupported(.continuousAutoFocus),
+                          device.focusMode != .continuousAutoFocus {
                     device.focusMode = .continuousAutoFocus
                 }
             }
@@ -1602,7 +1601,10 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             let now = CFAbsoluteTimeGetCurrent()
             guard now - self.lastAutoRecenterAt >= 1.5 else { return }
             self.lastAutoRecenterAt = now
-            self.recenterFocusAndExposure(device)
+            // Only re-arm continuous AF. iOS already restarts the focus scan
+            // on a scene change; jumping the focus point back to the centre
+            // here refocused on the wrong thing and read as a twitch.
+            self.restoreContinuousFocus(device)
         }
     }
 
@@ -1630,16 +1632,26 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// the lens run a fresh full focus sweep, which is what read as stutter.
     /// Shifts below `minimumShift` are ignored entirely, so a locked,
     /// stationary subject never nudges the lens.
-    private func moveFocusPoint(_ device: AVCaptureDevice, to point: CGPoint, minimumShift: CGFloat = 0.03) {
+    private func moveFocusPoint(
+        _ device: AVCaptureDevice,
+        to point: CGPoint,
+        minimumShift: CGFloat = 0.03,
+        forceContinuous: Bool = false
+    ) {
         let p = CGPoint(x: min(max(point.x, 0.02), 0.98), y: min(max(point.y, 0.02), 0.98))
         guard device.isFocusPointOfInterestSupported else { return }
         let current = device.focusPointOfInterest
         let dx = p.x - current.x
         let dy = p.y - current.y
         let shift = (dx * dx + dy * dy).squareRoot()
-        let needsModeSwitch = device.focusMode != .autoFocus
-            && device.focusMode != .continuousAutoFocus
-            && device.isFocusModeSupported(.continuousAutoFocus)
+        let nc = device.isFocusModeSupported(.continuousAutoFocus)
+        let needsModeSwitch: Bool
+        if forceContinuous {
+            needsModeSwitch = nc && device.focusMode != .continuousAutoFocus
+        } else {
+            needsModeSwitch = nc && device.focusMode != .continuousAutoFocus
+                && device.focusMode != .autoFocus
+        }
         guard shift >= minimumShift || needsModeSwitch else { return }
         guard let _ = try? device.lockForConfiguration() else { return }
         defer { device.unlockForConfiguration() }
@@ -1674,12 +1686,11 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 publishSubject(nil)
                 return
             }
-            // Window over: hand focus back to continuous AF so the lens starts
-            // following again instead of staying locked at the tapped distance.
+            // Window over: subject tracking may resume. The device is left on
+            // its locked single-shot focus until a subject actually needs
+            // following (or the scene changes) — flipping back to continuous
+            // AF on a timer made the lens pulse a moment after every tap.
             manualWindowActive = false
-            if let device = activeDevice {
-                restoreContinuousFocus(device)
-            }
         }
 
         // 1. Group detections by kind, keeping the largest box above a
@@ -1711,10 +1722,10 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             pendingSubjectKind = nil
             pendingSubjectHits = 0
             if trackedSubjectKind != nil, now - trackedLastSeenAt > Self.subjectDropoutHold {
+                // Just drop the lock; leave the focus point where it is and
+                // keep continuous AF running, so the lens does not visibly
+                // jump to the centre right after the subject leaves.
                 clearTrackedSubjectState()
-                if let device = activeDevice {
-                    moveFocusPoint(device, to: CGPoint(x: 0.5, y: 0.5))
-                }
             }
             return
         }
@@ -1748,8 +1759,11 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             lastPushedPOI = center
             if let device = activeDevice {
                 // Seed the continuous focus point on the subject; no single-shot
-                // sweep, so the lock transition stays smooth.
-                moveFocusPoint(device, to: center, minimumShift: 0)
+                // sweep and no re-seed when it is already close to the current
+                // point (that tiny jump was a visible twitch right after a tap).
+                // Also takes over continuous AF in one step after an expired
+                // manual tap instead of flipping modes on a timer.
+                moveFocusPoint(device, to: center, minimumShift: 0.05, forceContinuous: true)
             }
             publishPreviewSubject(kind: candidate.kind, deviceRect: candidate.rect)
             return
@@ -1774,12 +1788,26 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         let dx = center.x - lastPushedPOI.x
         let dy = center.y - lastPushedPOI.y
         let moved = (dx * dx + dy * dy).squareRoot()
-        let minMove: CGFloat = moved >= 0.08 ? 0.02 : 0.03
-        let minInterval: CFAbsoluteTime = moved >= 0.08 ? 0.10 : 0.20
-        if moved >= minMove, now - lastPOIPushAt >= minInterval {
+        // Deadband: micro-drift of the detection box (< 4%) never moves the
+        // focus point. Moderate drift updates at 0.30 s, a fast move (>= 8%)
+        // at 0.12 s. Every lens move can be seen as a small refocus pulse, so
+        // staying put unless the subject really travelled is what keeps the
+        // picture calm once focus has settled.
+        let minInterval: CFAbsoluteTime
+        let step: CGFloat
+        if moved >= 0.08 {
+            step = 0.02
+            minInterval = 0.12
+        } else if moved >= 0.04 {
+            step = 0.04
+            minInterval = 0.30
+        } else {
+            return
+        }
+        if now - lastPOIPushAt >= minInterval {
             lastPOIPushAt = now
             lastPushedPOI = center
-            moveFocusPoint(device, to: center, minimumShift: minMove)
+            moveFocusPoint(device, to: center, minimumShift: step)
         }
     }
 
