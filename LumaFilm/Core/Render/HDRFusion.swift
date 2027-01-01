@@ -25,10 +25,18 @@ struct HDRFusionResult {
 ///   3. register the outer frames against the base frame with Vision's
 ///      translational registration (corrects small hand-held drift, clamped
 ///      so a failed registration can never shift a frame off-screen);
-///   4. fuse per pixel in linear light: weight each frame by how well exposed
-///      it is (gamma mid-grey peak, clipped highlights and black noise
-///      penalised), normalise to base-exposure scene radiance, then apply a
-///      filmic shoulder + gentle shadow lift.
+///   4. fuse per pixel in linear light into scene radiance relative to the
+///      base exposure: the -2 EV frame carries highlights where the base
+///      nears clipping, the +2 EV frame carries shadows near the base's noise
+///      floor, the base frame carries everything in between (moving tiles
+///      from step 3 fall back to the base);
+///   5. tone map the radiance through a smooth rational shoulder anchored at
+///      zero: black stays black (no additive lift, so the frame never gets a
+///      grey veil), low mids open up, and highlights roll off into 0.78–0.95
+///      instead of clipping at 1.0 — the recovered -2 EV headroom becomes
+///      visible gradation where the single frame was blown out;
+///   6. add a small, tight local-contrast pass (unsharp on the tone-mapped
+///      image) so the opened shadows and rolled highlights keep their bite.
 enum HDRFusion {
     /// Exposure offsets (EV) requested from `AVCapturePhotoBracketSettings`.
     static let bracketBiases: [Float] = [-2, 0, 2]
@@ -65,70 +73,118 @@ enum HDRFusion {
               let fused = kernel.apply(extent: extent, arguments: [lo, base, hi, motion]) else {
             return nil
         }
-        return HDRFusionResult(image: fused.cropped(to: extent), baseFrameIndex: baseIndex)
+        let toned = fused.cropped(to: extent)
+        return HDRFusionResult(image: localContrast(toned, extent: extent), baseFrameIndex: baseIndex)
     }
 
-    // MARK: - Kernel
+    // MARK: - Kernels
 
+    /// Fuses the three linear-light bracket frames into scene radiance
+    /// (relative to the base exposure) and tone maps it to display-referred
+    /// linear sRGB.
+    ///
+    /// Weighting (v1.0.39): the previous fusion preferred gamma mid-grey in
+    /// every frame, which reconstructed radiance ≈ base almost everywhere and
+    /// only added a small additive-looking shadow lift plus a slight top-end
+    /// compression — visually a flat, hazy frame with no HDR gain. Now each
+    /// frame only contributes where it is the most trustworthy one:
+    ///   - base (0 EV): confidence = unclipped and above its noise floor;
+    ///   - −2 EV (×4 to base scale): used when the base approaches clipping;
+    ///   - +2 EV (×0.25): used when the base sits near its noise floor.
+    /// Moving tiles (`motion` → 1 from the tile NCC mask) drop the outer
+    /// frames and stay on the base exposure so nothing ghosts.
+    ///
+    /// Samples outside a translation-aligned frame come back transparent
+    /// (`a == 0`): those frames are ignored per pixel, so the shifted frame
+    /// edges can never darken the border of the result.
+    ///
+    /// Tone map: `(h + 4.1 h²) / (1 + 1.36 h + 4.18 h²)` — anchored at 0 with
+    /// slope 1 (F(0) = 0, no lifted black / grey veil), lifts low mids, and
+    /// approaches ~0.98 asymptotically: h = 1 → 0.78, h = 2 → 0.90, h = 4 →
+    /// 0.95, so the −2 EV frame's highlight headroom shows up as gradation
+    /// where the base frame clipped at 1.0.
     private static let fuseKernel: CIColorKernel? = {
         let source = """
         kernel vec4 hdrFuse(__sample lo, __sample mid, __sample hi, __sample motion) {
-            // Linear-light RGB of the -2 EV, 0 EV and +2 EV frames.
-            vec3 a = vec3(max(lo.r, 0.0), max(lo.g, 0.0), max(lo.b, 0.0));
-            vec3 b = vec3(max(mid.r, 0.0), max(mid.g, 0.0), max(mid.b, 0.0));
-            vec3 c = vec3(max(hi.r, 0.0), max(hi.g, 0.0), max(hi.b, 0.0));
+            // Linear-light RGB of the -2 EV, 0 EV and +2 EV frames. Samples
+            // outside a (shifted) frame are transparent: ignore that frame.
+            float inA = step(0.5, lo.a);
+            float inB = step(0.5, mid.a);
+            float inC = step(0.5, hi.a);
+            vec3 a = max(lo.rgb, 0.0) * inA;
+            vec3 b = max(mid.rgb, 0.0) * inB;
+            vec3 c = max(hi.rgb, 0.0) * inC;
 
-            vec3 weights = vec3(0.2126, 0.7152, 0.0722);
-            float va = pow(clamp(dot(a, weights), 0.0, 1.0), 0.4545);
-            float vb = pow(clamp(dot(b, weights), 0.0, 1.0), 0.4545);
-            float vc = pow(clamp(dot(c, weights), 0.0, 1.0), 0.4545);
+            vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+            float maxA = max(a.r, max(a.g, a.b));
+            float maxB = max(b.r, max(b.g, b.b));
+            float maxC = max(c.r, max(c.g, c.b));
+            float ga = pow(clamp(dot(a, lw), 0.0, 1.0), 0.4545);
+            float gb = pow(clamp(dot(b, lw), 0.0, 1.0), 0.4545);
+            float gc = pow(clamp(dot(c, lw), 0.0, 1.0), 0.4545);
 
-            // Well-exposedness: peak at gamma mid-grey (0.5).
-            float wa = exp(-((va - 0.5) * (va - 0.5)) / 0.08);
-            float wb = exp(-((vb - 0.5) * (vb - 0.5)) / 0.08);
-            float wc = exp(-((vc - 0.5) * (vc - 0.5)) / 0.08);
+            // Confidence: 1 while a frame is unclipped and clearly above its
+            // noise floor, 0 when clipped (smoothstep to 0.94..0.995) or
+            // nearly black.
+            float confA = inA * (1.0 - smoothstep(0.94, 0.995, maxA)) * smoothstep(0.02, 0.065, ga);
+            float confB = inB * (1.0 - smoothstep(0.94, 0.995, maxB)) * smoothstep(0.015, 0.06, gb);
+            float confC = inC * (1.0 - smoothstep(0.94, 0.995, maxC)) * smoothstep(0.02, 0.065, gc);
 
-            // Penalise clipped highlights and near-black (noise) pixels.
-            float clipA = step(0.985, max(a.r, max(a.g, a.b)));
-            float clipB = step(0.985, max(b.r, max(b.g, b.b)));
-            float clipC = step(0.985, max(c.r, max(c.g, c.b)));
-            wa = wa * (1.0 - 0.97 * clipA) * smoothstep(0.0, 0.05, va);
-            wb = wb * (1.0 - 0.97 * clipB) * smoothstep(0.0, 0.05, vb);
-            wc = wc * (1.0 - 0.97 * clipC) * smoothstep(0.0, 0.05, vc);
-
-            // Local motion: where the outer frames no longer match the base
-            // frame's structure (mask -> 1) only the base exposure is used,
-            // so moving content (people, leaves, hands) never ghosts.
+            // Moving tiles (motion -> 1) stay on the base exposure only.
             float m = clamp(motion.r, 0.0, 1.0);
-            wa = wa * (1.0 - m);
-            wc = wc * (1.0 - m);
-            wb = wb * (1.0 - m) + m;
+
+            // -2 EV protects highlights once the base nears clipping;
+            // +2 EV recovers shadows near the base's noise floor.
+            float wa = 1.25 * smoothstep(0.76, 0.92, gb) * confA * (1.0 - m);
+            float wc = 1.25 * (1.0 - smoothstep(0.13, 0.36, gb)) * confC * (1.0 - m);
+            float wb = confB + m;
 
             float sum = wa + wb + wc;
-
             // Scene radiance relative to base exposure: -2 EV x4, +2 EV x0.25.
-            vec3 radiance = a * 4.0 * wa + b * wb + c * 0.25 * wc;
-            vec3 h = radiance / max(sum, 0.0001);
-            if (sum < 0.0001) {
-                // Everything clipped: keep the darkest frame's headroom.
-                h = a * 4.0;
+            vec3 h = (a * 4.0 * wa + b * wb + c * 0.25 * wc) / max(sum, 0.0001);
+            if (sum < 0.001) {
+                // Every frame clipped (e.g. a specular glint): keep the
+                // darkest frame's headroom rather than dropping to black
+                // (falls back to the base value if that frame is absent there).
+                h = (inA > 0.5) ? a * 4.0 : b;
             }
 
-            // Filmic shoulder: identity below 0.8, smooth roll-off to ~1.0 for
-            // radiance up to 4.0 (recovered highlight headroom from -2 EV).
-            vec3 cap = vec3(0.8, 0.8, 0.8);
-            vec3 one = vec3(1.0, 1.0, 1.0);
-            vec3 zero = vec3(0.0, 0.0, 0.0);
-            vec3 over = max(h - cap, zero);
-            vec3 ld = min(h, cap) + 0.2 * (one - exp(-over * 0.9));
-
-            // Gentle shadow lift for the HDR look.
-            ld = pow(max(ld, zero), vec3(0.94, 0.94, 0.94));
-            return vec4(ld, 1.0);
+            // Anchored tone map: black -> black, mids lifted, smooth shoulder.
+            vec3 h2 = h * h;
+            vec3 mapped = (h + 4.1 * h2) / (1.0 + 1.36 * h + 4.18 * h2);
+            return vec4(clamp(mapped, 0.0, 1.0), 1.0);
         }
         """
         return CIColorKernel(source: source)
     }()
+
+    /// Small, tight unsharp pass on the tone-mapped image (radius ~0.8 % of
+    /// the short edge, 15 % strength). Adds the crispness an HDR tonal
+    /// expansion needs without the wide-radius halos a large clarity kernel
+    /// would leave around high-contrast edges.
+    private static let detailKernel: CIColorKernel? = {
+        let source = """
+        kernel vec4 hdrDetail(__sample tone, __sample blur) {
+            vec3 d = tone.rgb - blur.rgb;
+            return vec4(clamp(tone.rgb + 0.15 * d, 0.0, 1.0), 1.0);
+        }
+        """
+        return CIColorKernel(source: source)
+    }()
+
+    /// Applies the local-contrast pass (returns the input if it can't run).
+    private static func localContrast(_ image: CIImage, extent: CGRect) -> CIImage {
+        guard let detailKernel else { return image }
+        let radius = max(4, min(extent.width, extent.height) * 0.008)
+        let blurred = image
+            .clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: radius])
+            .cropped(to: extent)
+        guard let enhanced = detailKernel.apply(extent: extent, arguments: [image, blurred]) else {
+            return image
+        }
+        return enhanced.cropped(to: extent)
+    }
 
     // MARK: - Helpers
 
