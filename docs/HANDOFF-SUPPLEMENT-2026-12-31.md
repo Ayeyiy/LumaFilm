@@ -671,3 +671,33 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 拍完点右上角「LumaFilm」→ 面容 ID / 解锁 → 进入完整 App（相机页）；取消认证则留在拍摄界面。
 - 相机页 / 暗房 / 设置页后台时锁屏再按按钮，同样进入锁屏拍摄界面。
 - 解锁状态下按 Camera Control 仍直接进主 App 取景，硬件键拍照同 v1.0.35。
+
+---
+
+## 28. v1.0.37（build 48，`8288e8a`，run `53087614670` success）：锁屏界面补「本次拍摄相册」+ 原生常用控件
+
+需求（用户）：在 v1.0.36 锁屏免解锁拍摄的基础上，做我列出的两条——① 左下角最近一张缩略图 + 本次拍摄查看（点开全屏、左右滑动、双指缩放，退出扩展后本次记录清空但照片仍在相册）；② 拍摄中更多原生控件（闪光灯、前后摄、变焦、EV、定时器、切胶片、胶片强度、画幅）。
+
+改动（仅扩展 `LumaFilmCapture/`，App 与渲染管线不动）：
+- **`LockedSessionGallery.swift`（新）**：
+  - `LockedShotThumbnail`：左下角缩略图，从相册成片资产读（`RollArchive.requestImage(aspectFill)`，禁网），缺省回退 `reviewImage` / `thumbnail`。
+  - `LockedShotImage` + `LockedZoomImageView` / `LockedZoomScrollView`：全屏成片，`RollArchive.requestFullImage`（禁网、无占位则回退 2400px），双指缩放（fit 起始、最大 `max(fit*6, 1)`）+ 双击 2.5×（沿用 App `ZoomScrollView` 逻辑）。
+  - `LockedSessionGallery`：`TabView(.page)` 左右滑动，左上关闭、顶部 `n / N` 计数、右上「LumaFilm」解锁按钮，底部说明「本次拍摄 · 完整相册与拍摄记录需解锁后查看」。只展示本次会话 `phase == .ready` 的成片（系统仅允许锁屏读本次会话写入相册的资产）。
+- **`LockedCaptureView.swift`（重写，360→约 700 行）**：
+  - 顶栏左「胶片 · 强度」胶囊变为按钮 → 展开 `lookPanel`：横向胶片 chips（原片 + 13 枚内置）与强度滑杆（0–100%）；选片逻辑照搬 App `cameraLook(bySelecting:from:)`（换片套默认强度/曝光、同片保留强度、纹理归零），锁屏内改动仅本次会话有效（不写回 App）；实时 `camera.syncPreview`。
+  - `toolRow`：闪光灯（`cycleFlash`，HDR 时禁用变灰）、EV ±0.1 步进（`setExposureBias`，超 ±2 由模型夹取，非零显示琥珀色）、定时拍照（关 → 3 s → 10 s，倒计时大字，再按快门/硬件键取消，倒计时结束自动 `capture()`）、片边画幅 135/120 切换（写 `preferences.filmEdgeGauge`）。
+  - `LockedZoomBar`：独立观察 `camera.zoomReadout` 的变焦档位胶囊（`zoomStops`，点按 `setZoom(stop, snapLens: true)`，当前档琥珀高亮）；预览上另外加 `MagnifyGesture` 双指变焦。
+  - 底栏：左「最近成片缩略图」按钮（无成片时变灰占位）→ 打开本次会话相册；中快门；右前后摄切换（切换前取消倒计时）。
+  - 硬件快门 `onCameraCaptureEvent` 与屏幕快门共用 `shutter()`：打开相册时忽略；倒计时中取消；定时开启时先倒计时。`readyItems` 变空自动关闭相册；`readyCount` 增加提示「已存入相册」。
+  - 版本 1.0.36→v1.0.37（build 48），`project.yml` 同步。
+- README / INSTALL-IPA：版本号与锁屏控件/相册说明更新（-20970 FAQ 行区分 v1.0.36 与 v1.0.37）。
+
+产物：v1.0.37 IPA 18,247,499 B，SHA-256 `7302de9e7d3583a0c9ea41ff111c7cc5d1190d8010ad7c1549472fda3736db4d`，版本 1.0.37 (48)，`dist/LumaFilm.ipa` 已替换；解包核对：App `com.lumafilm.app` 1.0.37 (48) minOS 17.0、`LockedCameraCapture` 仍 `LC_LOAD_WEAK_DYLIB`、意图元数据 `CameraCapture` 正常；扩展 `com.lumafilm.app.capture` 1.0.37 (48) minOS 18.0，13 枚 LUT + `LUTManifest.json` + `default.metallib`，二进制 1,937,024 B，含 `LockedSessionGallery` / `LockedZoomScrollView` / `LockedZoomBar` / `LockedShotThumbnail` 符号。
+
+真机验证：
+- iloader 覆盖装 v1.0.37（应为 `1.0.37 (48)`）；锁屏按 Camera Control 进入拍摄界面。
+- 拍 1–2 张 → 左下角出现最新成片缩略图 → 点击进入本次会话相册：左右滑动、双指缩放、双击放大、`n / N` 计数、左上关闭；退出扩展后重进记录清空但系统相册仍有照片。
+- 顶栏胶片胶囊 → 展开胶片列表与强度滑杆：换胶片取景实时变化、滑杆调节强度、点「原片」回到无 LUT；改完仅本次会话有效（解锁进 App 后仍为 App 原设置）。
+- 工具行：闪光灯切换图标（HDR 开启时置灰）；EV ± 使取景明暗变化并可拍出；定时选 3s/10s 后按快门出现倒计时并可取消/自动拍；画幅 135/120 切换成片片边画幅（片边开启时）。
+- 变焦：点档位切换 0.5×/1×/2×…、双指捏合变焦、前后摄切换后档位随镜头更新。
+- 无回归：锁屏拍摄成片仍带当前胶片/片边/ProRAW/HDR 设置；解锁路径与硬件快门同 v1.0.36。
