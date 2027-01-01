@@ -1564,8 +1564,8 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// re-run autofocus there; we also drop the subject lock and recentre.
     private func observeSubjectAreaChanges(for device: AVCaptureDevice) {
         guard observedSubjectDeviceID != device.uniqueID else { return }
-        if let subjectAreaToken {
-            NotificationCenter.default.removeObserver(subjectAreaToken)
+        if let token = subjectAreaToken {
+            NotificationCenter.default.removeObserver(token)
             subjectAreaToken = nil
         }
         observedSubjectDeviceID = device.uniqueID
