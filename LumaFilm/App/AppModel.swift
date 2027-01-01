@@ -22,6 +22,8 @@ final class AppModel: ObservableObject {
         didSet {
             guard theme != oldValue else { return }
             UserDefaults.standard.set(theme.rawValue, forKey: Self.themeKey)
+            // The lock-screen capture extension mirrors the app's theme too.
+            syncLockedCaptureContext()
         }
     }
 
@@ -186,7 +188,8 @@ final class AppModel: ObservableObject {
         prefs.frameNumber = frame > 0 ? frame : 1
         let context = LumaFilmCaptureContext(
             lookSettingsJSON: try? JSONEncoder().encode(cameraSettings),
-            preferences: prefs
+            preferences: prefs,
+            theme: theme.rawValue
         )
         Task { try? await LumaFilmCaptureIntent.updateAppContext(context) }
     }

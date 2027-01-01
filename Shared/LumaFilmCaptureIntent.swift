@@ -51,6 +51,9 @@ struct LumaFilmCaptureContext: Codable, Sendable {
     /// lock-screen capture uses exactly the same film, strength and effects.
     var lookSettingsJSON: Data? = nil
     var preferences: LumaFilmCapturePreferences? = nil
+    /// `AppTheme` raw value ("dark" / "cream"): the lock-screen chrome uses
+    /// the app's `Palette` tokens, so it follows the app's active theme.
+    var theme: String? = nil
 }
 
 /// The `CameraCaptureIntent` that registers LumaFilm as a Camera Control

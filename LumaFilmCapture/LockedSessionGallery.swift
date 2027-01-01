@@ -57,22 +57,21 @@ struct LockedShotImage: View {
 
     var body: some View {
         ZStack {
-            Color.black
             if let image = (loadedKey == key ? loaded : nil) ?? item.reviewImage ?? item.thumbnail {
                 LockedZoomImageView(image: image)
             } else if didFail {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.badge.exclamationmark")
                         .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Palette.textTertiary)
                     Text(L("无法读取这张照片", "Couldn't load this photo"))
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Palette.textSecondary)
                 }
             } else {
                 ProgressView()
                     .progressViewStyle(.circular)
-                    .tint(.white)
+                    .tint(Palette.amber)
             }
         }
         .task(id: key) {
@@ -97,7 +96,11 @@ struct LockedShotImage: View {
 /// the system Camera shows on the lock screen: only the shots captured before
 /// unlocking can be browsed here. iOS only lets a capture extension read the
 /// Photos assets it wrote in the current session; the full library and the
-/// app's capture roll need unlocking (top-right button → `openApplication`).
+/// app's capture roll need unlocking (bottom button → `openApplication`).
+///
+/// Laid out like the app's "成片" review sheet (v1.0.38): serif header on the
+/// theme canvas, glass close button, the photo in a rounded 18° card, and an
+/// amber capsule call to action.
 struct LockedSessionGallery: View {
     let items: [CameraModel.RollItem]
     @Binding var index: Int
@@ -106,72 +109,65 @@ struct LockedSessionGallery: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Palette.ink.ignoresSafeArea()
 
-            TabView(selection: $index) {
-                ForEach(Array(items.indices), id: \.self) { offset in
-                    LockedShotImage(item: items[offset])
-                        .tag(offset)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
+            VStack(spacing: 16) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("本次拍摄", "This session"))
+                            .font(.system(size: 22, weight: .bold, design: .serif))
+                            .foregroundStyle(Palette.textPrimary)
+                        Text(L("仅本次会话的成片 · 完整相册与拍摄记录需解锁后查看",
+                               "This session only — unlock for the full library and captures"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
                     Button(action: onClose) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(Circle().fill(.black.opacity(0.55)))
-                            .contentShape(Circle())
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
+                            .frame(width: 36, height: 36)
+                            .glassCircle()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(L("关闭", "Close")))
+                }
 
-                    Spacer()
-
+                TabView(selection: $index) {
+                    ForEach(Array(items.indices), id: \.self) { offset in
+                        LockedShotImage(item: items[offset])
+                            .tag(offset)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(alignment: .top) {
                     if items.count > 1 {
                         Text("\(min(index + 1, items.count)) / \(items.count)")
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .frame(height: 34)
-                            .background(Capsule().fill(.black.opacity(0.55)))
+                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Palette.finderText)
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .solidPill(fill: Palette.finderFill, stroke: Palette.finderStroke)
+                            .padding(.top, 10)
                     }
-
-                    Spacer()
-
-                    Button(action: onOpenApp) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "lock.open")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("LumaFilm")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(height: 34)
-                        .background(Capsule().fill(.black.opacity(0.55)))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(L("解锁打开 LumaFilm 查看全部照片", "Unlock LumaFilm to see all photos")))
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
 
-                Spacer()
-
-                Text(L("本次拍摄 · 完整相册与拍摄记录需解锁后查看",
-                       "This session only — unlock for the full library and captures"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 12)
+                Button(action: onOpenApp) {
+                    Label(L("解锁进入 LumaFilm", "Unlock LumaFilm"), systemImage: "lock.open")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Palette.onAccent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Capsule().fill(Palette.amber))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(L("解锁打开 LumaFilm 查看全部照片", "Unlock LumaFilm to see all photos")))
             }
+            .padding(20)
         }
     }
 }
