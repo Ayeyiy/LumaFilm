@@ -57,10 +57,11 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     /// "色彩空间" setting takes effect without recreating Metal state.
     private let contextLock = NSLock()
     private var contexts: [String: CIContext] = [:]
-    /// Frames are downscaled to this long edge before the effect pipeline runs
-    /// (matches the viewfinder's physical pixels on a 3x display, so the
-    /// pipeline never processes more pixels than are actually visible).
-    private let previewMaxDimension: CGFloat = 1280
+    /// Frames are downscaled to this long edge before the effect pipeline runs.
+    /// 1024 keeps the viewfinder sharp while cutting the per-frame GPU→CPU
+    /// readback + CPU LUT cost ~35% vs 1280, which keeps the preview at a
+    /// steadier frame cadence while the lens moves (focus / OIS settle).
+    private let previewMaxDimension: CGFloat = 1024
     /// Generation of the last frame rendered; redrawing the same buffer with
     /// the same look only burns GPU time the film strip and zoom need.
     private var lastGeneration: UInt64 = 0
