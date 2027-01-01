@@ -639,3 +639,35 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 操作按钮 / 音量键在取景页也应能拍；拍摄记录 / 配方面板打开时按硬件键不误拍。
 - 若 App 之前停在暗房 / 设置页后台，再从相机控制键启动应自动回到相机标签页并恢复取景；锁屏路径（扩展交接）同样。
 - iOS 17 设备启动应正常（弱链接）。
+
+---
+
+## 27. v1.0.36（build 47，`2dfdad4`，run `53083241592` success）：拍摄扩展成为真正的锁屏拍摄体验（不解锁即可拍照入相册）
+
+需求（用户）：原生相机可以在锁屏时被调用；LumaFilm 做到「锁屏不解锁直接拍，拍完再决定是否解锁进 App」。（v1.0.32–35 的扩展只是显示预览后立刻 `openApplication` 要求面容 ID 进主 App，锁屏状态下拍不了。）
+
+做法：把主 App 的相机与胶片管线复用进 `LumaFilmCapture` 扩展，扩展内自带完整取景 / 快门 / 渲染 / 存相册：
+
+- **`LumaFilmCapture/LockedCaptureView.swift`（新；替换旧 `CaptureLaunchView`，删除 `CaptureCameraView.swift`）**：
+  - 复用 `CameraModel` + `PreviewFrameStore` + `CameraPreviewView`（Metal 渲染）+ `RenderPipeline`：取景实时套用当前胶片 LUT / 强度 / 效果；拍摄走与 App 相同的 `CaptureRequest`（ProRAW / 标准 / HDR 包围 / 片边 / 输出格式 / 保留原片 / 旋转裁剪等设置），`CaptureProcessor` 渲染后经 `PhotoExporter.savePairToPhotoLibrary` 直接写入系统相册（锁屏状态 PhotoKit 允许写），并记录到扩展容器内的 roll。
+  - 屏幕快门 + 硬件快门：`.onCameraCaptureEvent(isEnabled: camera.status == .running)`（iOS 18+，扩展部署目标即 18.0），`phase == .ended` 触发 `capture()`；Camera Control 全按 / 操作按钮 / 音量键均可拍。拍摄中按钮转圈禁点；`isDeveloping` 显示「正在冲洗…」，成片入相册后提示「已存入相册」；`camera.errorMessage` 直接提示。
+  - 顶栏：左侧胶片名 + 强度（如 `Portra 400 · 100%`），右侧「LumaFilm」按钮 → `session.openApplication(for: NSUserActivity(activityType: NSUserActivityTypeLockedCameraCapture))`：锁屏时系统先要面容 ID / 解锁再进主 App，取消则继续留在锁屏拍摄。底栏：居中快门，右侧前后摄切换。
+  - 相机未授权 / 不可用时显示说明 + 「打开 LumaFilm」按钮；`.task { await start() }` 先读 intent appContext（look + 拍摄偏好）再 `camera.start()`；`.onDisappear` 停会话。
+  - 扩展目标现有 `default.metallib`（`LUTShaders.metal` 一起编译），LUT 走 CPU 三线性主路径（沿用 App 现行管线）。
+- **`AppModel.syncLockedCaptureContext()`**：把当前 `cameraSettings`（JSON 编码）与 `LumaFilmCapturePreferences`（`capture.outputFormat` / `preferProRAW` / `rawMegapixels` / `standardMegapixels` / `keepOriginal` / `hdrEnabled` / `filmEdgeEnabled` / `filmEdgeGauge` / `filmEdgeDate` / `filmEdgeFrame`）写入 `LumaFilmCaptureIntent.updateAppContext(...)`；在 `cameraSettings.didSet`、`AppModel.init` 末尾、`CameraScreen.onAppear` 与 `lockedCapturePrefsSignature` 变化时调用（App 与扩展容器隔离，appContext 是唯一共享通道，≤4KB）。
+- **`Shared/LumaFilmCaptureIntent.swift`**：新增 `LumaFilmCapturePreferences`（Codable/Sendable）与 `LumaFilmCaptureContext { lookSettingsJSON: Data?, preferences }`（默认值 `= nil`；`LumaFilmCaptureContext` 不再限定 iOS 18，`CameraCaptureIntent` 仍 `@available(iOS 18.0, *)`）。intent `perform()` 不变（解锁直进 App 时设 pending 标记 + 通知）。
+- **共享源码进扩展（`Tools/gen_xcodeproj.py`）**：新增 `CAPTURE_SHARED_APP_SOURCES`（21 个 App 源码：L10n / AppDirectories / Theme / CubeLUT / LUTModels / LUTLibrary / LookSettings / CPUColorLUT / ColorSpaceSetting / FilmEdgeComposer / HDRFusion / LUTRenderer / LUTShaders.metal / PhotoExporter / RenderPipeline / RenderService / CameraModel / CaptureProcessor / PreviewFrameStore / CameraPreviewView / RollArchive）以同一 `PBXFileReference` 额外加一份 capture `PBXBuildFile`；扩展 `Resources` 复制 `LUTManifest.json`（独立文件引用 `../LumaFilm/Resources/LUTManifest.json`）与 `LUTs` 文件夹引用（`../LumaFilm/Resources/LUTs`）；扩展构建配置加 `SWIFT_ACTIVE_COMPILATION_CONDITIONS = "CAPTURE_EXTENSION"`。
+- **`CAPTURE_EXTENSION` 编译门控**：`ColorSpaceSetting.prepareOnMain()` 跳过 `UIApplication.shared`（扩展内固定 sRGB）；`RenderService.decodeWithLibRaw` 返回 nil（扩展不编 LibRaw C++，ProRAW / DNG 走 Apple `CIRAWFilter`）。
+- **`verify_project.py`**：校验 `CAPTURE_SHARED_APP_SOURCES` 每个文件进入两个目标 Sources、`LUTManifest.json` / `LUTs` 两个 bundle 都带、pbxproj 有 `CAPTURE_EXTENSION`。**CI**：打包前校验 appex 内含 `LUTManifest.json` 与 13 枚 `.cube`。
+- README / INSTALL-IPA 功能说明与版本号更新（锁屏免解锁拍摄用法）。
+
+产物：v1.0.36 IPA 18,136,015 B（比 v1.0.35 大 ~8.3 MB：扩展自带 13 枚 LUT、metallib 与相机/渲染代码），SHA-256 `d62164ea5d3de4e48052045cce7c0f43fd53bc4ae5d2c6fb17456a1af2adb674`，版本 1.0.36 (47)；解包核对：
+- App `com.lumafilm.app` 1.0.36 (47)、minOS 17.0、`LockedCameraCapture` 仍为 `LC_LOAD_WEAK_DYLIB`、`Metadata.appintents` 含 `LumaFilmCaptureIntent`（`systemProtocols = com.apple.link.systemProtocol.CameraCapture`）。
+- 扩展 `Extensions/LumaFilmCapture.appex`（`com.lumafilm.app.capture` 1.0.36 (47)、minOS 18.0、`EXExtensionPointIdentifier = com.apple.securecapture`）：`LumaFilmCapture` 1,379,808 B、`default.metallib`、`LUTManifest.json`、`LUTs/` 13 枚 `.cube`、`Metadata.appintents`；二进制含 `CaptureRequest` / `CPUColorLUT` / `FilmEdgeComposer` / `LumaFilmCaptureIntent` 符号。
+
+真机验证：
+- iloader 覆盖安装 v1.0.36（关于应显示 `1.0.36 (47)`），确认 App 已获相机权限、相册权限（首次保存时若未授权会提示打开 App）。
+- **锁屏状态**（熄屏/锁屏、避开面容）按 Camera Control → 直接进入 LumaFilm 拍摄界面（不弹面容 ID）：取景带当前胶片 LUT / 强度；点屏幕快门或全按 Camera Control（音量键 / 操作按钮同样）→ 「正在冲洗…」→「已存入相册」→ 相册出现成片（按当前 ProRAW/HDR/片边/格式设置；原片一并保存）；可连续拍多张、可切前后摄。
+- 拍完点右上角「LumaFilm」→ 面容 ID / 解锁 → 进入完整 App（相机页）；取消认证则留在拍摄界面。
+- 相机页 / 暗房 / 设置页后台时锁屏再按按钮，同样进入锁屏拍摄界面。
+- 解锁状态下按 Camera Control 仍直接进主 App 取景，硬件键拍照同 v1.0.35。
