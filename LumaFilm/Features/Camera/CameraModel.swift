@@ -1663,6 +1663,18 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
     }
 
+    /// True when the iOS 27+ system continuous-AF tracking has acquired the
+    /// subject and is following it by itself (so the software loop must not
+    /// move the focus point). Runtime selector: the build also targets older
+    /// SDKs where the property does not exist.
+    private func systemTrackingAcquired(_ device: AVCaptureDevice) -> Bool {
+        guard systemTrackingActive,
+              device.responds(to: NSSelectorFromString("isContinuousAutoFocusTrackingSubjectAcquired")) else {
+            return false
+        }
+        return (device.value(forKey: "continuousAutoFocusTrackingSubjectAcquired") as? Bool) ?? false
+    }
+
     /// Puts focus back into continuous AF (used when a manual tap window
     /// expires or a subject lock is released).
     private func restoreContinuousFocus(_ device: AVCaptureDevice) {
@@ -1730,11 +1742,13 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             return
         }
 
-        // 3. Switch locks quickly: a higher-priority subject (people first)
-        //    takes over on its first detection, and any other kind replaces
-        //    the lock as soon as the previous subject is no longer detected
-        //    (or has been unseen for a blink). The old two-hit gate delayed
-        //    switching by ~140 ms, which read as sluggish.
+        // 3. Switch locks with just enough hysteresis to stay quick without
+        //    flickering: locking from scratch takes the first detection, a
+        //    higher-priority subject (a face over a body) needs two
+        //    consecutive hits, and a lower-priority one waits until the old
+        //    subject has been unseen for 0.30 s. Without this a face detector
+        //    missing single frames bounced the focus point between the face
+        //    and the body — each bounce was a visible lens twitch.
         if candidate.kind != trackedSubjectKind {
             let rank: (FocusSubject.Kind) -> Int = { kind in
                 switch kind {
@@ -1743,10 +1757,25 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 case .animal: return 2
                 }
             }
-            let upgrade = trackedSubjectKind.map { rank(candidate.kind) < rank($0) } ?? true
-            let previousGone = trackedSubjectKind.map { bestByKind[$0] == nil } ?? true
-            let accepted = upgrade || previousGone || now - trackedLastSeenAt > 0.20
+            let accepted: Bool
+            if trackedSubjectKind == nil {
+                accepted = true
+            } else if rank(candidate.kind) < rank(trackedSubjectKind!) {
+                if pendingSubjectKind == candidate.kind {
+                    pendingSubjectHits += 1
+                } else {
+                    pendingSubjectKind = candidate.kind
+                    pendingSubjectHits = 1
+                }
+                accepted = pendingSubjectHits >= 2
+            } else {
+                let previousGone = bestByKind[trackedSubjectKind!] == nil
+                accepted = previousGone && now - trackedLastSeenAt > 0.30
+            }
             guard accepted else {
+                if trackedSubjectKind != nil, now - trackedLastSeenAt > Self.subjectDropoutHold {
+                    clearTrackedSubjectState()
+                }
                 return
             }
             pendingSubjectKind = nil
@@ -1758,12 +1787,13 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             let center = CGPoint(x: candidate.rect.midX, y: candidate.rect.midY)
             lastPushedPOI = center
             if let device = activeDevice {
-                // Seed the continuous focus point on the subject; no single-shot
-                // sweep and no re-seed when it is already close to the current
-                // point (that tiny jump was a visible twitch right after a tap).
-                // Also takes over continuous AF in one step after an expired
-                // manual tap instead of flipping modes on a timer.
-                moveFocusPoint(device, to: center, minimumShift: 0.05, forceContinuous: true)
+                // Seed the focus point on the subject only when it is meaningfully
+                // away from the current one. No forced mode flip here: switching
+                // autoFocus -> continuousAutoFocus on its own (a tap's focus is
+                // still locked a moment before) made the lens pulse right after
+                // focus had settled. The follow loop takes over continuous AF at
+                // the same moment it actually moves the point.
+                moveFocusPoint(device, to: center, minimumShift: 0.05)
             }
             publishPreviewSubject(kind: candidate.kind, deviceRect: candidate.rect)
             return
@@ -1788,26 +1818,36 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         let dx = center.x - lastPushedPOI.x
         let dy = center.y - lastPushedPOI.y
         let moved = (dx * dx + dy * dy).squareRoot()
-        // Deadband: micro-drift of the detection box (< 4%) never moves the
-        // focus point. Moderate drift updates at 0.30 s, a fast move (>= 8%)
-        // at 0.12 s. Every lens move can be seen as a small refocus pulse, so
-        // staying put unless the subject really travelled is what keeps the
-        // picture calm once focus has settled.
+        // On iOS 27+ the system tracks the acquired subject itself. Nudging the
+        // focus point while it does re-seeds that tracking and makes the lens
+        // pulse, so leave it completely alone unless the subject jumped far.
+        if systemTrackingAcquired(device) {
+            guard moved >= 0.18, now - lastPOIPushAt >= 0.8 else { return }
+            lastPOIPushAt = now
+            lastPushedPOI = center
+            moveFocusPoint(device, to: center, minimumShift: 0.10, forceContinuous: true)
+            return
+        }
+        // Software follow (iOS 17-26, or before the system acquires): a 5%
+        // deadband keeps micro-drift off the lens, moderate drift nudges every
+        // 0.40 s, and a fast move (>= 8%) every 0.16 s. Every lens move can be
+        // seen as a small refocus pulse, so staying put unless the subject
+        // really travelled is what keeps the picture calm after focus settles.
         let minInterval: CFAbsoluteTime
         let step: CGFloat
         if moved >= 0.08 {
-            step = 0.02
-            minInterval = 0.12
-        } else if moved >= 0.04 {
-            step = 0.04
-            minInterval = 0.30
+            step = 0.03
+            minInterval = 0.16
+        } else if moved >= 0.05 {
+            step = 0.05
+            minInterval = 0.40
         } else {
             return
         }
         if now - lastPOIPushAt >= minInterval {
             lastPOIPushAt = now
             lastPushedPOI = center
-            moveFocusPoint(device, to: center, minimumShift: step)
+            moveFocusPoint(device, to: center, minimumShift: step, forceContinuous: true)
         }
     }
 
