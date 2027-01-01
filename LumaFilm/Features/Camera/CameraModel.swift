@@ -242,6 +242,11 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     private var manualWindowActive = false
     private var lastAutoRecenterAt: CFAbsoluteTime = 0
     private var lastSubjectPublishAt: CFAbsoluteTime = 0
+    /// How long a tap-to-focus keeps priority over subject tracking. Short
+    /// enough that the camera returns to automatic tracking promptly.
+    private static let manualFocusWindow: CFAbsoluteTime = 2.5
+    /// Subject lock is released this long after the detector stops seeing it.
+    private static let subjectDropoutHold: CFAbsoluteTime = 0.45
     /// Delegate-queue-only (`metadataQueue`) throttle for the detection feed.
     private var lastMetadataDispatchAt: CFAbsoluteTime = 0
     private var subjectAreaToken: NSObjectProtocol?
@@ -1454,7 +1459,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
     /// Tap-to-focus / tap-to-meter. `point` uses capture-device coordinates
     /// (0...1, origin top-left in the sensor's landscape orientation).
-    /// Manual focus wins over the automatic subject lock for four seconds.
+    /// Manual focus wins over the automatic subject lock for a short window.
     func focus(atDevicePoint point: CGPoint) {
         let x = min(max(point.x, 0.02), 0.98)
         let y = min(max(point.y, 0.02), 0.98)
@@ -1663,7 +1668,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         // Manual tap-to-focus wins for a few seconds; the lock box hides
         // meanwhile and comes back afterwards if a subject is still there.
         if manualWindowActive {
-            if now - lastManualFocusAt < 4.0 {
+            if now - lastManualFocusAt < Self.manualFocusWindow {
                 pendingSubjectKind = nil
                 pendingSubjectHits = 0
                 publishSubject(nil)
@@ -1705,7 +1710,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             // then release the box and hand focus back to the centre.
             pendingSubjectKind = nil
             pendingSubjectHits = 0
-            if trackedSubjectKind != nil, now - trackedLastSeenAt > 0.7 {
+            if trackedSubjectKind != nil, now - trackedLastSeenAt > Self.subjectDropoutHold {
                 clearTrackedSubjectState()
                 if let device = activeDevice {
                     moveFocusPoint(device, to: CGPoint(x: 0.5, y: 0.5))
@@ -1714,25 +1719,23 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             return
         }
 
-        // 3. Kind changes need two consecutive hits (a face locks at once:
-        //    people have priority). This stops a stray body / pet hit from
-        //    stealing the lock for a single frame.
+        // 3. Switch locks quickly: a higher-priority subject (people first)
+        //    takes over on its first detection, and any other kind replaces
+        //    the lock as soon as the previous subject is no longer detected
+        //    (or has been unseen for a blink). The old two-hit gate delayed
+        //    switching by ~140 ms, which read as sluggish.
         if candidate.kind != trackedSubjectKind {
-            let accepted: Bool
-            if candidate.kind == .face {
-                accepted = true
-            } else if pendingSubjectKind == candidate.kind {
-                pendingSubjectHits += 1
-                accepted = pendingSubjectHits >= 2
-            } else {
-                pendingSubjectKind = candidate.kind
-                pendingSubjectHits = 1
-                accepted = false
-            }
-            guard accepted else {
-                if trackedSubjectKind != nil, now - trackedLastSeenAt > 0.7 {
-                    clearTrackedSubjectState()
+            let rank: (FocusSubject.Kind) -> Int = { kind in
+                switch kind {
+                case .face: return 0
+                case .person: return 1
+                case .animal: return 2
                 }
+            }
+            let upgrade = trackedSubjectKind.map { rank(candidate.kind) < rank($0) } ?? true
+            let previousGone = trackedSubjectKind.map { bestByKind[$0] == nil } ?? true
+            let accepted = upgrade || previousGone || now - trackedLastSeenAt > 0.20
+            guard accepted else {
                 return
             }
             pendingSubjectKind = nil
@@ -1760,19 +1763,20 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         trackedLastSeenAt = now
         publishPreviewSubject(kind: candidate.kind, deviceRect: smoothed)
 
-        // 5. Follow the subject by nudging the continuous focus point. With
-        //    iOS 27+ system tracking the camera follows the subject itself
-        //    after the seed, so only a large jump moves the point; older
-        //    systems get the same throttled software follow. Either way the
-        //    updates are coarse (interval + shift thresholds) so tracking is
-        //    smooth and never re-triggers a full focus sweep.
+        // 5. Follow the subject by nudging the continuous focus point. The
+        //    update cadence is adaptive: fast motion (a big jump since the
+        //    last nudge) gets pushed through quickly so a running child or
+        //    pet stays in focus, while a nearly stationary subject is left
+        //    alone so the lens never visibly pumps. This still never leaves
+        //    continuous AF, so no full focus sweep is triggered.
         guard let device = activeDevice else { return }
         let center = CGPoint(x: smoothed.midX, y: smoothed.midY)
         let dx = center.x - lastPushedPOI.x
         let dy = center.y - lastPushedPOI.y
         let moved = (dx * dx + dy * dy).squareRoot()
-        let minMove: CGFloat = systemTrackingActive ? 0.08 : 0.045
-        if moved >= minMove, now - lastPOIPushAt >= 0.40 {
+        let minMove: CGFloat = moved >= 0.08 ? 0.02 : 0.03
+        let minInterval: CFAbsoluteTime = moved >= 0.08 ? 0.10 : 0.20
+        if moved >= minMove, now - lastPOIPushAt >= minInterval {
             lastPOIPushAt = now
             lastPushedPOI = center
             moveFocusPoint(device, to: center, minimumShift: minMove)
@@ -1783,7 +1787,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         guard let previous else { return next }
         // Exponential smoothing keeps the box and focus point from jittering
         // on detection noise while still tracking a moving subject quickly.
-        let a: CGFloat = 0.45
+        let a: CGFloat = 0.7
         return CGRect(
             x: previous.minX + (next.minX - previous.minX) * a,
             y: previous.minY + (next.minY - previous.minY) * a,
@@ -2298,7 +2302,7 @@ extension CameraModel: AVCaptureMetadataOutputObjectsDelegate {
         // zoom, focus and shutter requests feel sluggish; ~14 Hz is plenty
         // for a smooth lock box and leaves the queue free.
         let now = CFAbsoluteTimeGetCurrent()
-        guard now - lastMetadataDispatchAt >= 0.07 else { return }
+        guard now - lastMetadataDispatchAt >= 0.05 else { return }
         lastMetadataDispatchAt = now
         sessionQueue.async { [weak self] in
             self?.processMetadata(metadataObjects, now: now)
