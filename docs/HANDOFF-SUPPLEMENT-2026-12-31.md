@@ -803,3 +803,24 @@ Apple DTS 论坛也确认：48 MP 档只存在于**物理广角设备**的格式
 - 猫狗：对准猫或狗 → 出现锁定框并跟随（小/远目标不追属预期）。
 - 对焦可靠性：暗处/近拍到远物切换、晃向新场景不再需要手点；按快门时若仍在拉风箱会略等（最多 0.4 秒）；前摄点脸对焦位置正确；锁屏取景点按有琥珀对焦框。
 - iOS 27 上系统级连续跟踪生效（跟手更顺滑）；如需验证老系统回退，iOS 26 设备应仍能检测锁定并软件跟随。
+
+---
+
+## 33. v1.0.42（build 53，`dc0b5fa`，run `53098276819` success）：对焦平滑化 —— 修「对焦不丝滑、卡顿明显、反应较慢」
+
+真机反馈（v1.0.41）：开启主体跟踪后对焦不丝滑、卡顿明显、反应慢。排查定位 5 处原因，全部改在 `LumaFilm/Features/Camera/CameraModel.swift`：
+
+1. **跟随每步都在「重新对焦」**：旧 `focusDevice` 在锁定与大幅位移时切 `.autoFocus` 单次扫描，软件跟随每 0.22 s 移动一次 POI（且 `.autoFocus` 分支还会阻止后续写回 continuous，导致点按后永远停在单次锁定）。→ 新 `moveFocusPoint(_:to:minimumShift:)` 只移动对焦点、**始终维持 `.continuousAutoFocus`**，不再触发全行程扫描；跟随阈值放粗为 位移 ≥4.5% 且间隔 ≥0.40 s（系统跟踪模式 ≥8%），小于 3% 的抖动完全不碰镜头。锁定新主体也只移 POI 不切单次对焦。
+2. **场景变化通知高频打断**：`subjectAreaDidChangeNotification` 在手持平移/光线变化时极其频繁，旧实现每次都清锁定 + `recenterFocusAndExposure` 归中并切 continuous → 镜头反复回中重拉。→ 限流 1.5 s 一次，且手动窗口 / 主体锁定期间直接忽略。
+3. **sessionQueue 被检测帧淹没**：metadata 委托以 30–60 fps 每帧 `sessionQueue.async` → 队列积压，变焦 / 快门 / 配置请求排队，表现为「反应慢」。→ 委托侧节流 70 ms（约 14 Hz）再投递；锁定框主线程发布限流 50 ms（约 20 Hz，出现/消失/换类立即发）。
+4. **手动窗口过期后不恢复连续 AF**：点按 4 秒窗口结束后设备仍停在 `.autoFocus`，不再跟随主体。→ 用 `manualWindowActive` 标记，窗口过期时 `restoreContinuousFocus(device)` 切回连续 AF 再恢复跟踪。
+5. **快门等待阻塞会话队列**：`waitForFocusSettle` 在 sessionQueue 上 `Thread.sleep` 最多 0.4 s。→ 改为 `captureWhenFocusSettled`：每 40 ms 异步复查 `isAdjustingFocus`，上限 0.3 s，不阻塞队列；会话已停则回滚 `isCapturing`。
+
+产物：v1.0.42 IPA 18,340,300 B，SHA-256 `c3e9a2d393c0ca611d7b4f754c553231f573bba9ca3336235fa644999f8a4818`，版本 1.0.42 (53)，`dist/LumaFilm.ipa` 已替换；解包核对 App 与 appex 均含 `captureWhenFocusSettled` / `moveFocusPoint` / `restoreContinuousFocus` / `lastMetadataDispatchAt` / `FocusSubjectOverlay`，13 LUT 与 CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.42（关于应为 `1.0.42 (53)`）。
+- 对准人 / 猫狗缓慢移动：取景应平滑跟焦、不再一顿一顿地拉风箱；静止主体镜头不应反复微调。
+- 锁定后平移画面：不再被场景变化通知拉回中心重新对焦。
+- 点按对焦后等 4 秒：对焦应自动恢复连续跟随（之前不会）。
+- 变焦 / 快门点击响应应比 v1.0.41 跟手（session 队列不再被检测帧占满）。
