@@ -240,7 +240,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// True while a manual tap-to-focus holds priority (box hidden, subject
     /// lock paused); cleared when the four-second window expires.
     private var manualWindowActive = false
-    private var lastAutoRecenterAt: CFAbsoluteTime = 0
     private var lastSubjectPublishAt: CFAbsoluteTime = 0
     /// How long a tap-to-focus keeps priority over subject tracking. Short
     /// enough that the camera returns to automatic tracking promptly.
@@ -249,8 +248,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     private static let subjectDropoutHold: CFAbsoluteTime = 0.45
     /// Delegate-queue-only (`metadataQueue`) throttle for the detection feed.
     private var lastMetadataDispatchAt: CFAbsoluteTime = 0
-    private var subjectAreaToken: NSObjectProtocol?
-    private var observedSubjectDeviceID: String?
 
     // Stepless zoom state (session queue). `setZoom` coalesces rapid gesture
     // updates through `pendingZoom` so a pinch or scrub never queues a backlog
@@ -284,7 +281,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     deinit {
         PHPhotoLibrary.shared().unregisterChangeObserver(self)
         observers.forEach { NotificationCenter.default.removeObserver($0) }
-        if let subjectAreaToken { NotificationCenter.default.removeObserver(subjectAreaToken) }
     }
 
     // MARK: - Lifecycle
@@ -860,7 +856,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     }
 
     private func applyDeviceDefaults(_ device: AVCaptureDevice, zoom: Double? = nil) {
-        observeSubjectAreaChanges(for: device)
         guard let _ = try? device.lockForConfiguration() else { return }
         // iOS 27+ system continuous autofocus tracking: follows the subject at
         // `focusPointOfInterest` and keeps it in focus while it moves. The
@@ -886,10 +881,14 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
         }
-        // Scene-change monitoring: when the scene shifts drastically (near →
-        // far, light swing) iOS asks the camera to re-run autofocus instead of
-        // staying on the old distance; see `subjectAreaDidChange()`.
-        device.isSubjectAreaChangeMonitoringEnabled = true
+        // Deliberately keep system subject-area monitoring OFF. When iOS runs
+        // it, it performs its own AF/AE reset after the scene "stabilises" —
+        // roughly two seconds after a focus settles — which showed up as the
+        // whole picture twitching once. Continuous AF plus our own subject
+        // tracking already refocus on new scenes, and a tap re-locks manually.
+        if device.isSubjectAreaChangeMonitoringEnabled {
+            device.isSubjectAreaChangeMonitoringEnabled = false
+        }
         if let zoom {
             let upper = Double(device.maxAvailableVideoZoomFactor)
             let lower = max(1.0, Double(device.minAvailableVideoZoomFactor))
@@ -1571,43 +1570,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
     }
 
-    /// Watches the active device for large scene changes (pointing from a
-    /// near subject to a far one, light swings). iOS itself restarts
-    /// autofocus there; we only recentre when nothing is locked.
-    private func observeSubjectAreaChanges(for device: AVCaptureDevice) {
-        guard observedSubjectDeviceID != device.uniqueID else { return }
-        if let token = subjectAreaToken {
-            NotificationCenter.default.removeObserver(token)
-            subjectAreaToken = nil
-        }
-        observedSubjectDeviceID = device.uniqueID
-        subjectAreaToken = NotificationCenter.default.addObserver(
-            forName: AVCaptureDevice.subjectAreaDidChangeNotification,
-            object: device,
-            queue: nil
-        ) { [weak self] _ in
-            self?.subjectAreaDidChange()
-        }
-    }
-
-    private func subjectAreaDidChange() {
-        sessionQueue.async { [weak self] in
-            guard let self, let device = self.activeDevice else { return }
-            // Never fight a manual tap or an active subject lock, and ignore
-            // bursts: handheld pans fire this notification constantly, and
-            // recentring on each one made the lens visibly hunt and jump.
-            if self.manualWindowActive { return }
-            if self.trackedSubjectKind != nil { return }
-            let now = CFAbsoluteTimeGetCurrent()
-            guard now - self.lastAutoRecenterAt >= 1.5 else { return }
-            self.lastAutoRecenterAt = now
-            // Only re-arm continuous AF. iOS already restarts the focus scan
-            // on a scene change; jumping the focus point back to the centre
-            // here refocused on the wrong thing and read as a twitch.
-            self.restoreContinuousFocus(device)
-        }
-    }
-
     private func recenterFocusAndExposure(_ device: AVCaptureDevice) {
         guard let _ = try? device.lockForConfiguration() else { return }
         defer { device.unlockForConfiguration() }
@@ -1673,16 +1635,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             return false
         }
         return (device.value(forKey: "continuousAutoFocusTrackingSubjectAcquired") as? Bool) ?? false
-    }
-
-    /// Puts focus back into continuous AF (used when a manual tap window
-    /// expires or a subject lock is released).
-    private func restoreContinuousFocus(_ device: AVCaptureDevice) {
-        guard device.focusMode != .continuousAutoFocus,
-              device.isFocusModeSupported(.continuousAutoFocus),
-              let _ = try? device.lockForConfiguration() else { return }
-        defer { device.unlockForConfiguration() }
-        device.focusMode = .continuousAutoFocus
     }
 
     /// Runs on `sessionQueue` from the (throttled) metadata output delegate.
