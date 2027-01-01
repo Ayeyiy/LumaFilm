@@ -882,3 +882,23 @@ v1.0.44 后真机仍反馈抽动。再定位 3 处会在对焦稳定前后触发
 - 对准人脸/人：锁定框与画面应稳定，不再在脸与身体间弹跳；人离开约 0.45 秒释放。
 - 不点按自动对焦：对完后静止 1–2 秒画面不应抽动；主体缓动时跟焦平滑，快移时仍跟手。
 - 若仍出现抽动：请记录发生在（点按对焦后 / 自动对焦后 / 人脸出现时 / 移动手机时）以及大致延迟秒数，便于继续定位。
+
+---
+
+## 37. v1.0.46（build 57，`32e5ded`，run `53104062101` success）：关掉系统主体区域监控 —— 修「无主体、对上焦约 2 秒后图像向上抽动一下」
+
+真机补充线索（v1.0.45）：画面里没有人/宠物，自动对焦对上后静止约 2 秒，图像向上抽动一下。
+
+定位：v1.0.41 给设备打开了 `isSubjectAreaChangeMonitoringEnabled = true`。开启后 iOS 自身会监控「主体区域变化」，在场景「稳定下来」时（典型时机就是对焦/曝光收敛后约 1–2 秒）**自动执行一次 AF/AE 重置**——这一下系统级重置就是镜头/画面向上抽动的原因，与我们的 `subjectAreaDidChange` 通知处理无关（该 handler 在纯连续 AF 下本就是 no-op）。无主体时我们的元数据跟踪不做任何事，因此现象只在纯场景下出现。
+
+改动（`CameraModel.swift`）：
+- `applyDeviceDefaults` 不再开启主体区域监控，显式设 `isSubjectAreaChangeMonitoringEnabled = false`；删除注册的 `subjectAreaDidChangeNotification` 观察者、`subjectAreaDidChange()` 处理、`restoreContinuousFocus()` 与相关属性（`subjectAreaToken` / `observedSubjectDeviceID` / `lastAutoRecenterAt`）。
+- 持续连续 AF + 元数据主体跟踪仍会在新场景/新主体上重新对焦；点按仍可手动重新锁焦。
+
+产物：v1.0.46 IPA 18,337,469 B，SHA-256 `bf87bea162832e78bd5ed86401ad7941c62a4ba0cec07c17fb2da9a3ae1e6f32`，版本 1.0.46 (57)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.46 (57)、无 `subjectAreaDidChange` 符号、13 LUT + CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.46（关于应为 `1.0.46 (57)`）。
+- 对准无主体的静态场景：自动对焦对上后保持静止 5 秒以上，画面应不再在约 2 秒处向上抽动。
+- 点按对焦后静止同样不应抽动。
+- 对准人/宠物：锁定框与跟踪同前；无回归。
