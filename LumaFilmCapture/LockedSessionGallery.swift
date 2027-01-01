@@ -57,8 +57,13 @@ struct LockedShotImage: View {
 
     var body: some View {
         ZStack {
+            // Flexible theme canvas keeps the page full-size so the zoom
+            // scroll view gets the whole page bounds (same role the old
+            // opaque black fill played).
+            Palette.ink
             if let image = (loadedKey == key ? loaded : nil) ?? item.reviewImage ?? item.thumbnail {
                 LockedZoomImageView(image: image)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if didFail {
                 VStack(spacing: 8) {
                     Image(systemName: "photo.badge.exclamationmark")
