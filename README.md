@@ -58,12 +58,12 @@ GitHub Actions 在 macOS 运行器上编译出未签名的 `LumaFilm.ipa`，在 
 
 1. **下载 IPA**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 `LumaFilm.ipa`（当前 [`v1.0.36`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.36)，build 47），或使用仓库内 `dist/LumaFilm.ipa`。
 2. **准备环境**：安装 Apple 移动设备驱动（Microsoft Store「Apple 设备」或 iTunes）；iPhone 解锁并「信任」电脑；开启 **开发者模式**（设置 → 隐私与安全性 → 开发者模式）。
-3. **打开 iloader**：`dist/sideload-iloader/iloader-windows-x64.exe`（v2.4.8，官方 Release 原文件；同目录 `.sig` 为发布校验文件）。
+3. **打开 iloader**：`dist/sideload-iloader/iloader-windows-x64.exe`（v2.4.9，官方 Release 原文件；同目录 `.sig` 为发布校验文件）。
 4. **登录 Apple ID**：输入邮箱、密码与双重认证验证码。
 5. **安装**：选择「导入 IPA」→ `LumaFilm.ipa`，等待重签、登记设备并安装完成。
 6. **首次打开**：若提示「不受信任的开发者」，到 设置 → 通用 → VPN 与设备管理 → Apple Development（你的 Apple ID）→ 信任；按提示授予相机与相册权限（相册选择「完全访问」）。
 
-> 说明：旧版 Impactor / plumesign（`dist/sideload-impactor/`）在 Apple 2026-12-25 登录接口变更后持续报 `-20970`，已不再使用，请统一使用 iloader v2.4.8 及以上版本。
+> 说明：旧版 Impactor / plumesign（`dist/sideload-impactor/`）在 Apple 2026-12-25 登录接口变更后持续报 `-20970`，已不再使用，请统一使用 iloader v2.4.9 及以上版本（v2.4.8 及以下自 2027-01-01 起会再次报 `-20970`，无解，必须升级）。
 
 完整步骤、常见报错（`-20970` / `-29004` / `developerservices2.apple.com` 等）与续签说明见 **[`docs/INSTALL-IPA.md`](docs/INSTALL-IPA.md)**。
 
@@ -170,4 +170,4 @@ docs/                      安装指南、交接文档、离线效果对照页
 - 胶片 LUT 由 [Andrea Volpato 的 spektrafilm](https://github.com/andreavolpato/spektrafilm/tree/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc)（commit `3bb2c2d`）按公开光谱数据烘焙，数据遵循 **CC BY-SA 4.0**，见 `LumaFilm/Resources/Licenses/SPEKTRAFILM_LICENSE.txt`。
 - 相机取景、配方与 LUT 工作流参考了开源项目 [runzeni/SpektraCam](https://github.com/runzeni/SpektraCam)。
 - RAW 解码内置 [LibRaw](https://www.libraw.org/) 0.21.4（LGPL-2.1 / CDDL），见 `LumaFilm/Resources/Licenses/LIBRAW_LICENSE.txt`。
-- `dist/sideload-iloader/` 为 [nab138/iloader](https://github.com/nab138/iloader) 官方 Release v2.4.8 原文件，许可见该目录。
+- `dist/sideload-iloader/` 为 [nab138/iloader](https://github.com/nab138/iloader) 官方 Release v2.4.9 原文件，许可见该目录。

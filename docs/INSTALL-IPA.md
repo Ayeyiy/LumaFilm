@@ -2,14 +2,14 @@
 
 本指南介绍如何在没有 Mac 的情况下把 LumaFilm 安装到 iPhone：**GitHub Actions 在 macOS 运行器上编译出未签名的 `LumaFilm.ipa`，在 Windows 上通过 [iloader](https://github.com/nab138/iloader) 登录自己的 Apple ID 签名并经 USB 安装**。免费 Apple ID 签名有效期 7 天，到期覆盖安装即可续签。
 
-> **关于旧版签名工具**：2026-12-25 Apple 调整了 Apple ID 登录接口（GrandSlam），旧版 Impactor / plumesign 登录时会持续报 `-20970 Your account information was entered incorrectly`。iloader v2.4.8（2026-12-26）已适配新接口，现统一使用 iloader；`dist/sideload-impactor/` 仅作历史保留。
+> **关于旧版签名工具**：2026-12-25 Apple 调整了 Apple ID 登录接口（GrandSlam），旧版 Impactor / plumesign 登录时会持续报 `-20970 Your account information was entered incorrectly`；iloader v2.4.8（2026-12-26）适配了新接口。**2027-01-01 起 `-20970` 再次出现**（Apple 拒收 isideload 旧版伪造的全零序列号 `X-Apple-I-SRL-NO=C02000000000`），isideload 1.0.4 改为 `C02000010000` 修复，iloader **v2.4.9**（2027-01-01）已含此修复。现统一使用 iloader v2.4.9；`dist/sideload-impactor/` 仅作历史保留。
 
 ## 准备
 
 - iPhone，**iOS 17 或更高**，解锁并信任电脑（手机上点「信任」）。
 - **开发者模式**（iOS 16+）：设置 → 隐私与安全性 → 开发者模式。装完第一次若提示开启，打开并重启即可。
 - Windows 需要 Apple 移动设备驱动（Microsoft Store 搜索「Apple 设备」，或安装 iTunes）。
-- iloader：本仓库 `dist/sideload-iloader/iloader-windows-x64.exe`（v2.4.8，官方 Release 原文件未修改；同目录 `iloader-windows-x64.exe.sig` 为发布校验文件）。也可从 [nab138/iloader](https://github.com/nab138/iloader) 的 Releases 下载最新版。
+- iloader：本仓库 `dist/sideload-iloader/iloader-windows-x64.exe`（v2.4.9，官方 Release 原文件未修改；同目录 `iloader-windows-x64.exe.sig` 为发布校验文件）。也可从 [nab138/iloader](https://github.com/nab138/iloader) 的 Releases 下载最新版。
 
 ## 第 1 步：拿到 LumaFilm.ipa
 
@@ -48,7 +48,7 @@
 
 | 现象 | 处理 |
 |---|---|
-| `-20970 Your account information was entered incorrectly` | 旧 Impactor / plumesign 的已知问题（Apple 2026-12-25 登录接口变更），换 iloader v2.4.8 |
+| `-20970 Your account information was entered incorrectly` | ① 2026-12-25 起旧 Impactor / plumesign 失效；② **2027-01-01 起 iloader ≤ v2.4.8 也会报**（Apple 拒收旧版全零序列号）。不是密码错，重试无用：换 **iloader v2.4.9 及以上**（isideload 1.0.4，改 `X-Apple-I-SRL-NO = C02000010000`）。仓库内 `dist/sideload-iloader/` 已是 v2.4.9 |
 | `-29004`（anisette / 身份被拒） | 再点一次登录 |
 | 卡在 `developerservices2.apple.com` | 换网络 / 稍后重试 |
 | 已装过旧版 LumaFilm | 直接覆盖安装，数据保留；设置 → 关于 可确认版本号（当前应为 `1.0.36 (47)`） |
@@ -69,5 +69,5 @@
 
 ## 许可与来源
 
-- `dist/sideload-iloader/iloader-windows-x64.exe` 来自 [nab138/iloader](https://github.com/nab138/iloader) 官方 Release **v2.4.8**，未修改；`iloader-windows-x64.exe.sig` 为该发布的校验文件。
+- `dist/sideload-iloader/iloader-windows-x64.exe` 来自 [nab138/iloader](https://github.com/nab138/iloader) 官方 Release **v2.4.9**（2027-01-01，含 isideload 1.0.4 `-20970` 修复；SHA-256 `3ab7c601cd4c96c4155a4c06e1edaef40e1b10340a337d1b2e11874ac6b251a4`），未修改；`iloader-windows-x64.exe.sig` 为该发布的校验文件。
 - `dist/sideload-impactor/`（Impactor / plumesign）取自 S2Arm 发布页 `impactor-v2.7.3-s2a11`，**已不再使用**，仅作历史保留；许可见该目录 `SOURCE.txt` 与 `LICENSE-*.txt`。
