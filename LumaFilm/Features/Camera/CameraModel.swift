@@ -237,6 +237,13 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// active device (the camera then follows the subject itself after the
     /// first seed; older systems use the software follow loop below).
     private var systemTrackingActive = false
+    /// True while a manual tap-to-focus holds priority (box hidden, subject
+    /// lock paused); cleared when the four-second window expires.
+    private var manualWindowActive = false
+    private var lastAutoRecenterAt: CFAbsoluteTime = 0
+    private var lastSubjectPublishAt: CFAbsoluteTime = 0
+    /// Delegate-queue-only (`metadataQueue`) throttle for the detection feed.
+    private var lastMetadataDispatchAt: CFAbsoluteTime = 0
     private var subjectAreaToken: NSObjectProtocol?
     private var observedSubjectDeviceID: String?
 
@@ -1455,6 +1462,7 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         sessionQueue.async { [weak self] in
             guard let self else { return }
             self.lastManualFocusAt = CFAbsoluteTimeGetCurrent()
+            self.manualWindowActive = true
             self.trackedSubjectKind = nil
             self.trackedDeviceRect = nil
             self.pendingSubjectKind = nil
@@ -1560,8 +1568,8 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     }
 
     /// Watches the active device for large scene changes (pointing from a
-    /// near subject to a far one, light swings). iOS asks the camera to
-    /// re-run autofocus there; we also drop the subject lock and recentre.
+    /// near subject to a far one, light swings). iOS itself restarts
+    /// autofocus there; we only recentre when nothing is locked.
     private func observeSubjectAreaChanges(for device: AVCaptureDevice) {
         guard observedSubjectDeviceID != device.uniqueID else { return }
         if let token = subjectAreaToken {
@@ -1581,9 +1589,14 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     private func subjectAreaDidChange() {
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeDevice else { return }
-            // A tap-to-focus issued a moment ago is not yanked back.
-            if CFAbsoluteTimeGetCurrent() - self.lastManualFocusAt < 0.6 { return }
-            self.clearTrackedSubjectState()
+            // Never fight a manual tap or an active subject lock, and ignore
+            // bursts: handheld pans fire this notification constantly, and
+            // recentring on each one made the lens visibly hunt and jump.
+            if self.manualWindowActive { return }
+            if self.trackedSubjectKind != nil { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            guard now - self.lastAutoRecenterAt >= 1.5 else { return }
+            self.lastAutoRecenterAt = now
             self.recenterFocusAndExposure(device)
         }
     }
@@ -1605,39 +1618,63 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
     }
 
-    /// Moves the focus point onto a detected subject. `rescan` triggers a
-    /// fresh single-shot sweep (new subject); otherwise continuous AF just
-    /// follows the moved point.
-    private func focusDevice(_ device: AVCaptureDevice, point: CGPoint, rescan: Bool) {
+    /// Moves the *continuous* autofocus point towards a tracked subject.
+    ///
+    /// The mode deliberately stays `.continuousAutoFocus` (never single-shot
+    /// `.autoFocus`): switching modes or re-seeding on every small move made
+    /// the lens run a fresh full focus sweep, which is what read as stutter.
+    /// Shifts below `minimumShift` are ignored entirely, so a locked,
+    /// stationary subject never nudges the lens.
+    private func moveFocusPoint(_ device: AVCaptureDevice, to point: CGPoint, minimumShift: CGFloat = 0.03) {
         let p = CGPoint(x: min(max(point.x, 0.02), 0.98), y: min(max(point.y, 0.02), 0.98))
+        guard device.isFocusPointOfInterestSupported else { return }
+        let current = device.focusPointOfInterest
+        let dx = p.x - current.x
+        let dy = p.y - current.y
+        let shift = (dx * dx + dy * dy).squareRoot()
+        let needsModeSwitch = device.focusMode != .autoFocus
+            && device.focusMode != .continuousAutoFocus
+            && device.isFocusModeSupported(.continuousAutoFocus)
+        guard shift >= minimumShift || needsModeSwitch else { return }
         guard let _ = try? device.lockForConfiguration() else { return }
         defer { device.unlockForConfiguration() }
-        guard device.isFocusPointOfInterestSupported else { return }
-        device.focusPointOfInterest = p
-        if rescan, device.isFocusModeSupported(.autoFocus) {
-            if device.focusMode == .autoFocus || device.focusMode == .locked,
-               device.isFocusModeSupported(.continuousAutoFocus) {
-                device.focusMode = .continuousAutoFocus
-            }
-            device.focusMode = .autoFocus
-        } else if device.focusMode != .autoFocus, device.isFocusModeSupported(.continuousAutoFocus) {
-            if device.focusMode != .continuousAutoFocus {
-                device.focusMode = .continuousAutoFocus
-            }
+        if shift >= minimumShift {
+            device.focusPointOfInterest = p
+        }
+        if needsModeSwitch {
+            device.focusMode = .continuousAutoFocus
         }
     }
 
-    /// Runs on `sessionQueue` from the metadata output delegate. Picks the
-    /// highest-priority subject (face > person > cat / dog), locks the focus
-    /// point onto it and follows it as it moves.
+    /// Puts focus back into continuous AF (used when a manual tap window
+    /// expires or a subject lock is released).
+    private func restoreContinuousFocus(_ device: AVCaptureDevice) {
+        guard device.focusMode != .continuousAutoFocus,
+              device.isFocusModeSupported(.continuousAutoFocus),
+              let _ = try? device.lockForConfiguration() else { return }
+        defer { device.unlockForConfiguration() }
+        device.focusMode = .continuousAutoFocus
+    }
+
+    /// Runs on `sessionQueue` from the (throttled) metadata output delegate.
+    /// Picks the highest-priority subject (face > person > cat / dog), locks
+    /// the focus point onto it and follows it as it moves.
     private func processMetadata(_ objects: [AVMetadataObject], now: CFAbsoluteTime) {
         // Manual tap-to-focus wins for a few seconds; the lock box hides
         // meanwhile and comes back afterwards if a subject is still there.
-        if lastManualFocusAt > 0, now - lastManualFocusAt < 4.0 {
-            pendingSubjectKind = nil
-            pendingSubjectHits = 0
-            publishSubject(nil)
-            return
+        if manualWindowActive {
+            if now - lastManualFocusAt < 4.0 {
+                pendingSubjectKind = nil
+                pendingSubjectHits = 0
+                publishSubject(nil)
+                return
+            }
+            // Window over: hand focus back to continuous AF so the lens starts
+            // following again instead of staying locked at the tapped distance.
+            manualWindowActive = false
+            if let device = activeDevice {
+                restoreContinuousFocus(device)
+            }
         }
 
         // 1. Group detections by kind, keeping the largest box above a
@@ -1665,13 +1702,13 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
         guard let candidate else {
             // Nothing seen: keep the lock through brief detector dropouts,
-            // then release the box and fall back to centre AF.
+            // then release the box and hand focus back to the centre.
             pendingSubjectKind = nil
             pendingSubjectHits = 0
             if trackedSubjectKind != nil, now - trackedLastSeenAt > 0.7 {
                 clearTrackedSubjectState()
                 if let device = activeDevice {
-                    focusDevice(device, point: CGPoint(x: 0.5, y: 0.5), rescan: false)
+                    moveFocusPoint(device, to: CGPoint(x: 0.5, y: 0.5))
                 }
             }
             return
@@ -1707,7 +1744,9 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             let center = CGPoint(x: candidate.rect.midX, y: candidate.rect.midY)
             lastPushedPOI = center
             if let device = activeDevice {
-                focusDevice(device, point: center, rescan: true)
+                // Seed the continuous focus point on the subject; no single-shot
+                // sweep, so the lock transition stays smooth.
+                moveFocusPoint(device, to: center, minimumShift: 0)
             }
             publishPreviewSubject(kind: candidate.kind, deviceRect: candidate.rect)
             return
@@ -1721,24 +1760,22 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         trackedLastSeenAt = now
         publishPreviewSubject(kind: candidate.kind, deviceRect: smoothed)
 
-        // 5. Drive the focus point. With iOS 27+ system tracking the camera
-        //    follows the subject itself after the seed; only a large jump
-        //    re-seeds it. Older systems get a throttled software follow.
+        // 5. Follow the subject by nudging the continuous focus point. With
+        //    iOS 27+ system tracking the camera follows the subject itself
+        //    after the seed, so only a large jump moves the point; older
+        //    systems get the same throttled software follow. Either way the
+        //    updates are coarse (interval + shift thresholds) so tracking is
+        //    smooth and never re-triggers a full focus sweep.
         guard let device = activeDevice else { return }
         let center = CGPoint(x: smoothed.midX, y: smoothed.midY)
         let dx = center.x - lastPushedPOI.x
         let dy = center.y - lastPushedPOI.y
         let moved = (dx * dx + dy * dy).squareRoot()
-        if systemTrackingActive {
-            if moved > 0.10, now - lastPOIPushAt > 0.3 {
-                lastPOIPushAt = now
-                lastPushedPOI = center
-                focusDevice(device, point: center, rescan: true)
-            }
-        } else if moved > 0.02, now - lastPOIPushAt > 0.22 {
+        let minMove: CGFloat = systemTrackingActive ? 0.08 : 0.045
+        if moved >= minMove, now - lastPOIPushAt >= 0.40 {
             lastPOIPushAt = now
             lastPushedPOI = center
-            focusDevice(device, point: center, rescan: false)
+            moveFocusPoint(device, to: center, minimumShift: minMove)
         }
     }
 
@@ -1771,7 +1808,15 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             return
         }
         if lastPublishedSubject == subject { return }
+        // Movement-only updates are capped at ~20 Hz; appearance, disappearance
+        // and kind changes go out immediately.
+        let now = CFAbsoluteTimeGetCurrent()
+        if let last = lastPublishedSubject, let subject, last.kind == subject.kind,
+           now - lastSubjectPublishAt < 0.05 {
+            return
+        }
         lastPublishedSubject = subject
+        lastSubjectPublishAt = now
         DispatchQueue.main.async { [weak self] in
             self?.focusReadout.subject = subject
         }
@@ -1785,19 +1830,9 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         pendingSubjectKind = nil
         pendingSubjectHits = 0
         lastManualFocusAt = 0
+        manualWindowActive = false
         lastPushedPOI = CGPoint(x: 0.5, y: 0.5)
         publishSubject(nil)
-    }
-
-    /// Lets an in-flight focus sweep settle for a moment before the shutter
-    /// exposes, so a photo is not taken mid-hunt. Returns immediately when the
-    /// lens is already focused; gives up after `timeout` seconds.
-    private func waitForFocusSettle(timeout: CFTimeInterval = 0.4) {
-        guard let device = activeDevice, device.isAdjustingFocus else { return }
-        let deadline = CFAbsoluteTimeGetCurrent() + timeout
-        while device.isAdjustingFocus, CFAbsoluteTimeGetCurrent() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
     }
 
     // MARK: - Flash
@@ -1936,10 +1971,36 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             self.processors[settingsID] = processor
             self.preparePhotoConnection(forRaw: capturesRAW)
             // Give an in-flight autofocus sweep a short moment to settle so
-            // the shutter does not expose while the lens is still hunting.
-            self.waitForFocusSettle()
-            self.photoOutput.capturePhoto(with: photoSettings, delegate: processor)
+            // the shutter does not expose while the lens is still hunting —
+            // asynchronously, so the session queue keeps serving other work.
+            self.captureWhenFocusSettled(
+                photoSettings,
+                processor: processor,
+                deadline: CFAbsoluteTimeGetCurrent() + 0.3
+            )
         }
+    }
+
+    /// Fires the capture once an in-flight autofocus sweep has settled.
+    /// Re-checks every 40 ms instead of sleeping on the session queue, and
+    /// gives up after the deadline so a hunting lens can never stall capture.
+    private func captureWhenFocusSettled(
+        _ photoSettings: AVCapturePhotoSettings,
+        processor: PhotoCaptureProcessor,
+        deadline: CFAbsoluteTime
+    ) {
+        guard session.isRunning else {
+            processors.removeValue(forKey: photoSettings.uniqueID)
+            publish { self.isCapturing = false }
+            return
+        }
+        if activeDevice?.isAdjustingFocus == true, CFAbsoluteTimeGetCurrent() < deadline {
+            sessionQueue.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+                self?.captureWhenFocusSettled(photoSettings, processor: processor, deadline: deadline)
+            }
+            return
+        }
+        photoOutput.capturePhoto(with: photoSettings, delegate: processor)
     }
 
     // MARK: - Capture speed
@@ -2232,7 +2293,13 @@ extension CameraModel: AVCaptureMetadataOutputObjectsDelegate {
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
+        // Detectors fire at the capture frame rate (30–60 fps). Queueing one
+        // task per frame kept the camera's session queue saturated, making
+        // zoom, focus and shutter requests feel sluggish; ~14 Hz is plenty
+        // for a smooth lock box and leaves the queue free.
         let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastMetadataDispatchAt >= 0.07 else { return }
+        lastMetadataDispatchAt = now
         sessionQueue.async { [weak self] in
             self?.processMetadata(metadataObjects, now: now)
         }
