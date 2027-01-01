@@ -47,7 +47,6 @@ CAPTURE_SHARED_APP_SOURCES = [
     "Core/Render/CPUColorLUT.swift",
     "Core/Render/ColorSpaceSetting.swift",
     "Core/Render/FilmEdgeComposer.swift",
-    "Core/Render/HDRFusion.swift",
     "Core/Render/LUTRenderer.swift",
     "Core/Render/LUTShaders.metal",
     "Core/Render/PhotoExporter.swift",
@@ -65,8 +64,8 @@ CAPTURE_SHARED_APP_SOURCES = [
 CAPTURE_RESOURCE_FILES = ["Resources/LUTManifest.json"]
 CAPTURE_FOLDER_RESOURCES = ["Resources/LUTs"]
 SWIFT_VERSION = "5.0"
-MARKETING_VERSION = "1.0.39"
-BUILD_NUMBER = "50"
+MARKETING_VERSION = "1.0.40"
+BUILD_NUMBER = "51"
 PROJECT_FORMAT_VERSION = 56
 XCODE_COMPAT = "Xcode 14.0"
 TOOLS_VERSION = "1500"

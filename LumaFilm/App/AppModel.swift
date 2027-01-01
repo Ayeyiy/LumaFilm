@@ -180,7 +180,6 @@ final class AppModel: ObservableObject {
         prefs.rawMegapixels = defaults.integer(forKey: "capture.rawMegapixels")
         prefs.standardMegapixels = defaults.integer(forKey: "capture.standardMegapixels")
         if let keepOriginal = defaults.object(forKey: "capture.keepOriginal") as? Bool { prefs.keepOriginal = keepOriginal }
-        prefs.hdrEnabled = defaults.bool(forKey: "capture.hdrEnabled")
         if let edgeEnabled = defaults.object(forKey: "capture.filmEdgeEnabled") as? Bool { prefs.filmEdgeEnabled = edgeEnabled }
         if let gauge = defaults.string(forKey: "capture.filmEdgeGauge") { prefs.filmEdgeGauge = gauge }
         prefs.filmEdgeDate = defaults.bool(forKey: "capture.filmEdgeDate")

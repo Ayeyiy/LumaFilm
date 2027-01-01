@@ -33,8 +33,6 @@ struct LumaFilmCapturePreferences: Codable, Sendable, Equatable {
     var standardMegapixels: Int = 0
     /// Save the untouched original next to the film render.
     var keepOriginal: Bool = true
-    /// Three-frame in-app HDR bracket instead of a single capture.
-    var hdrEnabled: Bool = false
     /// Film-edge (片边) treatment on the film render.
     var filmEdgeEnabled: Bool = true
     /// `FilmEdgeSettings.Gauge` raw value: "135" / "120".

@@ -15,12 +15,12 @@
 
 任选其一：
 
-1. **直接下载**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 tag（当前 [`v1.0.39`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.39)，build 50）中的 `LumaFilm.ipa`，或使用仓库内 `dist/LumaFilm.ipa`。
+1. **直接下载**：前往 [Releases](https://github.com/Ayeyiy/LumaFilm/releases/latest) 下载最新 tag（当前 [`v1.0.40`](https://github.com/Ayeyiy/LumaFilm/releases/tag/v1.0.40)，build 51）中的 `LumaFilm.ipa`，或使用仓库内 `dist/LumaFilm.ipa`。
 2. **自己出包**：把仓库 push 到你的 GitHub（`main` 上的提交会自动跑 `iOS IPA` 工作流，在 Actions 运行页底部 Artifacts 下载 `LumaFilm-ipa.zip` 解压得到 `LumaFilm.ipa`）；打 `v*` tag 推送后 IPA 会自动挂到 Release：
 
    ```bash
-   git tag v1.0.40
-   git push origin v1.0.40
+   git tag v1.0.41
+   git push origin v1.0.41
    ```
 
 3. **本机构建（仅限有 Mac 的人）**：见 README「方式 B」。
@@ -51,10 +51,10 @@
 | `-20970 Your account information was entered incorrectly` | ① 2026-12-25 起旧 Impactor / plumesign 失效；② **2027-01-01 起 iloader ≤ v2.4.8 也会报**（Apple 拒收旧版全零序列号）。不是密码错，重试无用：换 **iloader v2.4.9 及以上**（isideload 1.0.4，改 `X-Apple-I-SRL-NO = C02000010000`）。仓库内 `dist/sideload-iloader/` 已是 v2.4.9 |
 | `-29004`（anisette / 身份被拒） | 再点一次登录 |
 | 卡在 `developerservices2.apple.com` | 换网络 / 稍后重试 |
-| 已装过旧版 LumaFilm | 直接覆盖安装，数据保留；设置 → 关于 可确认版本号（当前应为 `1.0.39 (50)`） |
+| 已装过旧版 LumaFilm | 直接覆盖安装，数据保留；设置 → 关于 可确认版本号（当前应为 `1.0.40 (51)`） |
 | 安装后打不开 / 闪退 | 先确认已「信任」开发者证书并打开开发者模式；仍旧则用 iloader 重装一次 |
 | 设置 → 相机 → 相机控制 → 启动相机 里没有 LumaFilm | 需要 **v1.0.33 及以上**（v1.0.32 只带拍摄扩展、没有 `CameraCaptureIntent`，系统不会把 App 列进启动相机列表）；并确认 LumaFilm 已获相机权限、安装后打开过一次；仍未出现就退出设置重开或重启手机再试 |
-| 锁屏时按 Camera Control 看到的是拍摄界面 | v1.0.36 起锁屏直接进入 LumaFilm 拍摄界面（无需解锁）：实时胶片预览，按屏幕快门或全按 Camera Control / 操作按钮 / 音量键拍照，成片直接存入相册；v1.0.37 起另有闪光灯 / EV / 定时 / 变焦 / 胶片与强度 / 片边画幅，左下角缩略图查看**本次会话**成片（完整相册需解锁）；v1.0.39 起锁屏界面改为与 App 相机页同一套设计并跟随 App 主题（暗房 / 米白）；点右上角「LumaFilm」（琥珀色按钮）才需要面容 ID / 解锁进入完整 App |
+| 锁屏时按 Camera Control 看到的是拍摄界面 | v1.0.36 起锁屏直接进入 LumaFilm 拍摄界面（无需解锁）：实时胶片预览，按屏幕快门或全按 Camera Control / 操作按钮 / 音量键拍照，成片直接存入相册；v1.0.37 起另有闪光灯 / EV / 定时 / 变焦 / 胶片与强度 / 片边画幅，左下角缩略图查看**本次会话**成片（完整相册需解锁）；v1.0.40 起锁屏界面改为与 App 相机页同一套设计并跟随 App 主题（暗房 / 米白）；点右上角「LumaFilm」（琥珀色按钮）才需要面容 ID / 解锁进入完整 App |
 | 免费账号限制 | 同时最多 3 个自签 App；签名 7 天；每周可新建的 App ID 有限 |
 
 ## 与 Mac + Xcode 对比

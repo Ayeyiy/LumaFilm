@@ -9,8 +9,6 @@ enum CaptureError: LocalizedError {
     case decodeFailed
     case renderFailed
     case encodeFailed
-    case hdrUnsupported
-    case hdrFailed
 
     var errorDescription: String? {
         switch self {
@@ -23,10 +21,6 @@ enum CaptureError: LocalizedError {
             return L("胶片渲染失败，请重试。", "Film rendering failed. Please try again.")
         case .encodeFailed:
             return L("照片编码失败。", "The photo could not be encoded.")
-        case .hdrUnsupported:
-            return L("此设备或镜头不支持多帧 HDR 包围拍摄。", "This device or lens can't shoot a multi-frame HDR bracket.")
-        case .hdrFailed:
-            return L("HDR 合成失败，请重试。", "HDR fusion failed. Please try again.")
         }
     }
 }
@@ -48,10 +42,6 @@ struct CaptureRequest {
     let targetMegapixels: Int
     /// Also save the untouched capture (ProRAW DNG, or the camera's own HEIC / JPEG).
     let keepOriginal: Bool
-    /// Shoot an in-app HDR: a three-frame exposure bracket (-2 / 0 / +2 EV)
-    /// fused into one image, then developed with the active film look. HDR
-    /// always uses the standard (HEIC / JPEG) path, never ProRAW.
-    let useHDR: Bool
     /// Optional film-edge treatment applied to the finished film render (the
     /// render is placed on a stylised film strip). nil = no edge.
     let filmEdge: FilmEdgeSettings?
@@ -158,59 +148,6 @@ final class PhotoCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
     }
 }
 
-/// One-shot delegate for a bracketed (`AVCapturePhotoBracketSettings`) capture.
-///
-/// The photo output calls `didFinishProcessingPhoto` once per exposure in the
-/// bracket (three times for the HDR bracket); frames are collected here and
-/// handed back from `didFinishCaptureFor`, which the photo output calls last.
-final class BracketCaptureProcessor: NSObject, AVCapturePhotoCaptureDelegate {
-    private let expectedCount: Int
-    private let completion: (Result<[Data], Error>) -> Void
-    private var frames: [Data] = []
-    private var processingError: Error?
-    private var hasCompleted = false
-
-    init(expectedCount: Int, completion: @escaping (Result<[Data], Error>) -> Void) {
-        self.expectedCount = expectedCount
-        self.completion = completion
-    }
-
-    func photoOutput(
-        _ output: AVCapturePhotoOutput,
-        didFinishProcessingPhoto photo: AVCapturePhoto,
-        error: Error?
-    ) {
-        if let error {
-            if processingError == nil { processingError = error }
-            return
-        }
-        guard let data = photo.fileDataRepresentation() else { return }
-        frames.append(data)
-    }
-
-    func photoOutput(
-        _ output: AVCapturePhotoOutput,
-        didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
-        error: Error?
-    ) {
-        guard !hasCompleted else { return }
-        hasCompleted = true
-        if let error {
-            completion(.failure(error))
-            return
-        }
-        if let processingError {
-            completion(.failure(processingError))
-            return
-        }
-        guard frames.count >= expectedCount else {
-            completion(.failure(CaptureError.noImageData))
-            return
-        }
-        completion(.success(frames))
-    }
-}
-
 /// Turns freshly captured camera data into a finished film-rendered photo:
 /// decode (CIRAWFilter for ProRAW DNG, ImageIO for HEIC / JPEG) → full-resolution
 /// pipeline → encode → save to Photos (optionally keeping the untouched capture
@@ -222,8 +159,6 @@ enum CaptureProcessor {
         let review: UIImage
         let savedOriginal: Bool
         let usedRAW: Bool
-        /// True when the image was fused from an exposure bracket (in-app HDR).
-        let usedHDR: Bool
         let pixelWidth: Int
         let pixelHeight: Int
         /// `localIdentifier` of the film render asset in the Photos library.
@@ -279,65 +214,6 @@ enum CaptureProcessor {
                 review: review,
                 savedOriginal: original != nil,
                 usedRAW: capture.isRAW,
-                usedHDR: false,
-                pixelWidth: outputCG.width,
-                pixelHeight: outputCG.height,
-                assetIdentifier: assetIdentifier
-            ))
-        } catch {
-            return .failure(error)
-        }
-    }
-
-    /// Develops an in-app HDR capture: fuses the three-frame bracket into one
-    /// HDR frame, then runs the regular full-resolution film pipeline on it.
-    /// When `keepOriginal` is on, the untouched base (0 EV) frame is saved next
-    /// to the film render — the bracket as a whole is an intermediate.
-    static func developBracket(
-        frames: [Data],
-        settings: LookSettings,
-        cubes: ResolvedCubes,
-        exportFormat: ExportFormat,
-        quality: Double,
-        keepOriginal: Bool,
-        rollID: UUID,
-        filmEdge: FilmEdgeSettings?
-    ) async -> Result<Outcome, Error> {
-        guard let merged = await RenderService.shared.fuseHDR(frames) else {
-            return .failure(CaptureError.hdrFailed)
-        }
-        guard let rendered = await RenderService.shared.photo(
-            merged.image,
-            settings: settings,
-            cubes: cubes,
-            maxDimension: nil
-        ) else {
-            return .failure(CaptureError.renderFailed)
-        }
-        let outputImage = applyingFilmEdge(rendered.image, filmEdge)
-        guard let outputCG = outputImage.cgImage,
-              let encoded = PhotoExporter.encode(outputCG, format: exportFormat, quality: quality) else {
-            return .failure(CaptureError.encodeFailed)
-        }
-
-        let review = downsample(outputImage, maxDimension: 1600)
-        let baseFrame: Data? = (keepOriginal && merged.baseFrameIndex < frames.count)
-            ? frames[merged.baseFrameIndex]
-            : nil
-
-        do {
-            // Film render + untouched 0 EV base frame in one Photos commit.
-            let assetIdentifier = try await PhotoExporter.savePairToPhotoLibrary(
-                film: encoded,
-                format: exportFormat,
-                original: baseFrame,
-                originalUTI: baseFrame.flatMap { PhotoExporter.imageUTI(of: $0) }
-            )
-            return .success(Outcome(
-                review: review,
-                savedOriginal: baseFrame != nil,
-                usedRAW: false,
-                usedHDR: true,
                 pixelWidth: outputCG.width,
                 pixelHeight: outputCG.height,
                 assetIdentifier: assetIdentifier

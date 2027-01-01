@@ -17,7 +17,6 @@
 		246EDAF4E88AD9DC89A52ECE /* ColorSpaceSetting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EB041381A4435F37062C66A /* ColorSpaceSetting.swift */; };
 		A703725F80BCDFCD054A612C /* CPUColorLUT.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61355AE2B724CBEC7009A53B /* CPUColorLUT.swift */; };
 		C4EAC38E918D18E4D4E48CD0 /* FilmEdgeComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AA6091696B3EDFFA6651202 /* FilmEdgeComposer.swift */; };
-		7CF2B2B839A51F98BB0A92BB /* HDRFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */; };
 		C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C58D49C9C785D4F25D34D86 /* LookSettings.swift */; };
 		D19544FF6CA0BF740DA4F7D1 /* LUTRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3E758967BA45BFEDC9EDA8 /* LUTRenderer.swift */; };
 		485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90673D308A57E3C968834AF8 /* PhotoExporter.swift */; };
@@ -139,7 +138,6 @@
 		154673D413CA27BEEA11F6BF /* CPUColorLUT.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61355AE2B724CBEC7009A53B /* CPUColorLUT.swift */; };
 		6881D4C55EA97111E140CC89 /* ColorSpaceSetting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EB041381A4435F37062C66A /* ColorSpaceSetting.swift */; };
 		4103F8093094B1E67ED9EF21 /* FilmEdgeComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AA6091696B3EDFFA6651202 /* FilmEdgeComposer.swift */; };
-		F9F9D9C5F1B5BE61EE0369BF /* HDRFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */; };
 		5540BCC48BD559F081772EC1 /* LUTRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3E758967BA45BFEDC9EDA8 /* LUTRenderer.swift */; };
 		40137EA375CDF0BF4F981E35 /* LUTShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 3E989497AB3A3705982A0D89 /* LUTShaders.metal */; };
 		7AFBA1EC4628EE20B5AF3F37 /* PhotoExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90673D308A57E3C968834AF8 /* PhotoExporter.swift */; };
@@ -201,7 +199,6 @@
 		7EB041381A4435F37062C66A /* ColorSpaceSetting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorSpaceSetting.swift; sourceTree = "<group>"; };
 		61355AE2B724CBEC7009A53B /* CPUColorLUT.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CPUColorLUT.swift; sourceTree = "<group>"; };
 		4AA6091696B3EDFFA6651202 /* FilmEdgeComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmEdgeComposer.swift; sourceTree = "<group>"; };
-		E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HDRFusion.swift; sourceTree = "<group>"; };
 		2C58D49C9C785D4F25D34D86 /* LookSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookSettings.swift; sourceTree = "<group>"; };
 		4D3E758967BA45BFEDC9EDA8 /* LUTRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LUTRenderer.swift; sourceTree = "<group>"; };
 		90673D308A57E3C968834AF8 /* PhotoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoExporter.swift; sourceTree = "<group>"; };
@@ -418,7 +415,6 @@
 				7EB041381A4435F37062C66A /* ColorSpaceSetting.swift */,
 				61355AE2B724CBEC7009A53B /* CPUColorLUT.swift */,
 				4AA6091696B3EDFFA6651202 /* FilmEdgeComposer.swift */,
-				E4C51A04CD76F86FBE204F87 /* HDRFusion.swift */,
 				2C58D49C9C785D4F25D34D86 /* LookSettings.swift */,
 				4D3E758967BA45BFEDC9EDA8 /* LUTRenderer.swift */,
 				3E989497AB3A3705982A0D89 /* LUTShaders.metal */,
@@ -842,7 +838,6 @@
 				246EDAF4E88AD9DC89A52ECE /* ColorSpaceSetting.swift in Sources */,
 				A703725F80BCDFCD054A612C /* CPUColorLUT.swift in Sources */,
 				C4EAC38E918D18E4D4E48CD0 /* FilmEdgeComposer.swift in Sources */,
-				7CF2B2B839A51F98BB0A92BB /* HDRFusion.swift in Sources */,
 				C116F088CDC391779AE8D4AC /* LookSettings.swift in Sources */,
 				D19544FF6CA0BF740DA4F7D1 /* LUTRenderer.swift in Sources */,
 				485E53025417BFC183C8E74A /* PhotoExporter.swift in Sources */,
@@ -965,7 +960,6 @@
 				154673D413CA27BEEA11F6BF /* CPUColorLUT.swift in Sources */,
 				6881D4C55EA97111E140CC89 /* ColorSpaceSetting.swift in Sources */,
 				4103F8093094B1E67ED9EF21 /* FilmEdgeComposer.swift in Sources */,
-				F9F9D9C5F1B5BE61EE0369BF /* HDRFusion.swift in Sources */,
 				5540BCC48BD559F081772EC1 /* LUTRenderer.swift in Sources */,
 				40137EA375CDF0BF4F981E35 /* LUTShaders.metal in Sources */,
 				7AFBA1EC4628EE20B5AF3F37 /* PhotoExporter.swift in Sources */,
@@ -1061,7 +1055,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 50;
+				CURRENT_PROJECT_VERSION = 51;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -1078,7 +1072,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.39;
+				MARKETING_VERSION = 1.0.40;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -1104,7 +1098,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++17";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 50;
+				CURRENT_PROJECT_VERSION = 51;
 				ENABLE_PREVIEWS = YES;
 				GCC_PREPROCESSOR_DEFINITIONS = (
 					"$(inherited)",
@@ -1121,7 +1115,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.39;
+				MARKETING_VERSION = 1.0.40;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -1145,7 +1139,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 50;
+				CURRENT_PROJECT_VERSION = 51;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LumaFilmCapture/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "LumaFilm 拍摄";
@@ -1156,7 +1150,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.39;
+				MARKETING_VERSION = 1.0.40;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app.capture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -1177,7 +1171,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 50;
+				CURRENT_PROJECT_VERSION = 51;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = LumaFilmCapture/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "LumaFilm 拍摄";
@@ -1188,7 +1182,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.39;
+				MARKETING_VERSION = 1.0.40;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumafilm.app.capture;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;

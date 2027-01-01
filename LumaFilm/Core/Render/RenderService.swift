@@ -208,22 +208,6 @@ final class RenderService {
         return CIContext(options: options)
     }()
 
-    /// Dedicated linear-light context for `HDRFusion`, whose fuse kernel is
-    /// written against linear scene radiance (`-2 EV × 4`, `+2 EV × 0.25`).
-    private let hdrContext: CIContext = {
-        var options: [CIContextOption: Any] = [:]
-        if let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) {
-            options[.workingColorSpace] = linear
-        }
-        if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) {
-            options[.outputColorSpace] = sRGB
-        }
-        if let device = MTLCreateSystemDefaultDevice() {
-            return CIContext(mtlDevice: device, options: options)
-        }
-        return CIContext(options: options)
-    }()
-
     // MARK: - Synchronous rendering (call from a background queue)
 
     func renderPreviewImage(
@@ -299,33 +283,6 @@ final class RenderService {
             queue.async {
                 let photo = self.renderPhoto(source, settings: settings, cubes: cubes, maxDimension: maxDimension)
                 continuation.resume(returning: photo)
-            }
-        }
-    }
-
-    /// Fuses a three-frame exposure bracket (-2 / 0 / +2 EV) into one HDR
-    /// image. Decoding, registration and the fuse kernel run on the render
-    /// queue so the shutter stays responsive.
-    func fuseHDR(_ frames: [Data]) async -> HDRFusionResult? {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                // Fuse in extended linear light (the kernel's domain), then
-                // encode the result to sRGB so it enters the gamma-encoded
-                // sRGB working space of the main pipeline as display-referred
-                // pixels (tagged sRGB via the CGImage).
-                guard let result = HDRFusion.fuse(frames, context: self.hdrContext) else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                let extent = result.image.extent.integral
-                let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? ColorSpaceResolver.workingSpace
-                guard extent.width >= 1, extent.height >= 1,
-                      let cg = self.hdrContext.createCGImage(result.image, from: extent, format: .RGBA8, colorSpace: sRGB) else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                let encoded = HDRFusionResult(image: CIImage(cgImage: cg), baseFrameIndex: result.baseFrameIndex)
-                continuation.resume(returning: encoded)
             }
         }
     }

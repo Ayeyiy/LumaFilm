@@ -32,7 +32,6 @@ enum RollArchive {
         let createdAt: Date
         let savedOriginal: Bool
         let usedRAW: Bool
-        let usedHDR: Bool
         /// Local identifier of the film render asset saved in Photos. `nil` for
         /// legacy sandbox-file entries from earlier builds.
         let assetIdentifier: String?

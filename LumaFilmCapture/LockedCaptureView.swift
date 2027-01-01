@@ -6,7 +6,7 @@ import UIKit
 /// Lock-screen capture experience: the device stays locked and the extension
 /// shoots straight into Photos with the app's film look.
 ///
-/// It reuses the app's `CameraModel` (capture session, ProRAW / HDR brackets,
+/// It reuses the app's `CameraModel` (capture session, ProRAW captures,
 /// film-edge compose, Photos save) and the same `PreviewFrameStore` /
 /// `MetalPreviewView` / `RenderPipeline` previewer, so a locked capture is
 /// pixel-for-pixel the same film render as one taken in the app. The look and
@@ -385,7 +385,6 @@ struct LockedCaptureView: View {
             toolCircle(
                 systemName: flashSymbol,
                 active: camera.flashSetting == .on,
-                disabled: preferences.hdrEnabled,
                 label: L("闪光灯", "Flash")
             ) {
                 camera.cycleFlash()
@@ -894,7 +893,7 @@ struct LockedCaptureView: View {
     // MARK: - Capture
 
     /// Same path as the app's on-screen shutter: one `CaptureRequest` with the
-    /// current film look, output format, ProRAW / HDR choice and film-edge
+    /// current film look, output format, ProRAW choice and film-edge
     /// settings, then `CameraModel` exposes, develops and saves to Photos.
     private func capture() {
         guard camera.status == .running, !camera.isCapturing else { return }
@@ -904,12 +903,9 @@ struct LockedCaptureView: View {
             cubes: LUTLibrary.shared.resolve(settings),
             outputFormat: format,
             outputQuality: format == .heic ? 0.98 : 1.0,
-            preferRAW: preferences.preferRAW && !preferences.hdrEnabled,
-            targetMegapixels: preferences.hdrEnabled
-                ? CameraModel.hdrMegapixels
-                : (preferences.preferRAW ? preferences.rawMegapixels : preferences.standardMegapixels),
+            preferRAW: preferences.preferRAW,
+            targetMegapixels: preferences.preferRAW ? preferences.rawMegapixels : preferences.standardMegapixels,
             keepOriginal: preferences.keepOriginal,
-            useHDR: preferences.hdrEnabled,
             filmEdge: currentFilmEdge()
         )
         if preferences.filmEdgeEnabled {

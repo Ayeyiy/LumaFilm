@@ -49,12 +49,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         case running
     }
 
-    /// Output resolution (MP) of an in-app HDR bracket: the photo output's
-    /// bracketed capture defaults to the smallest max-photo-dimensions bucket
-    /// (12 MP / 4032×3024 on iPhone Pro sensors), and the fused result keeps
-    /// that size.
-    static let hdrMegapixels = 12
-
     enum FlashSetting: String, CaseIterable {
         case auto, on, off
 
@@ -97,7 +91,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         var reviewURL: URL?
         var savedOriginal = false
         var usedRAW = false
-        var usedHDR = false
 
         init(id: UUID, createdAt: Date = Date()) {
             self.id = id
@@ -1427,13 +1420,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         Haptics.selection()
     }
 
-    /// Forces a flash mode without cycling. Used when HDR is switched on, since
-    /// bracketed capture does not support flash.
-    func setFlash(_ setting: FlashSetting) {
-        guard setting != flashSetting else { return }
-        publish { self.flashSetting = setting }
-    }
-
     /// Maps the viewfinder flash choice onto a capture request. ProRAW honours
     /// the flash as well (the pipeline fuses the flash-lit frame into the DNG),
     /// so RAW and standard requests share the same mapping. `flashMode` is only
@@ -1487,10 +1473,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
             let photoSettings: AVCapturePhotoSettings
             let spec = self.captureSpec()
-            if request.useHDR {
-                self.captureHDRBracket(request)
-                return
-            }
             var capturesRAW = false
             if request.preferRAW, let rawFormat = self.proRAWFormat() {
                 capturesRAW = true
@@ -1615,64 +1597,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
     }
 
-    /// Captures the in-app HDR bracket. Runs on `sessionQueue`.
-    ///
-    /// `AVCapturePhotoBracketSettings` only supports the high-resolution flag
-    /// and preview format from its superclass: flash, auto-stabilisation and
-    /// quality prioritisation are not allowed and raise if set, so the bracket
-    /// is created with the default flash-off / balanced settings. Output is the
-    /// processed (HEVC / JPEG) 12 MP bucket; RAW + HDR is not supported.
-    private func captureHDRBracket(_ request: CaptureRequest) {
-        let biases = HDRFusion.bracketBiases
-        guard photoOutput.maxBracketedCapturePhotoCount >= biases.count else {
-            publish {
-                self.isCapturing = false
-                self.errorMessage = CaptureError.hdrUnsupported.localizedDescription
-            }
-            return
-        }
-        let exposureSettings: [AVCaptureBracketedStillImageSettings] = biases.map {
-            AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
-        }
-        let codec: AVVideoCodecType = photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
-        let bracketSettings = AVCapturePhotoBracketSettings(
-            rawPixelFormatType: 0,
-            processedFormat: [AVVideoCodecKey: codec],
-            bracketedSettings: exposureSettings
-        )
-        bracketSettings.isLensStabilizationEnabled = photoOutput.isLensStabilizationDuringBracketedCaptureSupported
-
-        let settingsID = bracketSettings.uniqueID
-        let processor = BracketCaptureProcessor(expectedCount: biases.count) { [weak self] result in
-            guard let self else { return }
-            self.sessionQueue.async {
-                self.processors.removeValue(forKey: settingsID)
-            }
-            switch result {
-            case .success(let frames):
-                // Same split as a single capture: shutter free, roll entry
-                // added, fuse in the background.
-                let rollID = UUID()
-                self.publish {
-                    self.isCapturing = false
-                    self.roll.insert(RollItem(id: rollID), at: 0)
-                }
-                self.developBracketCapture(frames: frames, request: request, rollID: rollID)
-            case .failure(let error):
-                self.publish {
-                    self.isCapturing = false
-                    self.errorMessage = L("HDR 拍摄失败：\(error.localizedDescription)",
-                                          "HDR capture failed: \(error.localizedDescription)")
-                }
-            }
-        }
-        processors[settingsID] = processor
-        // HDR brackets are processed (HEIC / JPEG) photos, which always use the
-        // legacy compensated orientation and therefore the 90° EXIF rotation.
-        preparePhotoConnection(forRaw: false)
-        photoOutput.capturePhoto(with: bracketSettings, delegate: processor)
-    }
-
     /// Queues one development job behind the previous one and returns at once.
     ///
     /// Development is the slow half of a shot (48 MP ProRAW decode, full-size
@@ -1724,7 +1648,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 }
                 roll[index].savedOriginal = developed.savedOriginal
                 roll[index].usedRAW = developed.usedRAW
-                roll[index].usedHDR = developed.usedHDR
             } else {
                 // Entry was pruned while developing (only possible when the
                 // roll cap was exceeded): re-insert the finished render.
@@ -1734,7 +1657,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 item.reviewImage = developed.assetIdentifier == nil ? developed.review : nil
                 item.savedOriginal = developed.savedOriginal
                 item.usedRAW = developed.usedRAW
-                item.usedHDR = developed.usedHDR
                 roll.insert(item, at: 0)
             }
             persistRoll()
@@ -1750,21 +1672,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         enqueueDevelop(id: rollID) {
             await CaptureProcessor.develop(
                 capture: capture,
-                settings: request.settings,
-                cubes: request.cubes,
-                exportFormat: request.outputFormat,
-                quality: request.outputQuality,
-                keepOriginal: request.keepOriginal,
-                rollID: rollID,
-                filmEdge: request.filmEdge
-            )
-        }
-    }
-
-    private func developBracketCapture(frames: [Data], request: CaptureRequest, rollID: UUID) {
-        enqueueDevelop(id: rollID) {
-            await CaptureProcessor.developBracket(
-                frames: frames,
                 settings: request.settings,
                 cubes: request.cubes,
                 exportFormat: request.outputFormat,
@@ -1819,7 +1726,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 item.assetIdentifier = assetID
                 item.savedOriginal = entry.savedOriginal
                 item.usedRAW = entry.usedRAW
-                item.usedHDR = entry.usedHDR
                 return item
             }
             // Legacy entry: sandbox file written by builds ≤ v1.0.30.
@@ -1835,7 +1741,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
             item.reviewURL = fileURL
             item.savedOriginal = entry.savedOriginal
             item.usedRAW = entry.usedRAW
-            item.usedHDR = entry.usedHDR
             return item
         }
         roll = loaded.sorted { $0.createdAt > $1.createdAt }
@@ -1862,7 +1767,6 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 createdAt: $0.createdAt,
                 savedOriginal: $0.savedOriginal,
                 usedRAW: $0.usedRAW,
-                usedHDR: $0.usedHDR,
                 assetIdentifier: $0.assetIdentifier
             )
         }
