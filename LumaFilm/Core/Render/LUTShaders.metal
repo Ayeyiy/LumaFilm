@@ -20,16 +20,17 @@ vertex LUTVertexOut lumaLUTVertex(uint vid [[vertex_id]]) {
 // viewfinder runs the same optics on the CPU (`CPULens` in CPUColorLUT.swift).
 //
 // Two passes, mirroring CPULens:
-//   pass 1 `lumaLensFragment`  : barrel distortion, lateral CA, field-curvature
-//                                corner softness -> smooth intermediate
-//   pass 2 `lumaSwirlFragment` : highlight swirl bokeh (arc smear of the
-//                                bright points, growing toward the corners
-//                                with comet-like weights), natural vignetting
-//                                and veiling glare.
+//   pass 1 `lumaLensFragment`  : barrel distortion + lateral CA -> sharp
+//                                texture, then a mip chain is generated
+//   pass 2 `lumaSwirlFragment` : field-curvature softness by sampling the mip
+//                                level matching the local blur radius
+//                                (smooth discs, no tap patterns), highlight
+//                                swirl bokeh, vignetting and veiling glare.
 // Parameters:
 //   p0 = (distortion, lateral CA, edge softness, vignette)
 //   p1 = (veiling glare, texelW, texelH, aspect)
 //   p2 = (swirl, hasSubjectMask, 0, 0)
+//   p3 = (maxLod, 0, 0, 0)
 fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
                                  texture2d<float> source [[texture(0)]],
                                  constant float4 &p0 [[buffer(0)]],
@@ -38,7 +39,6 @@ fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
     float2 uv = vertexIn.uv;
     float2 c = uv - 0.5;
     float aspect = p1.w;
-    // Normalised radius: 0 at the centre, 1 at the corners.
     float2 ca = float2(c.x * aspect, c.y);
     float r2 = clamp(dot(ca, ca) / (0.25 * (aspect * aspect + 1.0)), 0.0, 1.0);
 
@@ -46,39 +46,28 @@ fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
     float k = p0.x;
     float2 base = c / (1.0 + k * r2);
 
+    // Lateral chromatic aberration: R / B sample further out / closer in.
     float chroma = p0.y;
     float2 uvG = 0.5 + base;
     float2 uvR = 0.5 + base * (1.0 + chroma * r2);
     float2 uvB = 0.5 + base * (1.0 - chroma * r2);
-
-    float3 centre = float3(source.sample(lin, uvR).r,
-                           source.sample(lin, uvG).g,
-                           source.sample(lin, uvB).b);
-
-    // Field curvature: corner softness grows with r^2; a small 12-tap disc
-    // blur is blended in proportionally once the radius is visible.
-    float soft = p0.z * r2 * float(min(1.0 / p1.y, 1.0 / p1.z));
-    float3 rgb = centre;
-    if (soft > 0.35) {
-        float2 texel = float2(p1.y, p1.z);
-        float3 sum = float3(0.0);
-        for (int i = 0; i < 12; i++) {
-            float a = float(i) * 2.39996323;
-            float t = sqrt((float(i) + 0.5) / 12.0);
-            float2 off = float2(cos(a), sin(a)) * t * soft * texel;
-            sum.r += source.sample(lin, uvR + off).r;
-            sum.g += source.sample(lin, uvG + off).g;
-            sum.b += source.sample(lin, uvB + off).b;
-        }
-        float blend = clamp(soft, 0.0, 1.0);
-        rgb = mix(centre, sum / 12.0, blend);
-    }
+    float3 rgb = float3(source.sample(lin, uvR).r,
+                        source.sample(lin, uvG).g,
+                        source.sample(lin, uvB).b);
     return float4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 
-// Pass 2: highlight swirl bokeh + vignetting + veiling glare.
-// Real Helios swirl turns bright out-of-focus points (speculars, gaps of
-// light, string lights) into comet-like arcs rotating around the optical
+// Pass 2: mip-based field-curvature softness + highlight swirl bokeh +
+// vignetting + veiling glare.
+//
+// Softness: the local blur radius grows with r^2 (`soft = edgeSoftness * r^2
+// * min(W, H)` pixels). Sampling the generated mip chain at
+// `lod = log2(max(1, 2 * soft))` gives a smooth blur of that radius — a mip
+// pyramid has none of the ghost-lattice artefacts a sparse tap disc leaves on
+// point lights.
+//
+// Swirl: real Helios swirl turns bright out-of-focus points (speculars, gaps
+// of light, string lights) into comet-like arcs rotating around the optical
 // axis; mid/dark scene content keeps its structure. So only highlights take
 // the arc smear: luminance weight = smoothstep(0.52, 0.86, luma), mask weight
 // *= (1 - subjectMask), sweep in pixels = swirl * r^2 * min(W, H), 12 taps
@@ -90,15 +79,24 @@ fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
                                   texture2d<float> guardMask [[texture(1)]],
                                   constant float4 &p0 [[buffer(0)]],
                                   constant float4 &p1 [[buffer(1)]],
-                                  constant float4 &p2 [[buffer(2)]]) {
-    constexpr sampler lin(filter::linear, address::clamp_to_edge);
+                                  constant float4 &p2 [[buffer(2)]],
+                                  constant float4 &p3 [[buffer(3)]]) {
+    constexpr sampler lin(filter::linear, mip_filter::linear, address::clamp_to_edge);
     float2 uv = vertexIn.uv;
     float2 c = uv - 0.5;
     float aspect = p1.w;
     float2 ca = float2(c.x * aspect, c.y);
     float r2 = clamp(dot(ca, ca) / (0.25 * (aspect * aspect + 1.0)), 0.0, 1.0);
 
-    float3 base = source.sample(lin, uv).rgb;
+    float w = 1.0 / p1.y;
+    float h = 1.0 / p1.z;
+    float minDim = min(w, h);
+
+    // Field-curvature softness via the mip chain: blur radius grows with r^2.
+    float soft = p0.z * r2 * minDim;
+    float lod = min(log2(max(1.0, 2.0 * soft)), p3.x);
+    float3 base = source.sample(lin, uv, level(lod)).rgb;
+
     float luma = dot(base, float3(0.2126, 0.7152, 0.0722));
     float weight = smoothstep(0.52, 0.86, luma);
     float swirl = p2.x;
@@ -108,9 +106,6 @@ fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
             weight *= 1.0 - clamp(guardMask.sample(lin, uv).r, 0.0, 1.0);
         }
         if (weight > 0.002) {
-            float w = 1.0 / p1.y;
-            float h = 1.0 / p1.z;
-            float minDim = min(w, h);
             float2 cp = float2(c.x * w, c.y * h);
             float rpx = length(cp);
             float sweep = (swirl * r2 * minDim) / max(rpx, 1.0);
@@ -125,7 +120,7 @@ fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
                 float2 rp = float2(cp.x * cs - cp.y * sn, cp.x * sn + cp.y * cs);
                 float2 ruv = float2(rp.x / w + 0.5, rp.y / h + 0.5);
                 float wt = exp(-0.6 * s);
-                sum += source.sample(lin, ruv).rgb * wt;
+                sum += source.sample(lin, ruv, level(lod)).rgb * wt;
                 wsum += wt;
             }
             float3 arc = clamp((sum / wsum) * 1.9, 0.0, 1.0);

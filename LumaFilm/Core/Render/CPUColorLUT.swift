@@ -213,23 +213,30 @@ enum CPUColorLUT {
 /// CPU implementation of the vintage-lens optical pass (`lumaLensFragment` +
 /// `lumaSwirlFragment`).
 ///
-/// Two staged passes over the sRGB-encoded bytes, mirroring the two Metal
-/// shaders:
+/// Mirrors the two Metal shaders on sRGB-encoded bytes:
 ///
-///   1. optics : barrel distortion, lateral chromatic aberration, field-
-///               curvature corner softness (12-tap golden-angle disc, same
-///               tap layout as the shader) → scratch buffer
-///   2. swirl  : highlight swirl bokeh — bright points (luminance above
-///               smoothstep 0.52…0.86) are averaged over 9 taps rotated
-///               around the optical axis along an arc whose sweep grows with
-///               r^2, with comet-like decaying weights (head 1 → tail
-///               e^-0.6) and a 1.9x boost so the streak stays bright; the
-///               subject mask shrinks the mix weight (people stay sharp) —
-///               then natural vignetting and veiling glare → destination
+///   1. warp + lateral CA → sharp buffer, then a box mip chain (1/2, 1/4, …)
+///   2. per pixel: field-curvature softness by sampling the mip chain at the
+///      level matching the local blur radius (`lod = log2(max(1, 2*soft))`),
+///      highlight swirl bokeh (bright points averaged over 9 taps along a
+///      rotating arc with comet-like decaying weights and a 1.9x boost, mixed
+///      in by luminance weight × (1 - subjectMask)), natural vignetting and
+///      veiling glare
+///
+/// The mip chain replaces the old sparse-tap disc: a 12-tap golden-angle disc
+/// left visible rosette / lattice ghosts on night point lights (the v1.0.53
+/// "fabric weave" artefacts in stills), while a mip pyramid blurs smoothly.
 ///
 /// Used by the live viewfinder (the preview path runs no custom Metal at all)
 /// and as the fallback for stills when the GPU pass fails its self-check.
 enum CPULens {
+
+    /// Number of mip levels the blur chain needs for `softRadius` pixels.
+    /// Mirrored by `LensRenderer` when sizing the GPU mip texture.
+    static func mipLevelCount(softRadius: Float) -> Int {
+        let needed = Int(log2(Double(max(2.0, 2.0 * softRadius)))) + 2
+        return max(2, min(8, needed))
+    }
 
     /// Applies `profile` to the RGBA8 sRGB bytes in `source`, writing RGBA8
     /// sRGB bytes to `destination` (alpha is passed through). The two buffers
@@ -250,7 +257,6 @@ enum CPULens {
         let w = Float(width)
         let h = Float(height)
         let rowBytes = width * 4
-        let total = rowBytes * height
         // Same parameter normalisation as the Metal shaders.
         let aspect = w / h
         let radiusNorm = 1.0 / (0.25 * (aspect * aspect + 1.0))
@@ -265,14 +271,31 @@ enum CPULens {
         let minDim = min(w, h)
         let bandCount = min(height, max(1, ProcessInfo.processInfo.activeProcessorCount * 2))
 
-        // Stage 1 → scratch: lens-warped + softened (pre swirl/vignette/glare).
-        let scratch = UnsafeMutablePointer<UInt8>.allocate(capacity: total)
-        defer { scratch.deallocate() }
-        let scratchInput: UnsafePointer<UInt8> = UnsafePointer(scratch)
+        // Mip chain: level 0 = sharp warped/CA image, each next level halves.
+        // Cap to the levels a texture of this size could hold (same clamp as
+        // LensRenderer) so CPU and GPU chains always agree.
+        let maxByDim = Int(log2(Double(max(2, min(width, height))))) + 1
+        let levelCount = max(2, min(mipLevelCount(softRadius: softRadius), maxByDim))
+        var levelPtrs: [UnsafeMutablePointer<UInt8>] = []
+        var levelW: [Int] = []
+        var levelH: [Int] = []
+        for k in 0..<levelCount {
+            let lw = max(1, (width + (1 << k) - 1) >> k)
+            let lh = max(1, (height + (1 << k) - 1) >> k)
+            let pointer = UnsafeMutablePointer<UInt8>.allocate(capacity: lw * lh * 4)
+            levelPtrs.append(pointer)
+            levelW.append(lw)
+            levelH.append(lh)
+        }
+        defer {
+            for pointer in levelPtrs { pointer.deallocate() }
+        }
 
+        // Stage 1: barrel distortion + lateral CA → mip level 0.
         DispatchQueue.concurrentPerform(iterations: bandCount) { band in
             let yStart = band * height / bandCount
             let yEnd = (band + 1) * height / bandCount
+            let dst = levelPtrs[0]
 
             func bilinearChannel(_ u: Float, _ v: Float, _ channel: Int) -> Float {
                 let cu = u < 0 ? 0 : (u > 1 ? 1 : u)
@@ -300,35 +323,6 @@ enum CPULens {
                 return (top + (bottom - top) * ty) * (1.0 / 255.0)
             }
 
-            func bilinearRGB(_ u: Float, _ v: Float) -> (r: Float, g: Float, b: Float) {
-                let cu = u < 0 ? 0 : (u > 1 ? 1 : u)
-                let cv = v < 0 ? 0 : (v > 1 ? 1 : v)
-                let fx = cu * w - 0.5
-                let fy = cv * h - 0.5
-                let x0 = Int(fx.rounded(.down))
-                let y0 = Int(fy.rounded(.down))
-                let tx = fx - Float(x0)
-                let ty = fy - Float(y0)
-                let xa = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0)
-                let xb = x0 + 1 < 0 ? 0 : (x0 + 1 >= width ? width - 1 : x0 + 1)
-                let ya = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0)
-                let yb = y0 + 1 < 0 ? 0 : (y0 + 1 >= height ? height - 1 : y0 + 1)
-                let i00 = ya * rowBytes + xa * 4
-                let i10 = ya * rowBytes + xb * 4
-                let i01 = yb * rowBytes + xa * 4
-                let i11 = yb * rowBytes + xb * 4
-                func channel(_ offset: Int) -> Float {
-                    let p00 = Float(source[i00 + offset])
-                    let p10 = Float(source[i10 + offset])
-                    let p01 = Float(source[i01 + offset])
-                    let p11 = Float(source[i11 + offset])
-                    let top = p00 + (p10 - p00) * tx
-                    let bottom = p01 + (p11 - p01) * tx
-                    return (top + (bottom - top) * ty) * (1.0 / 255.0)
-                }
-                return (channel(0), channel(1), channel(2))
-            }
-
             for y in yStart..<yEnd {
                 let v = (Float(y) + 0.5) / h - 0.5
                 let row = y * rowBytes
@@ -338,90 +332,103 @@ enum CPULens {
                     var r2 = (cx * cx + v * v) * radiusNorm
                     if r2 < 0 { r2 = 0 }
                     if r2 > 1 { r2 = 1 }
-
-                    // Barrel distortion: sample slightly towards the centre.
                     let inv = 1.0 / (1.0 + distortion * r2)
                     let bx = u * inv
                     let by = v * inv
-
-                    // Lateral chromatic aberration: R / B sample further out /
-                    // closer in than G along the radius.
                     let chromaScale = chroma * r2
-                    var rr = bilinearChannel(0.5 + bx * (1.0 + chromaScale), 0.5 + by * (1.0 + chromaScale), 0)
-                    var gg = bilinearChannel(0.5 + bx, 0.5 + by, 1)
-                    var bb = bilinearChannel(0.5 + bx * (1.0 - chromaScale), 0.5 + by * (1.0 - chromaScale), 2)
-
-                    // Field curvature: corner softness grows with r^2; 12 taps
-                    // on the golden-angle disc (same layout as the shader) so
-                    // point lights blur into smooth discs, not ghost copies.
-                    let soft = softRadius * r2
-                    if soft > 0.35 {
-                        let blend = soft > 1 ? 1 : soft
-                        let uG = 0.5 + bx
-                        let vG = 0.5 + by
-                        var ar: Float = 0
-                        var ag: Float = 0
-                        var ab: Float = 0
-                        for k in 0..<12 {
-                            let ang = Float(k) * 2.39996323
-                            let t = ((Float(k) + 0.5) / 12.0).squareRoot()
-                            let du = cos(ang) * t * soft / w
-                            let dv = sin(ang) * t * soft / h
-                            let sample = bilinearRGB(uG + du, vG + dv)
-                            ar += sample.r
-                            ag += sample.g
-                            ab += sample.b
-                        }
-                        ar *= (1.0 / 12.0)
-                        ag *= (1.0 / 12.0)
-                        ab *= (1.0 / 12.0)
-                        rr += (ar - rr) * blend
-                        gg += (ag - gg) * blend
-                        bb += (ab - bb) * blend
-                    }
-
+                    let rr = bilinearChannel(0.5 + bx * (1.0 + chromaScale), 0.5 + by * (1.0 + chromaScale), 0)
+                    let gg = bilinearChannel(0.5 + bx, 0.5 + by, 1)
+                    let bb = bilinearChannel(0.5 + bx * (1.0 - chromaScale), 0.5 + by * (1.0 - chromaScale), 2)
                     let o = row + x * 4
-                    scratch[o] = CPULens.clampByte(rr)
-                    scratch[o + 1] = CPULens.clampByte(gg)
-                    scratch[o + 2] = CPULens.clampByte(bb)
-                    scratch[o + 3] = 255
+                    dst[o] = CPULens.clampByte(rr)
+                    dst[o + 1] = CPULens.clampByte(gg)
+                    dst[o + 2] = CPULens.clampByte(bb)
+                    dst[o + 3] = 255
                 }
             }
         }
 
-        // Stage 2: highlight swirl bokeh (reads the softened scratch buffer)
-        // → vignette → veiling glare.
+        // Stage 1b: box-mip downsample (2×2 average) for levels 1…n.
+        for k in 1..<levelCount {
+            let prevW = levelW[k - 1]
+            let prevH = levelH[k - 1]
+            let curW = levelW[k]
+            let curH = levelH[k]
+            let src = levelPtrs[k - 1]
+            let dst = levelPtrs[k]
+            DispatchQueue.concurrentPerform(iterations: bandCount) { band in
+                let yStart = band * curH / bandCount
+                let yEnd = (band + 1) * curH / bandCount
+                for y in yStart..<yEnd {
+                    let sy0 = min(prevH - 1, y * 2)
+                    let sy1 = min(prevH - 1, y * 2 + 1)
+                    for x in 0..<curW {
+                        let sx0 = min(prevW - 1, x * 2)
+                        let sx1 = min(prevW - 1, x * 2 + 1)
+                        let i00 = (sy0 * prevW + sx0) * 4
+                        let i10 = (sy0 * prevW + sx1) * 4
+                        let i01 = (sy1 * prevW + sx0) * 4
+                        let i11 = (sy1 * prevW + sx1) * 4
+                        let o = (y * curW + x) * 4
+                        dst[o] = UInt8((Int(src[i00]) + Int(src[i10]) + Int(src[i01]) + Int(src[i11]) + 2) >> 2)
+                        dst[o + 1] = UInt8((Int(src[i00 + 1]) + Int(src[i10 + 1]) + Int(src[i01 + 1]) + Int(src[i11 + 1]) + 2) >> 2)
+                        dst[o + 2] = UInt8((Int(src[i00 + 2]) + Int(src[i10 + 2]) + Int(src[i01 + 2]) + Int(src[i11 + 2]) + 2) >> 2)
+                        dst[o + 3] = 255
+                    }
+                }
+            }
+        }
+
+        // Stage 2: mip-based softness + highlight swirl → vignette → glare.
+        let maxLod = Float(levelCount - 1)
         DispatchQueue.concurrentPerform(iterations: bandCount) { band in
             let yStart = band * height / bandCount
             let yEnd = (band + 1) * height / bandCount
 
-            func bilinearSoft(_ u: Float, _ v: Float) -> (r: Float, g: Float, b: Float) {
+            func bilinearLevel(_ k: Int, _ u: Float, _ v: Float) -> (r: Float, g: Float, b: Float) {
+                let lw = levelW[k]
+                let lh = levelH[k]
+                let pointer = levelPtrs[k]
+                let lRow = lw * 4
                 let cu = u < 0 ? 0 : (u > 1 ? 1 : u)
                 let cv = v < 0 ? 0 : (v > 1 ? 1 : v)
-                let fx = cu * w - 0.5
-                let fy = cv * h - 0.5
+                let fx = cu * Float(lw) - 0.5
+                let fy = cv * Float(lh) - 0.5
                 let x0 = Int(fx.rounded(.down))
                 let y0 = Int(fy.rounded(.down))
                 let tx = fx - Float(x0)
                 let ty = fy - Float(y0)
-                let xa = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0)
-                let xb = x0 + 1 < 0 ? 0 : (x0 + 1 >= width ? width - 1 : x0 + 1)
-                let ya = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0)
-                let yb = y0 + 1 < 0 ? 0 : (y0 + 1 >= height ? height - 1 : y0 + 1)
-                let i00 = ya * rowBytes + xa * 4
-                let i10 = ya * rowBytes + xb * 4
-                let i01 = yb * rowBytes + xa * 4
-                let i11 = yb * rowBytes + xb * 4
+                let xa = x0 < 0 ? 0 : (x0 >= lw ? lw - 1 : x0)
+                let xb = x0 + 1 < 0 ? 0 : (x0 + 1 >= lw ? lw - 1 : x0 + 1)
+                let ya = y0 < 0 ? 0 : (y0 >= lh ? lh - 1 : y0)
+                let yb = y0 + 1 < 0 ? 0 : (y0 + 1 >= lh ? lh - 1 : y0 + 1)
+                let i00 = ya * lRow + xa * 4
+                let i10 = ya * lRow + xb * 4
+                let i01 = yb * lRow + xa * 4
+                let i11 = yb * lRow + xb * 4
                 func channel(_ offset: Int) -> Float {
-                    let p00 = Float(scratchInput[i00 + offset])
-                    let p10 = Float(scratchInput[i10 + offset])
-                    let p01 = Float(scratchInput[i01 + offset])
-                    let p11 = Float(scratchInput[i11 + offset])
+                    let p00 = Float(pointer[i00 + offset])
+                    let p10 = Float(pointer[i10 + offset])
+                    let p01 = Float(pointer[i01 + offset])
+                    let p11 = Float(pointer[i11 + offset])
                     let top = p00 + (p10 - p00) * tx
                     let bottom = p01 + (p11 - p01) * tx
                     return (top + (bottom - top) * ty) * (1.0 / 255.0)
                 }
                 return (channel(0), channel(1), channel(2))
+            }
+
+            func sampleSoft(_ u: Float, _ v: Float, _ lod: Float) -> (r: Float, g: Float, b: Float) {
+                let clamped = lod < 0 ? 0 : (lod > maxLod ? maxLod : lod)
+                let l0 = Int(clamped.rounded(.down))
+                let l1 = l0 + 1 < levelCount ? l0 + 1 : levelCount - 1
+                let t = clamped - Float(l0)
+                let s0 = bilinearLevel(l0, u, v)
+                if t < 0.001 || l0 == l1 { return s0 }
+                let s1 = bilinearLevel(l1, u, v)
+                return (s0.r + (s1.r - s0.r) * t,
+                        s0.g + (s1.g - s0.g) * t,
+                        s0.b + (s1.b - s0.b) * t)
             }
 
             for y in yStart..<yEnd {
@@ -436,18 +443,20 @@ enum CPULens {
                     if r2 < 0 { r2 = 0 }
                     if r2 > 1 { r2 = 1 }
 
-                    let o = row + x * 4
-                    let baseR = Float(scratchInput[o]) * (1.0 / 255.0)
-                    let baseG = Float(scratchInput[o + 1]) * (1.0 / 255.0)
-                    let baseB = Float(scratchInput[o + 2]) * (1.0 / 255.0)
+                    // Field-curvature softness: sample the mip chain at the
+                    // level matching the local blur radius (smooth discs).
+                    let soft = softRadius * r2
+                    let lodRaw = Float(log2(Double(max(1.0, 2.0 * soft))))
+                    let lod = lodRaw < 0 ? 0 : (lodRaw > maxLod ? maxLod : lodRaw)
+                    let base = sampleSoft(u + 0.5, v + 0.5, lod)
 
                     // Swirl only reshapes highlights (speculars, gaps of
                     // light): mid/dark scene content keeps its structure.
-                    let luma = 0.2126 * baseR + 0.7152 * baseG + 0.0722 * baseB
+                    let luma = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b
                     var weight = CPULens.smoothstep(0.52, 0.86, luma)
-                    var rr = baseR
-                    var gg = baseG
-                    var bb = baseB
+                    var rr = base.r
+                    var gg = base.g
+                    var bb = base.b
                     if swirl > 0.002 && weight > 0.002 {
                         if let swirlGuard {
                             let g = SubjectMaskEstimator.sample(swirlGuard, u: u + 0.5, v: v + 0.5)
@@ -464,8 +473,8 @@ enum CPULens {
                             var sb: Float = 0
                             var sw: Float = 0
                             // 9 taps from the head (weight 1) to the tail
-                            // (weight e^-0.6): dense enough on the softened
-                            // stage-1 buffer to read as one continuous streak.
+                            // (weight e^-0.6): dense enough on the mip-blurred
+                            // buffer to read as one continuous streak.
                             for k in 0..<9 {
                                 let s = Float(k) / 8.0
                                 let a = sweep * s
@@ -473,7 +482,7 @@ enum CPULens {
                                 let sn = sin(a)
                                 let rx = cxp * cs - cyp * sn
                                 let ry = cxp * sn + cyp * cs
-                                let sample = bilinearSoft(rx / w + 0.5, ry / h + 0.5)
+                                let sample = sampleSoft(rx / w + 0.5, ry / h + 0.5, lod)
                                 let wt = exp(-0.6 * s)
                                 sr += sample.r * wt
                                 sg += sample.g * wt
@@ -485,9 +494,9 @@ enum CPULens {
                             let arcR = min(max(sr / sw * 1.9, 0), 1)
                             let arcG = min(max(sg / sw * 1.9, 0), 1)
                             let arcB = min(max(sb / sw * 1.9, 0), 1)
-                            rr = baseR + (arcR - baseR) * weight
-                            gg = baseG + (arcG - baseG) * weight
-                            bb = baseB + (arcB - baseB) * weight
+                            rr = base.r + (arcR - base.r) * weight
+                            gg = base.g + (arcG - base.g) * weight
+                            bb = base.b + (arcB - base.b) * weight
                         }
                     }
 
@@ -508,6 +517,7 @@ enum CPULens {
                     gg = gg * glareGain + glareLift
                     bb = bb * glareGain + glareLift
 
+                    let o = row + x * 4
                     destination[o] = CPULens.clampByte(rr)
                     destination[o + 1] = CPULens.clampByte(gg)
                     destination[o + 2] = CPULens.clampByte(bb)

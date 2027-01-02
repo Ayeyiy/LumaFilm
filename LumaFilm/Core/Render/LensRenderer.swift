@@ -9,8 +9,10 @@ import Metal
 /// and waited on before the result is handed back:
 ///
 ///   pre-lens Core Image graph → sRGB BGRA8 texture
-///   → `lumaLensFragment` (distortion, lateral CA, edge softness) → mid texture
-///   → `lumaSwirlFragment` (rotating swirl bokeh, vignetting, veiling glare)
+///   → `lumaLensFragment` (distortion, lateral CA) → mid texture, then a box
+///     mip chain is generated on it
+///   → `lumaSwirlFragment` (mip-based field-curvature softness, highlight
+///     swirl bokeh, vignetting, veiling glare) → output texture
 ///   → sRGB BGRA8 texture wrapped back as a `CIImage`
 ///
 /// The live viewfinder never calls this: the preview runs the same optics on
@@ -224,7 +226,10 @@ final class LensRenderer {
             translationX: -extent.origin.x,
             y: -extent.origin.y
         ))
-        guard let textures = frameTextures(for: width, height: height, device: device),
+        let softRadius = Float(profile.edgeSoftness) * Float(min(width, height))
+        let maxByDim = Int(log2(Double(max(2, min(width, height))))) + 1
+        let levels = max(2, min(CPULens.mipLevelCount(softRadius: softRadius), maxByDim))
+        guard let textures = frameTextures(for: width, height: height, levels: levels, device: device),
               let buffer = queue.makeCommandBuffer() else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
 
@@ -256,6 +261,7 @@ final class LensRenderer {
         }
         let boundMask = maskTexture ?? zeroMaskTexture(device: device)
         var p2 = SIMD4<Float>(Float(profile.swirl), maskTexture != nil ? 1 : 0, 0, 0)
+        var p3 = SIMD4<Float>(Float(max(0, textures.mid.mipmapLevelCount - 1)), 0, 0, 0)
 
         func encodePass(
             _ state: MTLRenderPipelineState,
@@ -290,14 +296,26 @@ final class LensRenderer {
                     encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 2)
                 }
             }
+            if params >= 4 {
+                withUnsafeBytes(of: &p3) { raw in
+                    encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 3)
+                }
+            }
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
 
-        // Pass 1: distortion / CA / corner softness → mid.
+        // Pass 1: distortion / CA → mid (mip level 0).
         encodePass(pipeline, from: textures.source, to: textures.mid, params: 2, mask: nil)
-        // Pass 2: swirl bokeh + vignetting + veiling glare → output.
-        encodePass(swirlPipeline, from: textures.mid, to: textures.output, params: 3, mask: boundMask)
+        // Build the box mip chain on mid: pass 2 samples it at the LOD that
+        // matches the local field-curvature blur radius (smooth discs instead
+        // of sparse tap ghosts).
+        if textures.mid.mipmapLevelCount > 1, let blit = buffer.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: textures.mid)
+            blit.endEncoding()
+        }
+        // Pass 2: mip softness + highlight swirl bokeh + vignetting + glare.
+        encodePass(swirlPipeline, from: textures.mid, to: textures.output, params: 4, mask: boundMask)
 
         buffer.commit()
         buffer.waitUntilCompleted()
@@ -360,22 +378,24 @@ final class LensRenderer {
     private func frameTextures(
         for width: Int,
         height: Int,
+        levels: Int,
         device: MTLDevice
     ) -> (source: MTLTexture, mid: MTLTexture, output: MTLTexture)? {
-        let key = "\(width)x\(height)"
+        let key = "\(width)x\(height)x\(levels)"
         if let cached = frameTextures[key] { return cached }
-        func make() -> MTLTexture? {
+        func make(mipLevels: Int = 1) -> MTLTexture? {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: .bgra8Unorm,
                 width: width,
                 height: height,
-                mipmapped: false
+                mipmapped: mipLevels > 1
             )
+            descriptor.mipmapLevelCount = mipLevels
             descriptor.usage = [.shaderRead, .renderTarget]
             descriptor.storageMode = .shared
             return device.makeTexture(descriptor: descriptor)
         }
-        guard let source = make(), let mid = make(), let output = make() else { return nil }
+        guard let source = make(), let mid = make(mipLevels: levels), let output = make() else { return nil }
         if frameTextures.count >= 3 { frameTextures.removeAll() }
         frameTextures[key] = (source, mid, output)
         return (source, mid, output)
