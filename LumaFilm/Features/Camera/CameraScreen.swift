@@ -250,12 +250,15 @@ struct CameraScreen: View {
         return camera.rawResolutionOptions.last?.megapixels ?? camera.rawCaptureMegapixels
     }
 
-    /// True while the format panel's ProRAW resolution is 48 MP and the back
-    /// camera is active: the viewfinder then uses the physical main camera
-    /// (which exposes the 48 MP still bucket) instead of the virtual
+    /// True while the selected resolution (ProRAW or standard) is 48 MP and
+    /// the back camera is active: the viewfinder then uses the physical main
+    /// camera (which exposes the 48 MP still bucket) instead of the virtual
     /// multi-camera, so zoom falls back to main-camera digital zoom.
     private var wants48MPMode: Bool {
-        preferProRAW && rawMegapixelsChoice == 48 && camera.cameraPosition == .back
+        guard camera.cameraPosition == .back else { return false }
+        guard camera.offeredRawOptions.contains(where: { $0.megapixels == 48 }) else { return false }
+        let choice = rawBadgeActive ? rawMegapixelsChoice : standardMegapixelsChoice
+        return choice == 48
     }
 
     /// Tells the photo output the shape of the next shot so high-resolution
@@ -267,13 +270,15 @@ struct CameraScreen: View {
         )
     }
 
-    /// Resolution the next standard (HEIC / JPEG) shot will use.
+    /// Resolution the next standard (HEIC / JPEG) shot will use: the explicit
+    /// choice when the panel offers it, else the active device's default
+    /// (24 MP fused, never the opt-in 48 MP bucket).
     private var effectiveStandardMegapixels: Int {
-        let options = camera.standardResolutionOptions
+        let options = camera.offeredStandardOptions
         if standardMegapixelsChoice > 0, options.contains(where: { $0.megapixels == standardMegapixelsChoice }) {
             return standardMegapixelsChoice
         }
-        return options.last?.megapixels ?? camera.standardCaptureMegapixels
+        return camera.standardResolutionOptions.last?.megapixels ?? camera.standardCaptureMegapixels
     }
 
     private var rawBadgeTitle: String {
@@ -1230,7 +1235,7 @@ private struct CaptureFormatPanel: View {
     private var shootingRAW: Bool { preferRAW && canShootRAW }
 
     private var activeOptions: [CaptureResolution] {
-        shootingRAW ? camera.offeredRawOptions : camera.standardResolutionOptions
+        shootingRAW ? camera.offeredRawOptions : camera.offeredStandardOptions
     }
 
     private var choice: Int {
@@ -1239,7 +1244,12 @@ private struct CaptureFormatPanel: View {
 
     private var effectiveMegapixels: Int {
         if choice > 0, activeOptions.contains(where: { $0.megapixels == choice }) { return choice }
-        return activeOptions.last?.megapixels ?? 0
+        // Default = the active device's own default bucket (24 MP on a Pro
+        // multi-camera), NOT the opt-in 48 MP bucket appended for the panel —
+        // otherwise the 48 MP chip would look selected while the capture
+        // request still defaults to 24 MP and tapping it would do nothing.
+        let defaults = shootingRAW ? camera.rawResolutionOptions : camera.standardResolutionOptions
+        return defaults.last?.megapixels ?? 0
     }
 
     /// Forced flash on ProRAW always lands on the 12 MP bucket.
@@ -1515,8 +1525,7 @@ private struct CaptureFormatPanel: View {
     }
 
     private func unavailableCaption(for megapixels: Int) -> String {
-        if megapixels == 48 { return L("仅 ProRAW", "ProRAW only") }
-        if megapixels == 24 { return L("仅标准", "Standard only") }
+        if megapixels == 24, shootingRAW { return L("仅标准", "Standard only") }
         return L("不支持", "Not supported")
     }
 
@@ -1529,8 +1538,8 @@ private struct CaptureFormatPanel: View {
         if shootingRAW {
             switch megapixels {
             case 48:
-                return L("4800 万像素全分辨率（最高档）：细节最多、可大幅裁切；文件约 75 MB，仅在不闪光时输出。选中 48 MP 会切到物理主摄（变焦变成主摄数码变焦），选回 12 / 24 MP 即恢复虚拟多摄无缝变焦。",
-                         "Full 48 MP: most detail and crop headroom, ~75 MB DNG, only without flash. 48 MP switches to the physical main camera (main-camera digital zoom); pick 12 / 24 MP to return to the virtual multi-camera's seamless zoom.")
+                return L("4800 万像素全分辨率（最高档）：细节最多、可大幅裁切；文件约 75 MB，仅在不闪光时输出。选中 48 MP 会切到物理主摄（变焦变成主摄数码变焦），选回 12 / 24 / 48 以外的档位即恢复虚拟多摄无缝变焦。",
+                         "Full 48 MP: most detail and crop headroom, ~75 MB DNG, only without flash. 48 MP switches to the physical main camera (main-camera digital zoom); picking any other resolution returns to the virtual multi-camera's seamless zoom.")
             case 12:
                 return L("1200 万像素像素合并输出：暗光更稳、文件约 25 MB。",
                          "12 MP pixel-binned output: steadier in low light, ~25 MB DNG.")
@@ -1539,6 +1548,9 @@ private struct CaptureFormatPanel: View {
             }
         } else {
             switch megapixels {
+            case 48:
+                return L("4800 万像素 HEIC / JPEG 直出：细节最多、文件较大；选中 48 MP 会切到物理主摄（变焦变成主摄数码变焦），选回 12 / 24 MP 即恢复虚拟多摄无缝变焦。",
+                         "Full 48 MP HEIC / JPEG: most detail, larger files. 48 MP switches to the physical main camera (main-camera digital zoom); pick 12 / 24 MP to return to the virtual multi-camera's seamless zoom.")
             case 24:
                 return L("2400 万像素多帧融合直出：细节与文件体积均衡，推荐默认。",
                          "24 MP fused output: balanced detail and file size, recommended.")

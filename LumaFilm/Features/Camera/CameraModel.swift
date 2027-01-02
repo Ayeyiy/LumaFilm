@@ -176,6 +176,26 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
         }
         return options
     }
+
+    /// Standard-format (HEIC / JPEG) resolutions the format panel offers: the
+    /// active device's 12 / 24 MP buckets plus, on a 48 MP-capable back main
+    /// camera, its 48 MP single-frame bucket (picking it switches the input to
+    /// the physical main camera, like ProRAW 48 MP) and the virtual
+    /// multi-camera's 24 MP fused bucket (picking it switches back).
+    var offeredStandardOptions: [CaptureResolution] {
+        var options = standardResolutionOptions
+        if let highRes = mainHighResOption {
+            if !options.contains(where: { $0.megapixels == highRes.megapixels }) {
+                options.append(highRes)
+            }
+            if !options.contains(where: { $0.megapixels == 24 }) {
+                options.append(CaptureResolution(megapixels: 24, width: 5712, height: 4284))
+            }
+            options.sort { $0.megapixels < $1.megapixels }
+        }
+        return options
+    }
+
     /// Resolution the next standard (HEIC / JPEG) shot will use: 24 on a Pro
     /// iPhone's 24 MP fused output, 12 on 12 MP lenses.
     @Published private(set) var standardCaptureMegapixels = 0
@@ -421,8 +441,8 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// Still resolutions offered by the active format. `raw` is the largest
     /// bucket (48 MP on the wide / ultra-wide / tele of an iPhone 16/17/18 Pro,
     /// 12 MP on older or front cameras); `standard` is the largest bucket up to
-    /// 24 MP, because the 48 MP bucket is reserved for ProRAW and standard
-    /// HEIC / JPEG stays at the 24 MP fused output.
+    /// 24 MP (the default standard output stays the 24 MP fused bucket; the
+    /// 48 MP single-frame bucket is opt-in via `offeredStandardOptions`).
     private struct CaptureSpec {
         let raw: CMVideoDimensions?
         /// Largest bucket at or below 12 MP: the size a flash-lit ProRAW is
@@ -511,7 +531,9 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// Falls back to the default largest bucket when `targetMegapixels` is 0
     /// or the active format has no bucket matching it.
     private func bucket(for targetMegapixels: Int, spec: CaptureSpec, raw: Bool) -> CMVideoDimensions? {
-        let candidates: [CMVideoDimensions?] = raw ? [spec.rawFlash, spec.raw] : [spec.rawFlash, spec.standard]
+        // Standard capture also accepts the 48 MP single-frame bucket when it
+        // is explicitly requested (48 MP mode holds the physical main camera).
+        let candidates: [CMVideoDimensions?] = raw ? [spec.rawFlash, spec.raw] : [spec.rawFlash, spec.standard, spec.raw]
         if targetMegapixels > 0,
            let match = candidates.compactMap({ $0 }).first(where: { Self.megapixels($0) == targetMegapixels }) {
             return match
@@ -1922,9 +1944,9 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 let wantsHEVC = request.outputFormat == .heic && self.photoOutput.availablePhotoCodecTypes.contains(.hevc)
                 let codec: AVVideoCodecType = wantsHEVC ? .hevc : .jpeg
                 photoSettings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
-                // 24 MP standard stills: the largest bucket up to 24 MP, from
-                // the quality-prioritized multi-frame fused pipeline (the 48 MP
-                // bucket is reserved for ProRAW).
+                // Standard stills: 12 MP, the 24 MP quality-prioritized fused
+                // bucket, or the 48 MP single-frame bucket when 48 MP mode is
+                // selected on a 48 MP-capable main camera.
                 let bucket = self.bucket(for: request.targetMegapixels, spec: spec, raw: false)
                 let dims = self.usableDimension(bucket)
                 if let dims { photoSettings.maxPhotoDimensions = dims }
@@ -2014,14 +2036,16 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     ///   `.balanced` for ProRAW (still fast, no fusion delay);
     /// - 24 MP (and 18 MP) are multi-frame fused → `.quality` is the only
     ///   level that delivers them;
-    /// - 48 MP is a single frame → `.balanced` delivers it without the slow
-    ///   quality path.
+    /// - 48 MP is a single frame → `.balanced` for ProRAW; `.quality` for a
+    ///   48 MP HEIC / JPEG.
     private static func prioritization(
         for dims: CMVideoDimensions,
         raw: Bool
     ) -> AVCapturePhotoOutput.QualityPrioritization {
         let pixels = pixelCount(dims)
-        if pixels > 30_000_000 { return .balanced }   // 48 MP single frame
+        // 48 MP: ProRAW is a single frame → .balanced delivers it fast; a
+        // 48 MP HEIC / JPEG needs the quality-prioritized single-frame path.
+        if pixels > 30_000_000 { return raw ? .balanced : .quality }
         if pixels > 13_000_000 { return .quality }     // 24 MP fused
         return raw ? .balanced : .speed                // 12 MP
     }

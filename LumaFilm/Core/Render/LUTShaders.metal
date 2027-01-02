@@ -22,9 +22,10 @@ vertex LUTVertexOut lumaLUTVertex(uint vid [[vertex_id]]) {
 // Two passes, mirroring CPULens:
 //   pass 1 `lumaLensFragment`  : barrel distortion, lateral CA, field-curvature
 //                                corner softness -> smooth intermediate
-//   pass 2 `lumaSwirlFragment` : rotating swirl bokeh (arc smear growing
-//                                toward the corners, comet-like weights),
-//                                natural vignetting and veiling glare.
+//   pass 2 `lumaSwirlFragment` : highlight swirl bokeh (arc smear of the
+//                                bright points, growing toward the corners
+//                                with comet-like weights), natural vignetting
+//                                and veiling glare.
 // Parameters:
 //   p0 = (distortion, lateral CA, edge softness, vignette)
 //   p1 = (veiling glare, texelW, texelH, aspect)
@@ -75,12 +76,14 @@ fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
     return float4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 
-// Pass 2: swirl bokeh + vignetting + veiling glare.
-// The swirl smears along circles around the optical axis: each pixel averages
-// taps rotated from its own position by s * sweep (s in 0...1, weight decays
-// with s -> bright head, fading tail), where the sweep in pixels is
-// `swirl * r^2 * min(W, H)`. Because the input is the already smoothed pass-1
-// image, 12 taps read as a continuous comet-shaped streak. The centre
+// Pass 2: highlight swirl bokeh + vignetting + veiling glare.
+// Real Helios swirl turns bright out-of-focus points (speculars, gaps of
+// light, string lights) into comet-like arcs rotating around the optical
+// axis; mid/dark scene content keeps its structure. So only highlights take
+// the arc smear: luminance weight = smoothstep(0.52, 0.86, luma), mask weight
+// *= (1 - subjectMask), sweep in pixels = swirl * r^2 * min(W, H), 12 taps
+// from head (weight 1) to tail (weight e^-0.6), arc boosted 1.9x so the
+// smeared highlight still reads as a bright bokeh streak. The centre
 // (r^2 -> 0) is untouched.
 fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
                                   texture2d<float> source [[texture(0)]],
@@ -95,37 +98,39 @@ fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
     float2 ca = float2(c.x * aspect, c.y);
     float r2 = clamp(dot(ca, ca) / (0.25 * (aspect * aspect + 1.0)), 0.0, 1.0);
 
-    // Subject protection: 1 where a person/subject must stay sharp.
-    float protect = 0.0;
-    if (p2.y > 0.5) {
-        protect = clamp(guardMask.sample(lin, uv).r, 0.0, 1.0);
-    }
-    float swirl = p2.x * (1.0 - protect);
-    float3 rgb;
-    if (swirl > 0.002) {
-        float w = 1.0 / p1.y;
-        float h = 1.0 / p1.z;
-        float minDim = min(w, h);
-        float2 cp = float2(c.x * w, c.y * h);
-        float rpx = length(cp);
-        float sweep = (swirl * r2 * minDim) / max(rpx, 1.0);
-        const int taps = 12;
-        float3 sum = float3(0.0);
-        float wsum = 0.0;
-        for (int i = 0; i < taps; i++) {
-            float s = float(i) / float(taps - 1);
-            float a = sweep * s;
-            float cs = cos(a);
-            float sn = sin(a);
-            float2 rp = float2(cp.x * cs - cp.y * sn, cp.x * sn + cp.y * cs);
-            float2 ruv = float2(rp.x / w + 0.5, rp.y / h + 0.5);
-            float wt = exp(-1.0 * s);
-            sum += source.sample(lin, ruv).rgb * wt;
-            wsum += wt;
+    float3 base = source.sample(lin, uv).rgb;
+    float luma = dot(base, float3(0.2126, 0.7152, 0.0722));
+    float weight = smoothstep(0.52, 0.86, luma);
+    float swirl = p2.x;
+    float3 rgb = base;
+    if (swirl > 0.002 && weight > 0.002) {
+        if (p2.y > 0.5) {
+            weight *= 1.0 - clamp(guardMask.sample(lin, uv).r, 0.0, 1.0);
         }
-        rgb = sum / wsum;
-    } else {
-        rgb = source.sample(lin, uv).rgb;
+        if (weight > 0.002) {
+            float w = 1.0 / p1.y;
+            float h = 1.0 / p1.z;
+            float minDim = min(w, h);
+            float2 cp = float2(c.x * w, c.y * h);
+            float rpx = length(cp);
+            float sweep = (swirl * r2 * minDim) / max(rpx, 1.0);
+            const int taps = 12;
+            float3 sum = float3(0.0);
+            float wsum = 0.0;
+            for (int i = 0; i < taps; i++) {
+                float s = float(i) / float(taps - 1);
+                float a = sweep * s;
+                float cs = cos(a);
+                float sn = sin(a);
+                float2 rp = float2(cp.x * cs - cp.y * sn, cp.x * sn + cp.y * cs);
+                float2 ruv = float2(rp.x / w + 0.5, rp.y / h + 0.5);
+                float wt = exp(-0.6 * s);
+                sum += source.sample(lin, ruv).rgb * wt;
+                wsum += wt;
+            }
+            float3 arc = clamp((sum / wsum) * 1.9, 0.0, 1.0);
+            rgb = mix(base, arc, weight);
+        }
     }
 
     // Natural optical vignetting (cos^4-like falloff, smoothed at the centre).

@@ -79,7 +79,7 @@ enum LensCatalog {
         edgeSoftness: 0.022,
         vignette: 0.42,
         veilingGlare: 0.20,
-        swirl: 0.22
+        swirl: 0.24
     )
 
     /// Generic classic 50 mm f/1.4: gentler version of the old-glass look with
