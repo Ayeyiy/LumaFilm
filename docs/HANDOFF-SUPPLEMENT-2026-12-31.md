@@ -961,3 +961,30 @@ v1.0.46 后真机仍反馈「还是抽动闪烁」（场景：无人物、自动
 - 设置 → 色彩空间：查看「预览 LUT：Metal 3D 纹理（已启用并通过自检）」；若显示自检未通过会自动用 CPU（颜色仍正确，只是不提速）。
 - 取景（选任意胶片）：颜色应与之前 CPU 版一致（同一 LUT 结果）；对焦/变焦/移动手机应明显更顺滑；锁屏拍摄界面同样生效。
 - 若颜色异常（偏色/压暗）或仍卡顿：把 设置里该状态行截图发我，或先关掉该开关用 CPU；确认不行就回滚到 v1.0.48 的纯 CPU 路径（回退方法：`LUTRenderer.canApply` 恒 false / 删除 `applyLUT` 的 GPU 分支；本次提交 `3dc0406` 之前的 `89eaba9` 即纯 CPU 预览版）。
+
+---
+
+## 41. v1.0.50（build 61，`2d63a15`，run `53293214014` success）：镜头选择（V1 光学）+ 倒计时拍照 + 前置镜像开关
+
+需求（用户）：① 前置镜头镜像开关 + 倒计时拍照按钮（先不构建，后随本版出包）；② 照片仿色先做 LUT，光学不用 LUT——加「选镜头」选项；先做 V1、拿八羽怪（Helios 44-2）做原型看效果。
+
+改动：
+- **镜头选择（胶片 / 镜头正交）**：
+  - 新增 `LensProfiles.swift`（双目标共享）：`LensProfile`（id/shortName/name/brand/tagline + distortion / chromaticAberration / edgeSoftness / vignette / veilingGlare，全部自有参数）、`LensCatalog`（标准= nil、`helios44` 八羽怪：distortion 0.06 / CA 0.0045 / edgeSoftness 0.016 / vignette 0.42 / glare 0.20、`classic50` 老镜 50：0.02/0.0022/0.008/0.30/0.12），`storageKey = camera.lensID`。
+  - 新增 `LensRenderer.swift` + `LUTShaders.metal` 的 `lumaLensFragment`：GPU 光学 pass（复用 `lumaLUTVertex`），在几何之后、曝光/胶片 LUT 之前执行——桶形畸变（`c/(1+k·r²)`）、横向色散（R/B 径向错位）、场曲边角柔化（12-tap 黄金角螺旋，r² 加权）、自然暗角、veiling glare（提黑压反差）；sRGB 编码纹理域、命令缓冲复用（预览零 CPU 同步），成片导出用私有命令缓冲；纹理按尺寸复用；不可用时直接返回原图（不破坏画面）。**旋焦（旋转散景）本版未做**，留给成片增强（V2）。
+  - 管线：`RenderPipeline.process/processPreview` 新增 `lens:` 参数（默认 nil），`PreviewFrameStore.Snapshot` 加 `lens`（`updateLens`），`PreviewRenderer` 透传；`CaptureRequest.lens` → `CaptureProcessor.develop(lens:)` → `RenderService.photo/renderPhoto(lens:)`，预览与成片一致。
+  - 状态：`AppModel.cameraLensID`（持久化 `camera.lensID`），`didSet` 推 `camera.syncLens(...)` + `syncLockedCaptureContext`；`LumaFilmCapturePreferences.lensID`（可选，旧上下文兼容）；锁屏 `LockedCaptureView` 启动 `camera.syncLens` 且拍摄请求带 lens。
+  - 界面：取景左上新增「镜头」胶囊（当前镜头 shortName 或「镜头」），点开 `lensPickerOverlay` 卡片（标准镜头 / 八羽怪 Helios 44-2 / Classic 50，白色说明+琥珀选中），与胶片条独立。
+- **倒计时拍照（主 App）**：快门行右侧、切换摄像头左侧新增定时圆钮（关→3s→10s，琥珀 + 数字角标；`camera.selfTimerSeconds` 持久化）；`capture()` 拆为倒计时状态机 + `fireCapture()`；`startCountdown/cancelCountdown` 镜像锁屏实现；取景大号倒计时；再按快门/硬件键取消；切前后摄、离开页面取消；硬件快门同路径。
+- **前置镜头镜像**：`PreviewFrameStore` 增加 `mirrorFrontCamera`（默认 true）与 `updateMirrorFront()` / `mirrorFrontEnabled`，`displayOrientation(front:rawPortrait:mirrorFront:)` 支持不镜像（前摄竖/横缓冲分别 `.up`/`.left`）；前摄取景右上角圆钮切换（`camera.mirrorFrontCamera`）；镜像时保存的前摄成片 `flipHorizontal` 同步翻转（所见即所得），后置不受影响；`focus(atPreviewUnit:)` 与主体框映射随镜像状态（`devicePoint/previewPoint/previewRect` 加 `mirrorFront`）；偏好经 `LumaFilmCapturePreferences.mirrorFrontCamera`（可选 Bool）同步锁屏；片边在渲染后叠加不受镜像影响。
+- 首轮 CI 因 `renderPhoto` 调 `RenderPipeline.process` 少传 `commandBuffer` 编译失败（run `53292498658`），补 `commandBuffer: nil` 后成功。
+- README / INSTALL 版本与功能说明更新（`2d63a15` 后文档提交）。
+
+产物：v1.0.50 IPA 18,436,804 B，SHA-256 `c5062ac0a28f1875e42fcc1f0bd7eee63106f4d4a27b65dfce824dd5b240f55c`，版本 1.0.50 (61)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.50 (61)，两 bundle `default.metallib` 均含 `lumaLensFragment`/`lumaLUTFragment`，二进制含 `helios44`、`camera.selfTimerSeconds`、`camera.mirrorFrontCamera`、`lumaLensFragment`，13 LUT 与 CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.50（关于应为 `1.0.50 (61)`）。
+- 镜头：取景左上点「镜头」→ 选「八羽怪」（Helios 44-2）：画面应出现轻微桶形、边角发软、边缘紫绿边、暗角与轻微发灰；选「标准镜头」恢复原状；拍一张成片应同样带镜头效果（胶片颜色仍在）；锁屏拍摄遵循 App 当前镜头。
+- 倒计时：点快门旁定时钮选 3s/10s（琥珀+数字），按快门出现大号倒计时后自动拍；倒计时中再按快门或硬件键取消。
+- 镜像：切前置 → 右上角镜像钮（琥珀=镜像）；切换时取景立即镜像/不镜像翻转，拍出的前摄成片与所见一致；后置时按钮不显示。
+- 旋焦（旋转散景）尚未实现，为下一步 V2（暗房/成片后处理）。
