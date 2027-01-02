@@ -237,7 +237,7 @@ final class RenderService {
                 "inputAspectRatio": 1.0,
             ])
         }
-        let output = RenderPipeline.process(input, settings: settings, cubes: cubes, commandBuffer: nil, lens: lens)
+        let output = RenderPipeline.process(input, settings: settings, cubes: cubes, lens: lens)
         let extent = output.extent.integral
         let active = spaces
         guard extent.width >= 1, extent.height >= 1,

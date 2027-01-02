@@ -94,7 +94,7 @@ struct UserLUT: Codable, Hashable, Identifiable {
 
 /// Cube instances needed by one render, resolved on the main thread so that
 /// render code can run on any queue without touching the library. Cubes are
-/// used exactly as baked (sRGB → sRGB) by `LUTRenderer`.
+/// used exactly as baked (sRGB → sRGB) by `CPUColorLUT`.
 struct ResolvedCubes: Sendable {
     var cubes: [String: CubeLUT] = [:]
 

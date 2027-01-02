@@ -7,13 +7,14 @@ import Metal
 /// Filters run in Core Image's standard **extended linear sRGB working space**
 /// (`ColorSpaceResolver.workingSpace`); the inputs are display-referred sRGB
 /// (camera feed, decoded photos). The film `.cube` LUTs are baked sRGB → sRGB
-/// and are applied in that encoded domain: `LUTRenderer` (Metal 3D texture)
-/// for the live preview, `CPUColorLUT` as the reference for stills and as the
-/// automatic fallback.
+/// and are applied in that encoded domain on the CPU (`CPUColorLUT`), together
+/// with the vintage-lens optics (`CPULens`) when the lens stage runs there.
 ///
 /// Pipeline order:
 ///
 ///   geometry (rotate / flip / crop)
+///   → lens (vintage optics: GPU pass for stills when it passed its
+///     self-check, otherwise on the CPU in the same byte pass as the LUT)
 ///   → exposure (EV gain)
 ///   → warmth / tint channel gains
 ///   → LUT stack (spektrafilm look, optional second LUT, each with strength)
@@ -22,7 +23,10 @@ import Metal
 ///   → halation → film grain → vignette
 ///
 /// The functions are pure: the same code runs for the Metal viewfinder preview,
-/// the editor preview and the full-resolution export.
+/// the editor preview and the full-resolution export. The live viewfinder
+/// never uses custom Metal passes: its whole lens + colour stage is the single
+/// `CPUColorLUT` byte pass (interleaving custom Metal passes with Core Image on
+/// one open command buffer came out blank on device in v1.0.49/v1.0.50).
 enum RenderPipeline {
     private static let linearCubeLock = NSLock()
     private static var linearCubeCache: [String: Data] = [:]
@@ -32,46 +36,27 @@ enum RenderPipeline {
 
     // MARK: - Entry points
 
-    /// Full pipeline for a still image (export / editor preview / thumbnails).
-    static func process(_ input: CIImage, settings: LookSettings, cubes: ResolvedCubes) -> CIImage {
-        process(input, settings: settings, cubes: cubes, commandBuffer: nil)
-    }
-
-    /// Full pipeline with an optional Metal command buffer. When the caller is
-    /// already encoding a frame (the live viewfinder) the buffer is reused so
-    /// the pre-LUT render, our LUT pass and the caller's final render are
-    /// ordered in one command buffer without a CPU wait.
+    /// Full pipeline for a still image (export / editor preview / thumbnails /
+    /// camera capture). The vintage-lens optics run as the GPU pass first (when
+    /// it has passed its self-check); otherwise they run on the CPU inside the
+    /// LUT byte pass.
     static func process(
         _ input: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        commandBuffer: MTLCommandBuffer?,
         lens: LensProfile? = nil
     ) -> CIImage {
-        var image = normalize(input)
-        image = applyGeometry(image, settings: settings)
-        // Vintage-lens optical pass (distortion / CA / edge softness /
-        // vignetting / veiling glare) sits between the lens and the film:
-        // before exposure and the film LUT, independent of the look.
-        if let lens, lens.isActive,
-           let lensed = LensRenderer.shared.apply(image, profile: lens, commandBuffer: commandBuffer) {
-            image = lensed
-        }
-        let extent = image.extent
-        let referenceScale = max(extent.width, extent.height) / referenceExtent
-        image = applyColor(image, settings: settings, cubes: cubes, commandBuffer: commandBuffer)
-        image = applyEffects(image, settings: settings, referenceScale: referenceScale, extent: extent)
-        return image
+        render(input, settings: settings, cubes: cubes, lens: lens, allowGPULens: true)
     }
 
-    /// Preview path: downscale first, then run the same pipeline.
-    /// `maxDimension` keeps the per-frame GPU cost bounded.
+    /// Preview path: downscale first, then run the same pipeline with the
+    /// lens optics handled on the CPU in the LUT byte pass (no custom Metal).
+    /// `maxDimension` keeps the per-frame cost bounded.
     static func processPreview(
         _ source: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
         maxDimension: CGFloat = 1440,
-        commandBuffer: MTLCommandBuffer? = nil,
         lens: LensProfile? = nil
     ) -> CIImage {
         var image = normalize(source)
@@ -85,7 +70,34 @@ enum RenderPipeline {
             let scale = maxDimension / longest
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        return normalize(process(image, settings: settings, cubes: cubes, commandBuffer: commandBuffer, lens: lens))
+        return normalize(render(image, settings: settings, cubes: cubes, lens: lens, allowGPULens: false))
+    }
+
+    private static func render(
+        _ input: CIImage,
+        settings: LookSettings,
+        cubes: ResolvedCubes,
+        lens: LensProfile?,
+        allowGPULens: Bool
+    ) -> CIImage {
+        var image = normalize(input)
+        image = applyGeometry(image, settings: settings)
+        // Vintage-lens optical pass (distortion / CA / edge softness /
+        // vignetting / veiling glare) sits between the lens and the film:
+        // before exposure and the film LUT, independent of the look. Stills
+        // run it on the GPU when that pass verified itself; the preview and
+        // the fallback run the same optics on the CPU inside `CPUColorLUT`.
+        var cpuLens: LensProfile? = lens?.isActive == true ? lens : nil
+        if allowGPULens, let lens, cpuLens != nil,
+           let lensed = LensRenderer.shared.apply(image, profile: lens) {
+            image = lensed
+            cpuLens = nil
+        }
+        let extent = image.extent
+        let referenceScale = max(extent.width, extent.height) / referenceExtent
+        image = applyColor(image, settings: settings, cubes: cubes, cpuLens: cpuLens)
+        image = applyEffects(image, settings: settings, referenceScale: referenceScale, extent: extent)
+        return image
     }
 
     /// Moves the image origin to (0, 0). Rotation, flips and blurs all shift
@@ -139,7 +151,7 @@ enum RenderPipeline {
         _ input: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        commandBuffer: MTLCommandBuffer?
+        cpuLens: LensProfile? = nil
     ) -> CIImage {
         var image = input
 
@@ -158,14 +170,36 @@ enum RenderPipeline {
             image = applyChannelGains(image, red: red, green: green, blue: blue)
         }
 
-        // 3. LUT stack: primary look, then optional secondary LUT. The lookup
-        //    runs on the CPU in the sRGB-encoded domain (see `CPUColorLUT`),
-        //    independent of Core Image's colour management and of Metal.
-        if let primary = cubes.cube(for: settings.primaryLookID) {
-            image = applyLUT(image, cube: primary, intensity: settings.primaryIntensity, commandBuffer: commandBuffer)
+        // 3. Lens + LUT stack. The vintage-lens optics (when not already done
+        //    by the GPU pass) and the primary film LUT share ONE CPU byte pass
+        //    in the sRGB-encoded domain (see `CPUColorLUT`): pre-LUT graph →
+        //    sRGB bytes → [lens] → trilinear lookup + strength mix → CGImage.
+        //    A secondary LUT, if selected, runs as a second CPU pass.
+        let primary = cubes.cube(for: settings.primaryLookID)
+        let primaryLevel = min(max(settings.primaryIntensity, 0), 1)
+        let lensActive = cpuLens?.isActive == true
+        let primaryActive = primary != nil && primaryLevel > 0.001
+        if lensActive || primaryActive {
+            let cube = primaryActive ? primary : nil
+            // The film print LUTs lift mid-grey by about a stop (Portra 400
+            // maps sRGB 128 -> ~193), so the LUT step trims -0.9 EV before the
+            // lookup. The trim lives inside the LUT step on purpose: at 0 % the
+            // untouched image is returned and "原片" keeps its exposure.
+            let step = cube != nil
+                ? image.applyingFilter("CIExposureAdjust", parameters: ["inputEV": LookSettings.filmExposureBias])
+                : image
+            if let rendered = CPUColorLUT.apply(
+                step,
+                cube: cube,
+                intensity: cube != nil ? primaryLevel : 0,
+                context: RenderService.shared.srgbContext,
+                lens: lensActive ? cpuLens : nil
+            ) {
+                image = rendered
+            }
         }
         if let secondary = cubes.cube(for: settings.secondaryLookID) {
-            image = applyLUT(image, cube: secondary, intensity: settings.secondaryIntensity, commandBuffer: commandBuffer)
+            image = applyLUT(image, cube: secondary, intensity: settings.secondaryIntensity)
         }
 
         // 4. Tone: contrast, then highlight recovery / shadow lift.
@@ -243,15 +277,18 @@ enum RenderPipeline {
     /// device. Core Image's `CIColorCube` got linear values (v1.0.8-v1.0.14)
     /// and the Metal 3D-texture pass of v1.0.15-v1.0.17 still produced a
     /// crushed, red-shifted frame whenever a film was selected, while the
-    /// plain "原片" (no LUT) path was correct. If the lookup cannot run the
-    /// untouched image is returned - never a cube evaluated in a wrong domain.
+    /// plain "原片" (no LUT) path was correct. v1.0.49 moved the viewfinder
+    /// look-up back to a Metal 3D texture on the open preview command buffer;
+    /// on device the viewfinder came out blank (v1.0.50 report), so the
+    /// preview returned to this CPU path for good. If the lookup cannot run
+    /// the untouched image is returned - never a cube evaluated in a wrong
+    /// domain.
     static func applyLUT(
         _ image: CIImage,
         cube: CubeLUT,
-        intensity: Double,
-        commandBuffer: MTLCommandBuffer?
+        intensity: Double
     ) -> CIImage {
-        let level = CGFloat(min(max(intensity, 0), 1))
+        let level = min(max(intensity, 0), 1)
         guard level > 0.001 else { return image }
         // The film print LUTs lift mid-grey by about a stop (Portra 400 maps
         // sRGB 128 -> ~193), so the LUT step trims -0.9 EV before the lookup.
@@ -260,26 +297,10 @@ enum RenderPipeline {
         let biased = image.applyingFilter("CIExposureAdjust", parameters: [
             "inputEV": LookSettings.filmExposureBias,
         ])
-        // Live viewfinder (a Metal command buffer is being encoded): run the
-        // lookup on the GPU with a 3D texture — no GPU→CPU readback and no
-        // CPU trilinear pass. Only after `canApply` has compared the GPU
-        // output against the CPU reference on a test grid (a mismatch, e.g. a
-        // wrong domain, disables the GPU path and falls back automatically).
-        // Stills always use the CPU reference path below.
-        if let commandBuffer,
-           LUTRenderer.shared.canApply(cube: cube),
-           let rendered = LUTRenderer.shared.apply(
-               biased,
-               cube: cube,
-               intensity: Double(level),
-               commandBuffer: commandBuffer
-           ) {
-            return rendered
-        }
         if let rendered = CPUColorLUT.apply(
             biased,
             cube: cube,
-            intensity: Double(level),
+            intensity: level,
             context: RenderService.shared.srgbContext
         ) {
             return rendered

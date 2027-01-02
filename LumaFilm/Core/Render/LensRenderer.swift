@@ -2,19 +2,27 @@ import CoreImage
 import Foundation
 import Metal
 
-/// Runs the vintage-lens optical pass on the GPU (Metal fragment shader).
+/// Runs the vintage-lens optical pass on the GPU (Metal fragment shader) for
+/// stills and exports.
 ///
-/// One render pass per processed frame, sharing the caller's `MTLCommandBuffer`
-/// when there is one (live viewfinder), so the whole chain
+/// One render pass per image on a private command buffer that is committed and
+/// waited on before the result is handed back:
+///
 ///   pre-lens Core Image graph → sRGB BGRA8 texture
-///   → `lumaLensFragment` (distortion, lateral CA, edge softness, vignette,
+///   → `lumaLensFragment` (distortion, lateral CA, edge softness, vignetting,
 ///     veiling glare)
 ///   → sRGB BGRA8 texture wrapped back as a `CIImage`
-/// stays on the GPU with no CPU readback. Exports use a private command buffer.
 ///
-/// The pass works on sRGB-encoded values (same domain as the LUT pass): the
-/// optical terms are evaluated directly on those encoded pixels, which keeps
-/// results predictable and matches how the preview has always been rendered.
+/// The live viewfinder never calls this: the preview runs the same optics on
+/// the CPU inside `CPUColorLUT`'s byte pass (see `CPULens`). Mixing custom
+/// Metal passes with an open Core Image command buffer made the v1.0.49/v1.0.50
+/// viewfinder blank on device, so the preview path no longer contains any
+/// custom Metal at all.
+///
+/// Before the first real use the GPU pass is compared against the `CPULens`
+/// reference on a small test chart. If the two disagree (or the Metal pass is
+/// unavailable) the verdict is cached as failed, `apply` returns `nil` and the
+/// pipeline falls back to the CPU lens pass — never a blank or broken still.
 final class LensRenderer {
     static let shared = LensRenderer()
 
@@ -26,6 +34,9 @@ final class LensRenderer {
 
     private let lock = NSRecursiveLock()
     private var frameTextures: [String: (source: MTLTexture, output: MTLTexture)] = [:]
+    /// Cached self-check verdict: nil = not checked yet.
+    private var verified: Bool?
+    private var failureReason = ""
 
     private(set) var isAvailable: Bool = false
     private(set) var unavailableReason: String = ""
@@ -66,17 +77,129 @@ final class LensRenderer {
         }
     }
 
-    /// Returns the optically-modified image, or nil when the pass cannot run
-    /// (the caller then keeps the unmodified image — never a broken frame).
-    func apply(
-        _ image: CIImage,
-        profile: LensProfile,
-        commandBuffer: MTLCommandBuffer?
-    ) -> CIImage? {
+    /// One-line diagnostic for Settings (never triggers the self-check).
+    var statusText: String {
+        lock.lock()
+        defer { lock.unlock() }
+        if !isAvailable { return "不可用（\(unavailableReason)）" }
+        switch verified {
+        case .none: return "GPU 待自检"
+        case .some(true): return "GPU（自检通过）"
+        case .some(false): return "CPU 回退（\(failureReason)）"
+        }
+    }
+
+    /// Returns the optically-modified image, or `nil` when the GPU pass cannot
+    /// run or did not pass its self-check (the caller then runs the CPU lens
+    /// pass in `CPUColorLUT` — never a broken frame).
+    func apply(_ image: CIImage, profile: LensProfile) -> CIImage? {
         guard profile.isActive else { return image }
         lock.lock()
         defer { lock.unlock() }
-        guard let device, let pipeline, let queue else { return nil }
+        guard isUsableLocked(profile: profile) else { return nil }
+        return applyLocked(image, profile: profile)
+    }
+
+    /// Runs the self-check once, on the first still that needs a lens pass.
+    private func isUsableLocked(profile: LensProfile) -> Bool {
+        if let cached = verified { return cached }
+        guard isAvailable else {
+            verified = false
+            failureReason = unavailableReason
+            return false
+        }
+        let ok = verifyLocked(profile: profile)
+        verified = ok
+        if !ok { failureReason = "输出与 CPU 参考不一致" }
+        return ok
+    }
+
+    /// Renders a smooth 48×48 test chart through the GPU pass and through the
+    /// `CPULens` reference and compares the RGB bytes. Any broken link in the
+    /// chain (texture not written, alpha lost, wrong orientation, wrong domain)
+    /// turns up as a large difference and disables the GPU pass for good.
+    private func verifyLocked(profile: LensProfile) -> Bool {
+        let dim = 48
+        var sourceBytes = [UInt8](repeating: 255, count: dim * dim * 4)
+        for y in 0..<dim {
+            for x in 0..<dim {
+                let fx = Float(x) / Float(dim - 1)
+                let fy = Float(y) / Float(dim - 1)
+                // Smooth gradients + two soft colour blobs: exercises the
+                // warp, CA, softness, vignetting and glare terms without
+                // sharp edges (CPULens blurs with 4 taps, the shader 12).
+                let dxA = fx - 0.35, dyA = fy - 0.40
+                let dxB = fx - 0.72, dyB = fy - 0.68
+                let blobA = max(0, 1 - 2.2 * (dxA * dxA + dyA * dyA).squareRoot())
+                let blobB = max(0, 1 - 2.4 * (dxB * dxB + dyB * dyB).squareRoot())
+                let r = 40 + 150 * fx + 40 * blobA
+                let g = 50 + 120 * fy + 50 * blobB
+                let b = 60 + 130 * (1 - (fx + fy) * 0.5) + 30 * blobA
+                let i = (y * dim + x) * 4
+                sourceBytes[i] = UInt8(min(max(r, 0), 255))
+                sourceBytes[i + 1] = UInt8(min(max(g, 0), 255))
+                sourceBytes[i + 2] = UInt8(min(max(b, 0), 255))
+                sourceBytes[i + 3] = 255
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(sourceBytes) as CFData),
+              let cg = CGImage(
+                width: dim,
+                height: dim,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: dim * 4,
+                space: sRGB,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+              ) else { return false }
+
+        let ctx = RenderService.shared.srgbContext
+        let bounds = CGRect(x: 0, y: 0, width: dim, height: dim)
+        let input = CIImage(cgImage: cg)
+
+        // CPU reference on the exact sRGB bytes the GPU pass receives.
+        var cpuInput = [UInt8](repeating: 0, count: dim * dim * 4)
+        cpuInput.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            ctx.render(input, toBitmap: base, rowBytes: dim * 4, bounds: bounds, format: .RGBA8, colorSpace: sRGB)
+        }
+        var cpuOut = [UInt8](repeating: 0, count: dim * dim * 4)
+        cpuInput.withUnsafeBufferPointer { src in
+            cpuOut.withUnsafeMutableBufferPointer { dst in
+                guard let srcBase = src.baseAddress, let dstBase = dst.baseAddress else { return }
+                CPULens.apply(source: srcBase, destination: dstBase, width: dim, height: dim, profile: profile)
+            }
+        }
+
+        // GPU pass on its own command buffer, committed and waited on, then
+        // read back through Core Image like a real still.
+        guard let gpuImage = applyLocked(input, profile: profile) else { return false }
+        var gpuOut = [UInt8](repeating: 0, count: dim * dim * 4)
+        gpuOut.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            ctx.render(gpuImage, toBitmap: base, rowBytes: dim * 4, bounds: bounds, format: .RGBA8, colorSpace: sRGB)
+        }
+
+        var sum = 0
+        var peak = 0
+        for i in stride(from: 0, to: dim * dim * 4, by: 4) {
+            for c in 0..<3 {
+                let d = abs(Int(cpuOut[i + c]) - Int(gpuOut[i + c]))
+                sum += d
+                if d > peak { peak = d }
+            }
+        }
+        let mean = Double(sum) / Double(dim * dim * 3)
+        return mean <= 6.0 && peak <= 48
+    }
+
+    /// Private-buffer render of the lens pass. Callers hold `lock`.
+    private func applyLocked(_ image: CIImage, profile: LensProfile) -> CIImage? {
+        guard let device = device, let pipeline = pipeline, let queue = queue else { return nil }
         let extent = image.extent.integral
         guard extent.width >= 1, extent.height >= 1 else { return nil }
         let width = Int(extent.width)
@@ -86,10 +209,8 @@ final class LensRenderer {
             translationX: -extent.origin.x,
             y: -extent.origin.y
         ))
-        guard let textures = frameTextures(for: width, height: height, device: device) else { return nil }
-
-        let ownedBuffer = commandBuffer == nil
-        guard let buffer = commandBuffer ?? queue.makeCommandBuffer() else { return nil }
+        guard let textures = frameTextures(for: width, height: height, device: device),
+              let buffer = queue.makeCommandBuffer() else { return nil }
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
 
         context.render(
@@ -133,10 +254,9 @@ final class LensRenderer {
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
 
-        if ownedBuffer {
-            buffer.commit()
-            buffer.waitUntilCompleted()
-        }
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        guard buffer.status == .completed else { return nil }
         return CIImage(mtlTexture: textures.output, options: [.colorSpace: sRGB])
     }
 

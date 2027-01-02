@@ -15,26 +15,10 @@ vertex LUTVertexOut lumaLUTVertex(uint vid [[vertex_id]]) {
     return vout;
 }
 
-// Applies the 3D LUT to sRGB-encoded values and mixes with the base by strength.
-// params.x = strength (0…1), params.y = LUT size N.
-fragment float4 lumaLUTFragment(LUTVertexOut vertexIn [[stage_in]],
-                                texture2d<float> source [[texture(0)]],
-                                texture3d<float> cube [[texture(1)]],
-                                constant float4 &params [[buffer(0)]]) {
-    constexpr sampler srcSampler(filter::nearest, address::clamp_to_edge);
-    constexpr sampler cubeSampler(filter::linear, address::clamp_to_edge);
-    float4 base = source.sample(srcSampler, vertexIn.uv);
-    float3 rgb = clamp(base.rgb, 0.0, 1.0);
-    float n = params.y;
-    // Map [0, 1] onto the texel centres of the 3D table so hardware trilinear
-    // filtering reproduces the .cube definition exactly.
-    float3 coord = (rgb * (n - 1.0) + 0.5) / n;
-    float3 graded = cube.sample(cubeSampler, coord).rgb;
-    return float4(mix(base.rgb, graded, params.x), base.a);
-}
-
-// Vintage-lens optical pass, evaluated on sRGB-encoded values (same texture
-// domain as the LUT pass). Parameters:
+// Vintage-lens optical pass, evaluated on sRGB-encoded values. Used for stills
+// and exports only (`LensRenderer`, private command buffer); the live
+// viewfinder runs the same optics on the CPU (`CPULens` in CPUColorLUT.swift).
+// Parameters:
 //   p0 = (distortion, lateral CA, edge softness, vignette)
 //   p1 = (veiling glare, texelW, texelH, aspect)
 fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],

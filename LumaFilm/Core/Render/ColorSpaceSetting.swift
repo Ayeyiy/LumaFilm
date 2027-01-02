@@ -114,7 +114,7 @@ enum ColorSpaceResolver {
     /// to linear while the output conversion treated the values as already
     /// display-encoded — every rendered frame came out gamma-decoded once
     /// (dark, crushed, warm). The film LUT no longer goes through
-    /// `CIColorCube` (see `LUTRenderer`, which converts explicitly), so the
+    /// `CIColorCube` (see `CPUColorLUT`, which converts explicitly), so the
     /// context can use the standard linear working space again.
     static let workingSpace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) ?? sRGBSpace
 

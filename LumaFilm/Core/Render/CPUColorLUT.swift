@@ -2,42 +2,58 @@ import CoreGraphics
 import CoreImage
 import Foundation
 
-/// Applies a film 3D LUT on the CPU, in the **sRGB-encoded display domain**.
+/// Applies the vintage-lens optical pass and/or a film 3D LUT on the CPU, in
+/// the **sRGB-encoded display domain**.
 ///
 /// Why this exists: the pipeline's working space is extended linear sRGB and
 /// the film `.cube` tables are baked sRGB → sRGB. Every attempt to hand the
 /// cube to the GPU went wrong on device (Core Image's `CIColorCube` colour
-/// management in v1.0.8–v1.0.14, our own Metal 3D-texture pass in
-/// v1.0.15–v1.0.17): with a film selected the frame came out crushed and red.
-/// A CPU lookup has no colour management, no texture sampling, no shader, no
-/// command buffer and no fallback path — the maths is the exact trilinear
-/// interpolation of the `.cube` definition, i.e. the same numbers as the
-/// offline Python reference.
+/// management in v1.0.8–v1.0.14, our own Metal 3D-texture preview pass in
+/// v1.0.15–v1.0.17 and again in v1.0.49–v1.0.50, where the viewfinder came out
+/// blank because Core Image and the custom pass shared one open command
+/// buffer). A CPU lookup has no colour management, no texture sampling, no
+/// shader, no command buffer and no fallback path — the maths is the exact
+/// trilinear interpolation of the `.cube` definition, i.e. the same numbers as
+/// the offline Python reference.
+///
+/// The vintage-lens optics (distortion, lateral CA, corner softness,
+/// vignetting, veiling glare) run in the same byte pass when a lens profile is
+/// supplied (`CPULens`), so the live viewfinder needs exactly one GPU → CPU
+/// readback per frame and never touches custom Metal code. Stills try the GPU
+/// lens pass first (`LensRenderer`, self-checked against `CPULens`); the CPU
+/// path here is their automatic fallback.
 ///
 /// Input / output are 8-bit sRGB-encoded bytes:
 ///
-///   pre-LUT Core Image graph → `createCGImage(…, colorSpace: sRGB)` (Core
-///   Image does the linear → sRGB encode) → trilinear lookup on those bytes,
+///   pre-LUT Core Image graph → `render(_:toBitmap:…)` (Core Image does the
+///   linear → sRGB encode) → [lens optics] → trilinear lookup on those bytes,
 ///   mixed with the base by strength → sRGB-tagged `CGImage` → `CIImage` for
 ///   the post-LUT graph (Core Image decodes it back to its linear working
 ///   space as usual).
 enum CPUColorLUT {
 
-    /// Applies `cube` to `image` and mixes with the original by `intensity`
-    /// (0 = untouched, 1 = full LUT). Returns `nil` only when the image cannot
-    /// be materialised or the table is malformed — the caller then keeps the
-    /// untouched image, never a "colour-managed" cube that would crush it.
+    /// Applies `lens` (optional, before the lookup) and `cube` (optional) to
+    /// `image`, mixed by `intensity`.
     ///
-    /// - Parameter context: a context whose working space is extended linear
-    ///   sRGB; used to evaluate the pre-LUT graph and encode it to sRGB.
+    /// - Parameters:
+    ///   - cube: `nil` = no film lookup (lens-only pass when `lens` is active).
+    ///   - intensity: 0…1 blend between the ungraded and the LUT image.
+    ///   - lens: vintage-lens profile applied on the same sRGB bytes before the
+    ///     lookup; `nil` / inactive = untouched.
+    /// - Returns: `image` untouched when neither stage is active, `nil` only
+    ///   when the image cannot be materialised or the table is malformed.
     static func apply(
         _ image: CIImage,
-        cube: CubeLUT,
+        cube: CubeLUT?,
         intensity: Double,
-        context: CIContext
+        context: CIContext,
+        lens: LensProfile? = nil
     ) -> CIImage? {
         let level = Float(min(max(intensity, 0), 1))
-        guard level > 0.001 else { return image }
+        let lensActive = lens?.isActive == true
+        let cubeActive = cube != nil && level > 0.001
+        guard lensActive || cubeActive else { return image }
+
         let extent = image.extent.integral
         guard extent.width >= 1, extent.height >= 1 else { return nil }
         let width = Int(extent.width)
@@ -66,26 +82,48 @@ enum CPUColorLUT {
             format: .RGBA8,
             colorSpace: sRGB
         )
-        let source = UnsafeBufferPointer(start: sourcePointer, count: total)
 
-        let n = cube.size
-        let table = cube.rgb
-        guard n >= 2, table.count == n * n * n * 3 else { return nil }
-        let maxIndex = Float(n - 1)
-        let scale = maxIndex / 255
-        let keep = 1 - level
-        let level255 = level * 255
+        // Optional vintage-lens optics on the same sRGB bytes, before the film
+        // lookup. Freed when this call returns.
+        var lensPointer: UnsafeMutablePointer<UInt8>?
+        if lensActive, let lens {
+            let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: total)
+            lensPointer = buffer
+            CPULens.apply(
+                source: sourcePointer,
+                destination: buffer,
+                width: width,
+                height: height,
+                profile: lens
+            )
+        }
+        defer { lensPointer?.deallocate() }
+        let srcPointer: UnsafePointer<UInt8>
+        if let lensPointer {
+            srcPointer = UnsafePointer(lensPointer)
+        } else {
+            srcPointer = UnsafePointer(sourcePointer)
+        }
 
-        // Output is filled in place inside an NSMutableData that directly backs
-        // the CGDataProvider — no extra 4-bytes-per-pixel `Data(output)` copy of
-        // the whole frame on every live preview tick.
-        guard let output = NSMutableData(length: total) else { return nil }
-        let bandCount = min(height, max(1, ProcessInfo.processInfo.activeProcessorCount * 2))
-        table.withUnsafeBufferPointer { tbl in
-            guard let tablePtr = tbl.baseAddress else { return }
-            let src = source
-            if let srcPtr = src.baseAddress {
-                let dstPtr = output.mutableBytes.assumingMemoryBound(to: UInt8.self)
+        let output: NSMutableData
+        if cubeActive, let cube {
+            let n = cube.size
+            let table = cube.rgb
+            guard n >= 2, table.count == n * n * n * 3 else { return nil }
+            let maxIndex = Float(n - 1)
+            let scale = maxIndex / 255
+            let keep = 1 - level
+            let level255 = level * 255
+
+            // Output is filled in place inside an NSMutableData that directly
+            // backs the CGDataProvider — no extra 4-bytes-per-pixel `Data`
+            // copy of the whole frame on every live preview tick.
+            guard let data = NSMutableData(length: total) else { return nil }
+            let bandCount = min(height, max(1, ProcessInfo.processInfo.activeProcessorCount * 2))
+            table.withUnsafeBufferPointer { tbl in
+                guard let tablePtr = tbl.baseAddress else { return }
+                let srcPtr = srcPointer
+                let dstPtr = data.mutableBytes.assumingMemoryBound(to: UInt8.self)
                 DispatchQueue.concurrentPerform(iterations: bandCount) { band in
                     let yStart = band * height / bandCount
                     let yEnd = (band + 1) * height / bandCount
@@ -141,6 +179,12 @@ enum CPUColorLUT {
                     }
                 }
             }
+            output = data
+        } else {
+            // Lens-only pass (e.g. 原片 + vintage lens): hand the lensed bytes
+            // straight back as an opaque sRGB image.
+            let data = NSMutableData(bytes: srcPointer, length: total)
+            output = data
         }
 
         guard let provider = CGDataProvider(data: output as CFData),
@@ -160,4 +204,177 @@ enum CPUColorLUT {
         return CIImage(cgImage: out)
     }
 
+}
+
+/// CPU implementation of the vintage-lens optical pass (`lumaLensFragment`).
+///
+/// Mirrors the Metal fragment shader's maths on sRGB-encoded bytes: barrel
+/// distortion, lateral chromatic aberration, field-curvature corner softness
+/// (a small 4-tap bilinear disc — the shader uses a 12-tap disc, visually the
+/// same falloff), natural vignetting and veiling glare. Used by the live
+/// viewfinder (the preview path runs no custom Metal at all) and as the
+/// fallback for stills when the GPU pass fails its self-check.
+enum CPULens {
+
+    /// Applies `profile` to the RGBA8 sRGB bytes in `source`, writing RGBA8
+    /// sRGB bytes to `destination` (alpha is passed through). The two buffers
+    /// must not overlap and must hold `width * height * 4` bytes.
+    static func apply(
+        source: UnsafePointer<UInt8>,
+        destination: UnsafeMutablePointer<UInt8>,
+        width: Int,
+        height: Int,
+        profile: LensProfile
+    ) {
+        guard width > 0, height > 0 else { return }
+        let w = Float(width)
+        let h = Float(height)
+        let rowBytes = width * 4
+        // Same parameter normalisation as `lumaLensFragment`.
+        let aspect = w / h
+        let radiusNorm = 1.0 / (0.25 * (aspect * aspect + 1.0))
+        let distortion = Float(profile.distortion)
+        let chroma = Float(profile.chromaticAberration)
+        let softRadius = Float(profile.edgeSoftness) * min(w, h)
+        let vignette = Float(profile.vignette)
+        let glare = Float(profile.veilingGlare)
+        let glareGain = 1.0 - 0.22 * glare
+        let glareLift = 0.09 * glare
+        let bandCount = min(height, max(1, ProcessInfo.processInfo.activeProcessorCount * 2))
+
+        DispatchQueue.concurrentPerform(iterations: bandCount) { band in
+            let yStart = band * height / bandCount
+            let yEnd = (band + 1) * height / bandCount
+
+            func bilinearChannel(_ u: Float, _ v: Float, _ channel: Int) -> Float {
+                let cu = u < 0 ? 0 : (u > 1 ? 1 : u)
+                let cv = v < 0 ? 0 : (v > 1 ? 1 : v)
+                let fx = cu * w - 0.5
+                let fy = cv * h - 0.5
+                let x0 = Int(fx.rounded(.down))
+                let y0 = Int(fy.rounded(.down))
+                let tx = fx - Float(x0)
+                let ty = fy - Float(y0)
+                let xa = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0)
+                let xb = x0 + 1 < 0 ? 0 : (x0 + 1 >= width ? width - 1 : x0 + 1)
+                let ya = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0)
+                let yb = y0 + 1 < 0 ? 0 : (y0 + 1 >= height ? height - 1 : y0 + 1)
+                let i00 = ya * rowBytes + xa * 4 + channel
+                let i10 = ya * rowBytes + xb * 4 + channel
+                let i01 = yb * rowBytes + xa * 4 + channel
+                let i11 = yb * rowBytes + xb * 4 + channel
+                let p00 = Float(source[i00])
+                let p10 = Float(source[i10])
+                let p01 = Float(source[i01])
+                let p11 = Float(source[i11])
+                let top = p00 + (p10 - p00) * tx
+                let bottom = p01 + (p11 - p01) * tx
+                return (top + (bottom - top) * ty) * (1.0 / 255.0)
+            }
+
+            func bilinearRGB(_ u: Float, _ v: Float) -> (r: Float, g: Float, b: Float) {
+                let cu = u < 0 ? 0 : (u > 1 ? 1 : u)
+                let cv = v < 0 ? 0 : (v > 1 ? 1 : v)
+                let fx = cu * w - 0.5
+                let fy = cv * h - 0.5
+                let x0 = Int(fx.rounded(.down))
+                let y0 = Int(fy.rounded(.down))
+                let tx = fx - Float(x0)
+                let ty = fy - Float(y0)
+                let xa = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0)
+                let xb = x0 + 1 < 0 ? 0 : (x0 + 1 >= width ? width - 1 : x0 + 1)
+                let ya = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0)
+                let yb = y0 + 1 < 0 ? 0 : (y0 + 1 >= height ? height - 1 : y0 + 1)
+                let i00 = ya * rowBytes + xa * 4
+                let i10 = ya * rowBytes + xb * 4
+                let i01 = yb * rowBytes + xa * 4
+                let i11 = yb * rowBytes + xb * 4
+                func channel(_ offset: Int) -> Float {
+                    let p00 = Float(source[i00 + offset])
+                    let p10 = Float(source[i10 + offset])
+                    let p01 = Float(source[i01 + offset])
+                    let p11 = Float(source[i11 + offset])
+                    let top = p00 + (p10 - p00) * tx
+                    let bottom = p01 + (p11 - p01) * tx
+                    return (top + (bottom - top) * ty) * (1.0 / 255.0)
+                }
+                return (channel(0), channel(1), channel(2))
+            }
+
+            for y in yStart..<yEnd {
+                let v = (Float(y) + 0.5) / h - 0.5
+                let row = y * rowBytes
+                for x in 0..<width {
+                    let u = (Float(x) + 0.5) / w - 0.5
+                    let cx = u * aspect
+                    var r2 = (cx * cx + v * v) * radiusNorm
+                    if r2 < 0 { r2 = 0 }
+                    if r2 > 1 { r2 = 1 }
+
+                    // Barrel distortion: sample slightly towards the centre.
+                    let inv = 1.0 / (1.0 + distortion * r2)
+                    let bx = u * inv
+                    let by = v * inv
+
+                    // Lateral chromatic aberration: R / B sample further out /
+                    // closer in than G along the radius.
+                    let chromaScale = chroma * r2
+                    var rr = bilinearChannel(0.5 + bx * (1.0 + chromaScale), 0.5 + by * (1.0 + chromaScale), 0)
+                    var gg = bilinearChannel(0.5 + bx, 0.5 + by, 1)
+                    var bb = bilinearChannel(0.5 + bx * (1.0 - chromaScale), 0.5 + by * (1.0 - chromaScale), 2)
+
+                    // Field curvature: corner softness grows with r^2.
+                    let soft = softRadius * r2
+                    if soft > 0.35 {
+                        let blend = soft > 1 ? 1 : soft
+                        let du = soft / w
+                        let dv = soft / h
+                        let uG = 0.5 + bx
+                        let vG = 0.5 + by
+                        let t1 = bilinearRGB(uG + du, vG)
+                        let t2 = bilinearRGB(uG - du, vG)
+                        let t3 = bilinearRGB(uG, vG + dv)
+                        let t4 = bilinearRGB(uG, vG - dv)
+                        let ar = (t1.r + t2.r + t3.r + t4.r) * 0.25
+                        let ag = (t1.g + t2.g + t3.g + t4.g) * 0.25
+                        let ab = (t1.b + t2.b + t3.b + t4.b) * 0.25
+                        rr += (ar - rr) * blend
+                        gg += (ag - gg) * blend
+                        bb += (ab - bb) * blend
+                    }
+
+                    // Natural optical vignetting (smoothed at the centre).
+                    var t = (r2 - 0.05) / 1.20
+                    if t > 0 {
+                        if t > 1 { t = 1 }
+                        let s = t * t * (3.0 - 2.0 * t)
+                        let vig = 1.0 - vignette * s
+                        rr *= vig
+                        gg *= vig
+                        bb *= vig
+                    }
+
+                    // Veiling glare: scatter lifts blacks and compresses
+                    // contrast.
+                    rr = rr * glareGain + glareLift
+                    gg = gg * glareGain + glareLift
+                    bb = bb * glareGain + glareLift
+
+                    let o = row + x * 4
+                    destination[o] = CPULens.clampByte(rr)
+                    destination[o + 1] = CPULens.clampByte(gg)
+                    destination[o + 2] = CPULens.clampByte(bb)
+                    destination[o + 3] = source[o + 3]
+                }
+            }
+        }
+    }
+
+    @inline(__always)
+    private static func clampByte(_ value: Float) -> UInt8 {
+        let v = value * 255.0 + 0.5
+        if v <= 0 { return 0 }
+        if v >= 255 { return 255 }
+        return UInt8(v)
+    }
 }

@@ -116,7 +116,6 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
             settings: snapshot.settings,
             cubes: snapshot.cubes,
             maxDimension: previewMaxDimension,
-            commandBuffer: commandBuffer,
             lens: snapshot.lens
         )
         let extent = output.extent
