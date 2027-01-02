@@ -1041,3 +1041,31 @@ v1.0.49 构建后用户未单独回报（直接进入下一批需求），故 GP
 - 切「标准镜头」应完全恢复锐利；「老镜 50」只有很轻的旋焦。
 - 设置 → 色彩空间 状态行：成片镜头通道为「GPU（自检通过）」则成片走 GPU 两段；若「CPU 回退」成片仍带旋焦只是慢。
 - 可调项：旋焦强弱 = `LensCatalog.helios44.swirl`（0.22 为离线初值）；嫌取景不够顺可反馈，再优化 CPU 段（降 taps / 分辨率）。
+
+---
+
+## 44. v1.0.53（build 64，`aa9077d`，run `53299829966` success）：旋焦主体保护（Vision 人像分割，仅带旋焦的光学镜头启用）
+
+背景：v1.0.52 出包后用户追问深度（「能搞到深度信息吗」→「砍掉无缝变焦呢」→「长焦镜头呢」→「砍掉无缝变焦，双摄和 LiDAR 都要…」→「还有好方案吗」）。结论：真深度（LiDAR/双摄视差）要放弃三摄无缝变焦 + 48MP ProRAW，长焦与 LiDAR 还不能在 AVFoundation 里同时拿。替代方案（本版采用）：**不动相机栈，用 Vision 人像分割做「主体保护」**，把人物从旋焦里排除；**仅当选了带旋焦的光学镜头时启用，只用 LUT / 标准镜头保持原路径**（用户明确要求）。
+
+实现：
+- 新增 `LumaFilm/Core/Render/SubjectMask.swift`（双目标共享，已入 `CAPTURE_SHARED_APP_SOURCES`）：
+  - `SubjectMask`：`width/height/values:[Float]`（长边约 48 网格，1=主体保护，0=背景），`Sendable + Equatable`。
+  - `SubjectMaskEstimator.estimate(from:context:)`：取几何/朝向已应用的帧，缩到长边 288 px → `VNGeneratePersonSegmentationRequest`（`.balanced`，`kCVPixelFormatType_OneComponent8`）→ 读 pixelBuffer 降采样成网格（峰值 ≤0.05 视为无人返回 nil）；`sample(_:u:v:)` 双线性查表。
+  - `SubjectMaskTracker`：后台串行队列、`minInterval 0.12s` 节流、`busy` 防重入；`submit(source:settings:store:)` 先套 `RenderPipeline.applyGeometry` 再估；结果指数平滑（旧 0.45 / 新 0.55），无人时 0.6 衰减至清空；`reset()` 清状态。
+- `PreviewFrameStore`：`Snapshot.subjectMask`、`updateSubjectMask(_:)`；`updateLens` 切到无旋焦镜头（`swirl<=0.001`）清空 mask、`updateOrientation(front:)` 与 `clear()` 也清空。
+- `PreviewRenderer.draw`：仅 `(snapshot.lens?.swirl ?? 0) > 0.001` 时 `maskTracker.submit(...)`，否则 `maskTracker.reset()`；`processPreview(..., subjectMask: snapshot.subjectMask)`。
+- `CPULens.apply(..., swirlGuard:)`：每像素 `localSwirl = swirl * (1 - clamp(sample(mask,u+0.5,v+0.5)))`；`localSwirl <= 0.002` 直接取 stage-1 中心像素（受保护区零额外采样、保持锐利），否则弧长按 `localSwirl` 收缩。`CPUColorLUT.apply(..., lensMask:)` 透传。
+- `RenderPipeline`：`process/processPreview/render/applyColor` 加 `subjectMask`；成片（`allowGPULens`）当 `lens.swirl > 0.001` 且无蒙版时在几何后 `SubjectMaskEstimator.estimate` 一次；预览沿用 store 蒙版。
+- `LensRenderer.apply(_:profile:subjectMask:)`：蒙版转 `r8Unorm` 小纹理（×255），无蒙版绑 1×1 零纹理缓存；`p2 = (swirl, hasMask, 0, 0)`；`lumaSwirlFragment` 增 `texture2d<float> guardMask [[texture(1)]]`，`protect = hasMask ? clamp(guardMask.sample(uv).r) : 0`，`swirl *= (1 - protect)`；自检仍 `subjectMask: nil`。
+- 文案：镜头选择卡片说明（人物保持清晰、只有背景旋转）、README（含只在旋焦镜头启用 + 已知限制）。
+
+产物：v1.0.53 IPA 18,464,294 B，SHA-256 `709c50571261063f7cf98a93b1165976ce36c2a2379c75b1f80b934ed60818ec`，版本 1.0.53 (64)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.53 (64)，两 bundle `default.metallib` 含 `lumaSwirlFragment` + `lumaLensFragment`，二进制含 `SubjectMask` / `VNGeneratePersonSegmentationRequest` / `subjectMask`，13 LUT 与 CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.53（关于应为 `1.0.53 (64)`）。
+- 选**八羽怪**对着人：人物保持清晰不旋，背景仍旋转；人移动/进出画面约 0.1–0.3 s 平滑跟随（不闪）。
+- 只套胶片 LUT（标准镜头 / 原片）或任何未选旋焦镜头时：与之前模式一致（不跑分割、无蒙版）。
+- 拍一张带人成片：人物 clear、背景旋转（成片走 GPU 着色器 guardMask / 回退 CPU 同一公式）。
+- 设置 → 色彩空间 镜头通道状态照旧。
+- 已知限制：只做人像分割（宠物/物体/多人物遮挡边界仍会被旋到）；近处前景物体也会旋；预览后台约 8 Hz 跑 Vision（真机确认帧率无明显下降）。
