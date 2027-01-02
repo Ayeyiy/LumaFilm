@@ -988,3 +988,27 @@ v1.0.46 后真机仍反馈「还是抽动闪烁」（场景：无人物、自动
 - 倒计时：点快门旁定时钮选 3s/10s（琥珀+数字），按快门出现大号倒计时后自动拍；倒计时中再按快门或硬件键取消。
 - 镜像：切前置 → 右上角镜像钮（琥珀=镜像）；切换时取景立即镜像/不镜像翻转，拍出的前摄成片与所见一致；后置时按钮不显示。
 - 旋焦（旋转散景）尚未实现，为下一步 V2（暗房/成片后处理）。
+
+---
+
+## 42. v1.0.51（build 62，`4207934`，run `53295497912` success）：回滚 GPU 预览 LUT + 取景镜头改 CPU 字节通道（修 v1.0.50 取景全黑）
+
+真机反馈（用户，2027-01-02 20:00，v1.0.50 build 61）：**「画面是黑的，实时追焦可以识别到物体」**（截图：取景窗整块均匀 `(12,12,15)`＝`PreviewRenderer` 画布底色，琥珀追焦框实时跟随；左上 Portra 800 100% + 八羽怪）。采样截图取景区域 6000 px 全部同一色 `(10,12,14)`（= 画布色经截图色彩管理）且无颗粒噪声 → 后段合成画面正常，**处理后的相机图整帧透明/未参与合成**。
+v1.0.49 构建后用户未单独回报（直接进入下一批需求），故 GPU 预览链路（LUTRenderer 共享命令缓冲 + v1.0.50 叠加 LensRenderer）为首次真机暴露；v1.0.48 纯 CPU 预览是已验证基线。此前补充交接 §6.2 已把「取景路径跨 CIContext 共用同一未提交 MTLCommandBuffer，从未在设备验证」列为第一嫌疑。
+
+处理（用户此前明确授权「做这个试试，不行就滚回」）：
+- **预览回滚到纯 CPU 路线**：删除 `LUTRenderer.swift`、`lumaLUTFragment` 与 `render.gpuPreviewLUT` 开关（设置 → 色彩空间 移除该开关与状态行）；`RenderPipeline.applyLUT` 去掉 GPU 分支；`process/processPreview/applyColor` 去掉 `commandBuffer` 管线。取景路径不再包含任何自定义 Metal（只有 `PreviewRenderer` 末尾一次 CI 渲染到 drawable）。
+- **`CPULens`**（`CPUColorLUT.swift` 内新增）：`lumaLensFragment` 的 CPU 版——桶形畸变 `c/(1+k·r²)`、横向色散（R/B 径向错位）、4-tap 双线性边角柔化（shader 为 12-tap disc）、`smoothstep(0.05,1.25,r²)` 暗角、veiling glare；参数归一化与 shader 完全一致（`r² = ((cx·aspect)²+cy²)/(0.25·(aspect²+1))`、`soft = edgeSoftness·r²·min(W,H)` 像素）。离线 Python 复算：中心 0.55→0.544（几乎不变）、角落暗角+眩光后 0.21~0.36、无 NaN。
+- **`CPUColorLUT.apply(cube: CubeLUT?, intensity:, context:, lens: LensProfile?)`**：一次读回 sRGB 字节 → [CPULens] → [三线性查表 + 强度混合] 都在同一并行字节通道；`cube == nil && lens` 为「原片 + 复古镜头」只做镜头分支（`NSMutableData(bytes:length:)` 直出）。取景每帧仍只 **一次 GPU→CPU 读回**（与 v1.0.48 相同），镜头在曝光/暖调之后施加（仅眩光加性项与成片有 1 档以内的相对差）。
+- **成片/导出**：`RenderPipeline.render(allowGPULens:)`——`process`（成片）仍优先 `LensRenderer` GPU pass（私有命令缓冲 commit + wait，与 v1.0.50 相同的已验证组合）；`processPreview` 恒 `allowGPULens: false`。`LensRenderer` 新增 **自检**：首次使用在 48×48 平滑渐变+色斑测试图上对比 GPU（经 `RenderService.srgbContext` 回读）与 `CPULens` 参考（mean ≤ 6、peak ≤ 48），不一致/不可用则缓存失败、永远回退 CPU 镜头（成片慢但正确）；`statusText` 供设置诊断（GPU 待自检 / GPU（自检通过）/ CPU 回退（…））。
+- 设置 → 色彩空间 诊断行改为「取景：CPU 胶片查表 + CPU 镜头；成片：CPU 胶片查表 + 镜头通道 …」。README 已知限制同步。
+
+产物：v1.0.51 IPA 18,436,897 B，SHA-256 `4d6ab352b7c463f474e3682ccde83d93b8df5adc5c072a2a2db8d0ba5d6039c1`，版本 1.0.51 (62)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.51 (62)，两 bundle `default.metallib` 含 `lumaLensFragment` + `lumaLUTVertex`、无 `lumaLUTFragment`，二进制含 `helios44` / `camera.selfTimerSeconds` / `camera.mirrorFrontCamera`，无 `render.gpuPreviewLUT` / `LUTRenderer`，13 LUT 与 CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.51（关于应为 `1.0.51 (62)`）。
+- 取景应立即恢复画面：原片、胶片、八羽怪均不再黑；Portra 800 100% 颜色与 v1.0.48 一致。
+- 选八羽怪：取景可见轻微桶形、边角发软、边缘色散、暗角与轻微发灰；切回「标准镜头」完全复原。
+- 拍一张自八羽怪成片：应与取景观感一致（色调/镜头效果都在）；锁屏拍摄同样。
+- 设置 → 色彩空间 状态行：成片镜头通道应显示「GPU（自检通过）」；若显示「CPU 回退」说明 GPU pass 自检未过（成片仍正确，只是出图变慢），把该行截图发我。
+- 风险：取景套八羽怪时 CPU 镜头约 +5~10 ms/帧（1024 长边），可能略降取景流畅度；后续可减 tap、降预览分辨率或把 CPU 镜头向量化。GPU 预览 LUT 提速已撤回（v1.0.48 的 CPU 预览为最终基线）。
