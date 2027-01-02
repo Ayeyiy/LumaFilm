@@ -43,6 +43,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Selected vintage-lens optical profile id ("helios44", …); nil = the
+    /// standard lens. Independent of the film look, persisted separately.
+    @Published var cameraLensID: String? {
+        didSet {
+            guard cameraLensID != oldValue else { return }
+            if let id = cameraLensID {
+                UserDefaults.standard.set(id, forKey: LensCatalog.storageKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: LensCatalog.storageKey)
+            }
+            camera.syncLens(LensCatalog.profile(id: cameraLensID))
+            syncLockedCaptureContext()
+        }
+    }
+
     private static let cameraSettingsKey = "camera.lookSettings.v1"
     private var cancellables = Set<AnyCancellable>()
 
@@ -55,6 +70,9 @@ final class AppModel: ObservableObject {
         self.camera = CameraModel()
         self.editor = EditorModel(library: library)
         self.theme = AppTheme(rawValue: UserDefaults.standard.string(forKey: Self.themeKey) ?? "") ?? .dark
+        self.cameraLensID = LensCatalog.profile(
+            id: UserDefaults.standard.string(forKey: LensCatalog.storageKey)
+        )?.id
         ThemeChrome.apply()
 
         // Restore the persisted viewfinder look first: every stored property
@@ -113,6 +131,7 @@ final class AppModel: ObservableObject {
             loaded.exposure = 0
         }
         cameraSettings = loaded
+        camera.syncLens(LensCatalog.profile(id: cameraLensID))
         if resetTexture || resetExposure {
             persistCameraSettings()
             if resetTexture { UserDefaults.standard.set(true, forKey: textureResetKey) }
@@ -185,6 +204,8 @@ final class AppModel: ObservableObject {
         prefs.filmEdgeDate = defaults.bool(forKey: "capture.filmEdgeDate")
         let frame = defaults.integer(forKey: "capture.filmEdgeFrame")
         prefs.frameNumber = frame > 0 ? frame : 1
+        prefs.mirrorFrontCamera = defaults.object(forKey: "camera.mirrorFrontCamera") as? Bool ?? true
+        prefs.lensID = cameraLensID
         let context = LumaFilmCaptureContext(
             lookSettingsJSON: try? JSONEncoder().encode(cameraSettings),
             preferences: prefs,

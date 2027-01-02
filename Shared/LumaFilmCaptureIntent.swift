@@ -40,6 +40,12 @@ struct LumaFilmCapturePreferences: Codable, Sendable, Equatable {
     var filmEdgeDate: Bool = false
     /// Rolling frame number (1…36) the next shot prints on the edge.
     var frameNumber: Int = 1
+    /// Mirror the front-camera preview and saved render (app's 前置镜头镜像).
+    /// Optional so app contexts written by older versions (without the key)
+    /// still decode; nil is treated as true.
+    var mirrorFrontCamera: Bool? = nil
+    /// Selected vintage-lens profile id ("helios44", …); nil = standard lens.
+    var lensID: String? = nil
 }
 
 /// State passed from the app to the capture extension through the

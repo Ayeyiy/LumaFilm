@@ -26,14 +26,23 @@ struct CameraScreen: View {
     @AppStorage("capture.filmEdgeDate") private var filmEdgeDate = false
     /// Rolling frame number on the strip edge (1…36, wraps).
     @AppStorage("capture.filmEdgeFrame") private var filmEdgeFrame = 1
+    /// Self-timer delay before a shutter press fires: 0 (off) / 3 / 10 s.
+    @AppStorage("camera.selfTimerSeconds") private var timerSeconds = 0
+    /// Mirror the front-camera preview and the saved front render (default on:
+    /// what you see in the selfie viewfinder is saved). Applies to the front
+    /// camera only; the back camera is never mirrored.
+    @AppStorage("camera.mirrorFrontCamera") private var mirrorFrontCamera = true
 
     @State private var focusPoint: CGPoint?
+    @State private var countdown: Int?
+    @State private var countdownTask: Task<Void, Never>?
     @State private var focusHideTask: Task<Void, Never>?
     @State private var pinchStartZoom: Double?
     @State private var showRoll = false
     @State private var showPresets = false
     @State private var showFormatMenu = false
     @State private var showIntensity = false
+    @State private var showLensPicker = false
 
     private var camera: CameraModel { app.camera }
     private var settings: LookSettings { app.cameraSettings }
@@ -56,6 +65,10 @@ struct CameraScreen: View {
                 intensityOverlay
                     .zIndex(3)
             }
+            if showLensPicker {
+                lensPickerOverlay
+                    .zIndex(4)
+            }
         }
         .sheet(isPresented: $showRoll) {
             CaptureRollSheet(camera: camera)
@@ -65,10 +78,18 @@ struct CameraScreen: View {
         }
         .onAppear {
             camera.setHighResolutionMode(wants48MPMode)
+            camera.setFrontMirror(mirrorFrontCamera)
+            camera.syncLens(currentLens)
             camera.syncPreview(settings: settings, cubes: library.resolve(settings))
             camera.start()
             prepareCapturePipeline()
             app.syncLockedCaptureContext()
+        }
+        .onDisappear {
+            cancelCountdown()
+        }
+        .onChange(of: mirrorFrontCamera) { _, enabled in
+            camera.setFrontMirror(enabled)
         }
         // 48 MP ProRAW: switch the back input to the physical main camera
         // (48 MP bucket, main-camera digital zoom); picking 12 / 24 MP, the
@@ -191,7 +212,7 @@ struct CameraScreen: View {
     /// Snapshot of every `@AppStorage` capture preference; any change pushes a
     /// fresh `CameraCaptureIntent` app context for the lock-screen extension.
     private var lockedCapturePrefsSignature: String {
-        "\(preferProRAW)|\(rawMegapixelsChoice)|\(standardMegapixelsChoice)|\(outputFormatRaw)|\(keepOriginal)|\(filmEdgeEnabled)|\(filmEdgeGaugeRaw)|\(filmEdgeDate)|\(filmEdgeFrame)"
+        "\(preferProRAW)|\(rawMegapixelsChoice)|\(standardMegapixelsChoice)|\(outputFormatRaw)|\(keepOriginal)|\(filmEdgeEnabled)|\(filmEdgeGaugeRaw)|\(filmEdgeDate)|\(filmEdgeFrame)|\(mirrorFrontCamera)"
     }
 
     private var outputFormat: ExportFormat {
@@ -357,6 +378,17 @@ struct CameraScreen: View {
             // the autofocus is currently locked onto (nil when none).
             FocusSubjectOverlay(readout: camera.focusReadout)
 
+            // Self-timer countdown: big digits, same treatment as the lock screen.
+            if let countdown {
+                Text("\(countdown)")
+                    .font(.system(size: 84, weight: .bold, design: .rounded))
+                    .foregroundStyle(Palette.finderText)
+                    .shadow(color: .black.opacity(0.55), radius: 16, y: 4)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
             if camera.status == .running {
                 lookBadgeOverlay
                 bottomOverlay
@@ -400,7 +432,45 @@ struct CameraScreen: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(L("调整风格强度", "Adjust look strength")))
                 }
+                // Vintage-lens chip: opens the lens picker. The lens is
+                // orthogonal to the film look (optics vs colour).
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        showLensPicker = true
+                    }
+                    Haptics.selection()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "camera.aperture")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(currentLens == nil ? Palette.finderSecondary : Palette.amber)
+                        Text(currentLens?.shortName ?? L("镜头", "Lens"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.finderText)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .solidPill(fill: Palette.finderFill, stroke: Palette.finderStroke)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(L("选择镜头", "Choose lens")))
                 Spacer()
+                if camera.isUsingFrontCamera {
+                    Button {
+                        mirrorFrontCamera.toggle()
+                        camera.setFrontMirror(mirrorFrontCamera)
+                        Haptics.selection()
+                    } label: {
+                        Image(systemName: "arrow.left.and.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(mirrorFrontCamera ? Palette.amber : Palette.finderText)
+                            .frame(width: 32, height: 30)
+                            .solidPill(fill: Palette.finderFill, stroke: Palette.finderStroke)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(L("前置镜头镜像", "Mirror front camera")))
+                }
             }
             Spacer()
         }
@@ -505,6 +575,126 @@ struct CameraScreen: View {
     }
 
     private var intensityPresets: [Double] { [0, 0.25, 0.5, 0.75, 1.0] }
+
+    // MARK: - Lens picker
+
+    private var currentLens: LensProfile? {
+        LensCatalog.profile(id: app.cameraLensID)
+    }
+
+    /// Lens picker card: optical profiles (standard + vintage) selected
+    /// independently of the film look. The list is short; each row shows the
+    /// lens character and the selected one is amber.
+    private var lensPickerOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.42)
+                .ignoresSafeArea()
+                .onTapGesture { dismissLensPicker() }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Palette.amber)
+                        .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("镜头", "Lens"))
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
+                        Text(L("光学特性与胶片颜色独立选择", "Optics, independent of the film look"))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.textSecondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        dismissLensPicker()
+                    } label: {
+                        Text(L("完成", "Done"))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Palette.onAccent)
+                            .padding(.horizontal, 16)
+                            .frame(height: 32)
+                            .background(Capsule().fill(Palette.amber))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                lensRow(
+                    id: nil,
+                    title: L("标准镜头", "Standard lens"),
+                    subtitle: L("未添加额外光学效果（畸变 / 色散 / 边缘柔化 / 暗角 / 眩光均为零）",
+                                "No added optics: zero distortion, fringing, edge softness, vignetting and glare")
+                )
+                ForEach(LensCatalog.all) { lens in
+                    lensRow(
+                        id: lens.id,
+                        title: "\(lens.brand) · \(lens.name)",
+                        subtitle: lens.tagline
+                    )
+                }
+
+                Text(L("镜头模拟的是光线通过老镜头后的特性；旋焦（旋转散景）需要区分焦内焦外，属后续成片增强。",
+                       "Lenses model how light passes through old glass; swirl bokeh needs focus separation and comes as a finishing pass later."))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Palette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .glassRoundedRect(
+                cornerRadius: 24,
+                fallbackFill: Palette.surface,
+                fallbackStrokeColor: Palette.hairlineStrong
+            )
+            .shadow(color: .black.opacity(0.5), radius: 26, x: 0, y: 12)
+            .padding(.horizontal, 20)
+        }
+        .transition(.opacity)
+    }
+
+    private func lensRow(id: String?, title: String, subtitle: String) -> some View {
+        let active = app.cameraLensID == id
+        return Button {
+            app.cameraLensID = id
+            Haptics.selection()
+            withAnimation(.easeOut(duration: 0.16)) { showLensPicker = false }
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(active ? Palette.amber : Palette.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 6)
+                if active {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Palette.amber)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(active ? Palette.amber.opacity(0.14) : Palette.raised)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(active ? Palette.amber.opacity(0.65) : Palette.hairline, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func dismissLensPicker() {
+        withAnimation(.easeOut(duration: 0.16)) { showLensPicker = false }
+    }
 
     private func intensityChip(_ value: Double) -> some View {
         let active = abs(value - settings.primaryIntensity) < 0.005
@@ -765,14 +955,48 @@ struct CameraScreen: View {
 
             Spacer()
 
-            IconButton(
-                systemName: "arrow.triangle.2.circlepath.camera",
-                size: 19,
-                accessibilityLabel: L("切换前后摄像头", "Flip camera")
-            ) {
-                camera.toggleCamera()
+            HStack(spacing: 6) {
+                // Self-timer: off → 3 s → 10 s → off (amber when armed).
+                Button {
+                    timerSeconds = timerSeconds == 0 ? 3 : (timerSeconds == 3 ? 10 : 0)
+                    Haptics.selection()
+                    if timerSeconds == 0 { cancelCountdown() }
+                } label: {
+                    ZStack {
+                        Image(systemName: "timer")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(timerSeconds > 0 ? Palette.onAccent : Palette.textPrimary)
+                        if timerSeconds > 0 {
+                            Text("\(timerSeconds)")
+                                .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(Palette.amber)
+                                .padding(.horizontal, 3)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Palette.surface))
+                                .offset(x: 12, y: 12)
+                        }
+                    }
+                    .frame(width: 40, height: 40)
+                    .glassCircle(
+                        tint: timerSeconds > 0 ? Palette.amber : nil,
+                        fallbackFill: timerSeconds > 0 ? Palette.amber : Palette.raised,
+                        fallbackStroke: timerSeconds == 0
+                    )
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(L("定时拍照（关 / 3 秒 / 10 秒）", "Self-timer (off / 3s / 10s)")))
+
+                IconButton(
+                    systemName: "arrow.triangle.2.circlepath.camera",
+                    size: 19,
+                    accessibilityLabel: L("切换前后摄像头", "Flip camera")
+                ) {
+                    cancelCountdown()
+                    camera.toggleCamera()
+                }
+                .frame(width: 50, height: 50)
             }
-            .frame(width: 50, height: 50)
         }
         .padding(.horizontal, 26)
         .padding(.top, 2)
@@ -790,17 +1014,68 @@ struct CameraScreen: View {
         capture()
     }
 
+    /// Entry point for the on-screen shutter and the hardware capture buttons.
+    /// A second press while a countdown is running cancels it; otherwise the
+    /// self-timer (when armed) delays the actual capture.
     private func capture() {
+        if countdownTask != nil {
+            cancelCountdown()
+            return
+        }
+        guard camera.status == .running, !camera.isCapturing else { return }
+        if timerSeconds > 0 {
+            startCountdown()
+        } else {
+            fireCapture()
+        }
+    }
+
+    private func startCountdown() {
+        countdownTask?.cancel()
+        countdown = timerSeconds
+        Haptics.selection()
+        countdownTask = Task { @MainActor in
+            var remaining = timerSeconds
+            while remaining > 0 {
+                countdown = remaining
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled {
+                    countdown = nil
+                    return
+                }
+                remaining -= 1
+            }
+            countdown = nil
+            countdownTask = nil
+            fireCapture()
+        }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdown = nil
+    }
+
+    /// Performs the capture with the current look / format / film-edge prefs.
+    private func fireCapture() {
+        guard camera.status == .running, !camera.isCapturing else { return }
         let activeSettings = app.cameraSettings
+        var shotSettings = activeSettings
+        if camera.isUsingFrontCamera && mirrorFrontCamera {
+            // 所见即所得: the mirrored front preview is saved mirrored too.
+            shotSettings.flipHorizontal.toggle()
+        }
         let request = CaptureRequest(
-            settings: activeSettings,
-            cubes: library.resolve(activeSettings),
+            settings: shotSettings,
+            cubes: library.resolve(shotSettings),
             outputFormat: outputFormat,
             outputQuality: outputQuality,
             preferRAW: preferProRAW,
             targetMegapixels: rawBadgeActive ? effectiveRawMegapixels : effectiveStandardMegapixels,
             keepOriginal: keepOriginal,
-            filmEdge: currentFilmEdge
+            filmEdge: currentFilmEdge,
+            lens: currentLens
         )
         if filmEdgeEnabled {
             filmEdgeFrame = filmEdgeFrame >= 36 ? 1 : filmEdgeFrame + 1

@@ -1430,9 +1430,20 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// front-mirroring maths so callers never pass sensor coordinates by hand.
     func focus(atPreviewUnit point: CGPoint) {
         let front = activeDevice?.position == .front
+        let mirrored = previewStore.mirrorFrontEnabled
         let u = min(max(point.x, 0), 1)
         let v = min(max(point.y, 0), 1)
-        focus(atDevicePoint: Self.devicePoint(fromPreviewUnit: CGPoint(x: u, y: v), front: front))
+        focus(atDevicePoint: Self.devicePoint(
+            fromPreviewUnit: CGPoint(x: u, y: v),
+            front: front,
+            mirrorFront: mirrored
+        ))
+    }
+
+    /// Mirrors the front-camera preview (and, through the capture request, the
+    /// saved front render) when `enabled`.
+    func setFrontMirror(_ enabled: Bool) {
+        previewStore.updateMirrorFront(enabled)
     }
 
     /// Tap-to-focus / tap-to-meter. `point` uses capture-device coordinates
@@ -1496,20 +1507,21 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
     // MARK: - Subject tracking (native face / body / pet detection → focus lock)
 
-    private static func devicePoint(fromPreviewUnit p: CGPoint, front: Bool) -> CGPoint {
+    private static func devicePoint(fromPreviewUnit p: CGPoint, front: Bool, mirrorFront: Bool) -> CGPoint {
         // Portrait preview (u right, v down) → normalised sensor coordinates.
-        // The front preview is mirrored on screen, so its mapping swaps the
-        // horizontal complement: a tap on the face lands on the face.
-        front ? CGPoint(x: p.y, y: p.x) : CGPoint(x: p.y, y: 1 - p.x)
+        // A mirrored front preview swaps the horizontal complement: a tap on
+        // the face lands on the face. An unmirrored front preview maps like
+        // the back camera.
+        (front && mirrorFront) ? CGPoint(x: p.y, y: p.x) : CGPoint(x: p.y, y: 1 - p.x)
     }
 
-    private static func previewPoint(fromDevice p: CGPoint, front: Bool) -> CGPoint {
-        front ? CGPoint(x: p.y, y: p.x) : CGPoint(x: 1 - p.y, y: p.x)
+    private static func previewPoint(fromDevice p: CGPoint, front: Bool, mirrorFront: Bool) -> CGPoint {
+        (front && mirrorFront) ? CGPoint(x: p.y, y: p.x) : CGPoint(x: 1 - p.y, y: p.x)
     }
 
-    private static func previewRect(fromDeviceRect r: CGRect, front: Bool) -> CGRect {
-        let a = previewPoint(fromDevice: CGPoint(x: r.minX, y: r.minY), front: front)
-        let b = previewPoint(fromDevice: CGPoint(x: r.maxX, y: r.maxY), front: front)
+    private static func previewRect(fromDeviceRect r: CGRect, front: Bool, mirrorFront: Bool) -> CGRect {
+        let a = previewPoint(fromDevice: CGPoint(x: r.minX, y: r.minY), front: front, mirrorFront: mirrorFront)
+        let b = previewPoint(fromDevice: CGPoint(x: r.maxX, y: r.maxY), front: front, mirrorFront: mirrorFront)
         return CGRect(
             x: min(a.x, b.x),
             y: min(a.y, b.y),
@@ -1775,7 +1787,11 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
 
     private func publishPreviewSubject(kind: FocusSubject.Kind, deviceRect: CGRect) {
         let front = activeDevice?.position == .front
-        let rect = Self.previewRect(fromDeviceRect: deviceRect, front: front)
+        let rect = Self.previewRect(
+            fromDeviceRect: deviceRect,
+            front: front,
+            mirrorFront: previewStore.mirrorFrontEnabled
+        )
         publishSubject(FocusSubject(kind: kind, rect: rect))
     }
 
@@ -1849,6 +1865,11 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
     /// Pushes the active look into the frame store so the next preview draw uses it.
     func syncPreview(settings: LookSettings, cubes: ResolvedCubes) {
         previewStore.update(settings: settings, cubes: cubes)
+    }
+
+    /// Pushes the selected vintage-lens profile into the live preview.
+    func syncLens(_ lens: LensProfile?) {
+        previewStore.updateLens(lens)
     }
 
     // MARK: - Capture
@@ -2110,7 +2131,8 @@ final class CameraModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserve
                 quality: request.outputQuality,
                 keepOriginal: request.keepOriginal,
                 rollID: rollID,
-                filmEdge: request.filmEdge
+                filmEdge: request.filmEdge,
+                lens: request.lens
             )
         }
     }

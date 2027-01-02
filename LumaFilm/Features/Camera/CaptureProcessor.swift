@@ -45,6 +45,8 @@ struct CaptureRequest {
     /// Optional film-edge treatment applied to the finished film render (the
     /// render is placed on a stylised film strip). nil = no edge.
     let filmEdge: FilmEdgeSettings?
+    /// Optional vintage-lens optical profile (nil = standard lens).
+    let lens: LensProfile?
 }
 
 /// Raw and/or processed payload collected for one capture request.
@@ -176,12 +178,13 @@ enum CaptureProcessor {
         quality: Double,
         keepOriginal: Bool,
         rollID: UUID,
-        filmEdge: FilmEdgeSettings?
+        filmEdge: FilmEdgeSettings?,
+        lens: LensProfile? = nil
     ) async -> Result<Outcome, Error> {
         guard let primary = capture.primaryData, let source = RenderService.decode(data: primary) else {
             return .failure(CaptureError.decodeFailed)
         }
-        guard let rendered = await RenderService.shared.photo(source, settings: settings, cubes: cubes, maxDimension: nil) else {
+        guard let rendered = await RenderService.shared.photo(source, settings: settings, cubes: cubes, maxDimension: nil, lens: lens) else {
             return .failure(CaptureError.renderFailed)
         }
         // Optional film-edge strip (composed after the film pipeline, so the

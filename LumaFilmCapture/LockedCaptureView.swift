@@ -838,6 +838,8 @@ struct LockedCaptureView: View {
             }
         }
         camera.setHighResolutionMode(false)
+        camera.setFrontMirror(preferences.mirrorFrontCamera ?? true)
+        camera.syncLens(LensCatalog.profile(id: preferences.lensID))
         applyLook()
         camera.start()
     }
@@ -920,15 +922,21 @@ struct LockedCaptureView: View {
     private func capture() {
         guard camera.status == .running, !camera.isCapturing else { return }
         let format = ExportFormat(rawValue: preferences.outputFormat) ?? .jpeg
+        var shotSettings = settings
+        if camera.isUsingFrontCamera && (preferences.mirrorFrontCamera ?? true) {
+            // 所见即所得: the mirrored front preview is saved mirrored too.
+            shotSettings.flipHorizontal.toggle()
+        }
         let request = CaptureRequest(
-            settings: settings,
-            cubes: LUTLibrary.shared.resolve(settings),
+            settings: shotSettings,
+            cubes: LUTLibrary.shared.resolve(shotSettings),
             outputFormat: format,
             outputQuality: format == .heic ? 0.98 : 1.0,
             preferRAW: preferences.preferRAW,
             targetMegapixels: preferences.preferRAW ? preferences.rawMegapixels : preferences.standardMegapixels,
             keepOriginal: preferences.keepOriginal,
-            filmEdge: currentFilmEdge()
+            filmEdge: currentFilmEdge(),
+            lens: LensCatalog.profile(id: preferences.lensID)
         )
         if preferences.filmEdgeEnabled {
             frameNumber = frameNumber >= 36 ? 1 : frameNumber + 1

@@ -45,10 +45,18 @@ enum RenderPipeline {
         _ input: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        commandBuffer: MTLCommandBuffer?
+        commandBuffer: MTLCommandBuffer?,
+        lens: LensProfile? = nil
     ) -> CIImage {
         var image = normalize(input)
         image = applyGeometry(image, settings: settings)
+        // Vintage-lens optical pass (distortion / CA / edge softness /
+        // vignetting / veiling glare) sits between the lens and the film:
+        // before exposure and the film LUT, independent of the look.
+        if let lens, lens.isActive,
+           let lensed = LensRenderer.shared.apply(image, profile: lens, commandBuffer: commandBuffer) {
+            image = lensed
+        }
         let extent = image.extent
         let referenceScale = max(extent.width, extent.height) / referenceExtent
         image = applyColor(image, settings: settings, cubes: cubes, commandBuffer: commandBuffer)
@@ -63,7 +71,8 @@ enum RenderPipeline {
         settings: LookSettings,
         cubes: ResolvedCubes,
         maxDimension: CGFloat = 1440,
-        commandBuffer: MTLCommandBuffer? = nil
+        commandBuffer: MTLCommandBuffer? = nil,
+        lens: LensProfile? = nil
     ) -> CIImage {
         var image = normalize(source)
         let longest = max(image.extent.width, image.extent.height)
@@ -76,7 +85,7 @@ enum RenderPipeline {
             let scale = maxDimension / longest
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        return normalize(process(image, settings: settings, cubes: cubes, commandBuffer: commandBuffer))
+        return normalize(process(image, settings: settings, cubes: cubes, commandBuffer: commandBuffer, lens: lens))
     }
 
     /// Moves the image origin to (0, 0). Rotation, flips and blurs all shift

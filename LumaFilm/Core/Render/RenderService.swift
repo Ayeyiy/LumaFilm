@@ -225,7 +225,8 @@ final class RenderService {
         _ source: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        maxDimension: CGFloat? = nil
+        maxDimension: CGFloat? = nil,
+        lens: LensProfile? = nil
     ) -> RenderedPhoto? {
         var input = RenderPipeline.normalize(source)
         let longest = max(input.extent.width, input.extent.height)
@@ -236,7 +237,7 @@ final class RenderService {
                 "inputAspectRatio": 1.0,
             ])
         }
-        let output = RenderPipeline.process(input, settings: settings, cubes: cubes)
+        let output = RenderPipeline.process(input, settings: settings, cubes: cubes, lens: lens)
         let extent = output.extent.integral
         let active = spaces
         guard extent.width >= 1, extent.height >= 1,
@@ -277,11 +278,12 @@ final class RenderService {
         _ source: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        maxDimension: CGFloat?
+        maxDimension: CGFloat?,
+        lens: LensProfile? = nil
     ) async -> RenderedPhoto? {
         await withCheckedContinuation { continuation in
             queue.async {
-                let photo = self.renderPhoto(source, settings: settings, cubes: cubes, maxDimension: maxDimension)
+                let photo = self.renderPhoto(source, settings: settings, cubes: cubes, maxDimension: maxDimension, lens: lens)
                 continuation.resume(returning: photo)
             }
         }

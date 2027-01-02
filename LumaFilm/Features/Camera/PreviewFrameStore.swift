@@ -23,6 +23,7 @@ final class PreviewFrameStore: @unchecked Sendable {
         let settings: LookSettings
         let cubes: ResolvedCubes
         let orientation: CGImagePropertyOrientation
+        let lens: LensProfile?
         let generation: UInt64
     }
 
@@ -31,6 +32,9 @@ final class PreviewFrameStore: @unchecked Sendable {
     private var orientation: CGImagePropertyOrientation = .right
     /// Camera side of the frames currently flowing through the store.
     private var isFrontCamera = false
+    /// Whether the front-camera preview is mirrored like a mirror (default,
+    /// matching the selfie look). Off shows the front feed unmirrored.
+    private var mirrorFrontCamera = true
     /// Whether the raw buffers of the active camera arrive in portrait shape.
     /// Old iPhones mount every sensor in landscape (buffers are wide), while
     /// the iPhone 17 / Air / 17 Pro Center Stage front camera has a portrait
@@ -43,6 +47,7 @@ final class PreviewFrameStore: @unchecked Sendable {
     private var lastFrameMean: (r: Int, g: Int, b: Int)?
     private var settings: LookSettings = .cameraDefault
     private var cubes = ResolvedCubes()
+    private var lens: LensProfile?
     /// Bumped whenever the displayed frame or its look can have changed, so
     /// the viewfinder and the film strip only redraw on genuinely new input.
     private var generation: UInt64 = 0
@@ -54,7 +59,11 @@ final class PreviewFrameStore: @unchecked Sendable {
         lock.lock()
         rawSensorPortrait = portraitRaw
         hasSensorFrame = true
-        let nextOrientation = Self.displayOrientation(front: isFrontCamera, rawPortrait: portraitRaw)
+        let nextOrientation = Self.displayOrientation(
+            front: isFrontCamera,
+            rawPortrait: portraitRaw,
+            mirrorFront: mirrorFrontCamera
+        )
         if orientation != nextOrientation {
             orientation = nextOrientation
         }
@@ -120,6 +129,16 @@ final class PreviewFrameStore: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Pushes the selected lens profile into the preview feed (nil = standard).
+    func updateLens(_ lens: LensProfile?) {
+        lock.lock()
+        if lens?.id != self.lens?.id {
+            self.lens = lens
+            generation &+= 1
+        }
+        lock.unlock()
+    }
+
     /// Sets which camera side is active. The exact orientation is derived per
     /// frame from the raw buffer shape (see `displayOrientation(front:rawPortrait:)`),
     /// so it adapts to both the legacy landscape sensors and the portrait
@@ -132,10 +151,35 @@ final class PreviewFrameStore: @unchecked Sendable {
             isFrontCamera = front
             hasSensorFrame = false
             latestBuffer = nil
-            orientation = front ? .leftMirrored : .right
+            orientation = Self.displayOrientation(front: front, rawPortrait: false, mirrorFront: mirrorFrontCamera)
             generation &+= 1
         }
         lock.unlock()
+    }
+
+    /// Turns the front-camera mirror on/off. Takes effect immediately when the
+    /// front camera is active (the next frame is drawn with the new
+    /// orientation).
+    func updateMirrorFront(_ enabled: Bool) {
+        lock.lock()
+        guard mirrorFrontCamera != enabled else {
+            lock.unlock()
+            return
+        }
+        mirrorFrontCamera = enabled
+        if isFrontCamera {
+            let portrait = hasSensorFrame ? rawSensorPortrait : false
+            orientation = Self.displayOrientation(front: true, rawPortrait: portrait, mirrorFront: enabled)
+            generation &+= 1
+        }
+        lock.unlock()
+    }
+
+    /// Current front-mirror state (used by tap-to-focus / subject-box maths).
+    var mirrorFrontEnabled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return mirrorFrontCamera
     }
 
     /// Raw sensor orientation of the active camera: `true` when frames arrive
@@ -152,10 +196,14 @@ final class PreviewFrameStore: @unchecked Sendable {
     /// 90° clockwise rotation (`.right`). Front cameras are mirrored like the
     /// system selfie preview: landscape buffers rotate 90° the other way and
     /// mirror (`.leftMirrored`), portrait buffers only mirror (`.upMirrored`).
-    static func displayOrientation(front: Bool, rawPortrait: Bool) -> CGImagePropertyOrientation {
+    static func displayOrientation(
+        front: Bool,
+        rawPortrait: Bool,
+        mirrorFront: Bool = true
+    ) -> CGImagePropertyOrientation {
         switch (front, rawPortrait) {
-        case (true, true): return .upMirrored
-        case (true, false): return .leftMirrored
+        case (true, true): return mirrorFront ? .upMirrored : .up
+        case (true, false): return mirrorFront ? .leftMirrored : .left
         case (false, true): return .up
         case (false, false): return .right
         }
@@ -166,7 +214,7 @@ final class PreviewFrameStore: @unchecked Sendable {
         defer { lock.unlock() }
         guard let buffer = latestBuffer else { return nil }
         return Snapshot(buffer: buffer, settings: settings, cubes: cubes,
-                        orientation: orientation, generation: generation)
+                        orientation: orientation, lens: lens, generation: generation)
     }
 
     func clear() {
