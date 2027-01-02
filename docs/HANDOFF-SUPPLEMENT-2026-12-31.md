@@ -1098,3 +1098,26 @@ v1.0.49 构建后用户未单独回报（直接进入下一批需求），故 GP
 - 格式面板：ProRAW 与标准下 48 MP 芯片都应可点（默认 24 MP 高亮）；点 48 MP → 切物理主摄、徽标显示 ProRAW 48 / 标准 48；标准 48 出 48MP HEIC（`.quality` 单帧，略慢）；拍出文件核对应为 8064×6048；选回 12/24 恢复虚拟三摄无缝变焦。
 - 八羽怪：只有亮点/光斑旋成弧带（串灯、树叶缝隙光、夜景最明显），墙面/家具不再被涂抹；人物仍被主体保护；成片同样。嫌旋焦太强/太弱可调 `LensCatalog.helios44.swirl`。
 - 若标准 48MP HEIC 报错或文件不是 48MP，或取景帧率明显下降，告知。
+
+---
+
+## 46. v1.0.55（build 66，`9b1f63c`，main run `53302641605` success；tag run 排队中）：mip 金字塔柔化消除织纹鬼影 + 仅高光旋焦
+
+用户发来 v1.0.53 (64) 成片（夜景城市，Portra 800 + 八羽怪，2930×4209 片边）：要求「仔细看看旋焦」。放大取景边缘（`build/v53_crop_*.png`，不入包）发现：
+1. 整个被旋的外围布满规则**织物/菱形网格**：`edgeSoftness 0.022 × 短边` 在 24MP 下≈66px 的模糊半径用 12-tap 黄金角盘稀疏采样，高对比夜景每个点光/亮窗被复制成 12 个玫瑰结鬼影 → 密集规则纹；再经 9-tap 弧采样梳成弧形网纹。
+2. 整片周边（墙、暗部、建筑）被弧抹成波纹（v1.0.53 全像素旋焦），不像真镜头。
+
+v1.0.54 已改为「仅高光旋焦」，但 CPU 第一段仍是 12-tap 黄金角盘（夜景成片走 GPU 同样问题）→ 本版把柔化整体换成 **mip 金字塔**：
+- **Metal**：`lumaLensFragment`（pass1）只做桶形畸变 + 横向色散 → 写 `mid` 纹理（`mipmapLevelCount = levels`，`bgra8Unorm` `.shared`）；blit `generateMipmaps(for: mid)`；`lumaSwirlFragment`（pass2）用 `sampler(filter::linear, mip_filter::linear)` + 显式 `level(lod)`：`soft = p0.z·r2·minDim`，`lod = min(log2(max(1, 2·soft)), p3.x)`；`base = sample(uv, lod)` → 亮度 `smoothstep(0.52,0.86)` 得高光权重，×`(1-guardMask)`，弧采样 `12 taps exp(-0.6·s)`（同样 `level(lod)`）→ `arc = clamp(avg×1.9)` → `mix(base, arc, weight)` → 暗角 → 眩光。`p3 = (maxLod,0,0,0)`（新增 buffer(3)）。
+- **CPU `CPULens`**（预览 + 成片回退）：stage1 = 畸变+CA 写 mip level0；stage1b 逐级 2×2 盒式降采样构建 mip 链；stage2 按 `lod` 三线性采样 mip（`sampleSoft` 两层双线性+插值），高光权重/9-tap 弧/×1.9/暗角/眩光与 shader 同公式；`CPULens.mipLevelCount(softRadius:)` 与 `LensRenderer` 共享并按纹理尺寸 clamp（`Int(log2(min(w,h)))+1`）。
+- 参数：helios `swirl 0.24`、`edgeSoftness 0.022`、高光阈值 0.52/0.86、衰减 0.6、boost 1.9 不变。
+- 离线 Python（`build/swirl_v3_mip.png`、`build/swirl_v3_mip_crops.png`）：mip 柔化后点光斑为干净圆斑，边角亮点成弧形拖尾，背景格线保持结构。
+- 指标：CPU stage1 不再做多 tap 盘采样（仅 3 个 CA 采样）+ 廉价 mip 降采样；stage2 对非高光像素只做 1 次 trilinear 采样 → 预览八羽怪开销应低于 v1.0.54。
+
+产物：v1.0.55 IPA 18,466,482 B，SHA-256 `1ff05e99b97f6e6fa19f3fb6a29084a97677cbf953739dc9f526f4d51fec2130`（取自 main 同提交成功的 run `53302641605` artifact，已替换 dist）；tag 运行先后两次因 macOS runner 排队 15 分钟被取消（run `53302648017` / `53304357236`），`build/retry_ci_tag.py` 正在循环重推 tag 直到成功挂 Release。解包核对 App / appex `1.0.55 (66)`，两 bundle `default.metallib` 含 `lumaSwirlFragment` + `lumaLensFragment`，二进制含 `SubjectMask`/`offeredStandardOptions`，13 LUT 与 CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 `dist/LumaFilm.ipa`（关于应为 `1.0.55 (66)`）。
+- 八羽怪拍夜景/串灯/树叶缝隙：被旋区域**不再有织物网格**，光斑先是圆斑再沿圆周拖成弧形；墙面、建筑、暗部保持结构不涂抹；中心清晰。
+- 人像：人物（主体保护）不旋，背景亮点旋转。
+- 若成片镜头通道显示「CPU 回退」（设置 → 色彩空间）：说明 GPU mip 生成失败已自动回退 CPU，成片仍正确但慢，把状态行发我。
