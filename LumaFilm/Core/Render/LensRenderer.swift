@@ -2,15 +2,15 @@ import CoreImage
 import Foundation
 import Metal
 
-/// Runs the vintage-lens optical pass on the GPU (Metal fragment shader) for
+/// Runs the vintage-lens optical pass on the GPU (Metal fragment shaders) for
 /// stills and exports.
 ///
-/// One render pass per image on a private command buffer that is committed and
-/// waited on before the result is handed back:
+/// Two render passes per image on a private command buffer that is committed
+/// and waited on before the result is handed back:
 ///
 ///   pre-lens Core Image graph → sRGB BGRA8 texture
-///   → `lumaLensFragment` (distortion, lateral CA, edge softness, vignetting,
-///     veiling glare)
+///   → `lumaLensFragment` (distortion, lateral CA, edge softness) → mid texture
+///   → `lumaSwirlFragment` (rotating swirl bokeh, vignetting, veiling glare)
 ///   → sRGB BGRA8 texture wrapped back as a `CIImage`
 ///
 /// The live viewfinder never calls this: the preview runs the same optics on
@@ -29,11 +29,12 @@ final class LensRenderer {
     private let device: MTLDevice?
     private let queue: MTLCommandQueue?
     private let pipeline: MTLRenderPipelineState?
+    private let swirlPipeline: MTLRenderPipelineState?
     private let sRGB: CGColorSpace
     private let context: CIContext
 
     private let lock = NSRecursiveLock()
-    private var frameTextures: [String: (source: MTLTexture, output: MTLTexture)] = [:]
+    private var frameTextures: [String: (source: MTLTexture, mid: MTLTexture, output: MTLTexture)] = [:]
     /// Cached self-check verdict: nil = not checked yet.
     private var verified: Bool?
     private var failureReason = ""
@@ -50,30 +51,41 @@ final class LensRenderer {
 
         guard let dev else {
             pipeline = nil
+            swirlPipeline = nil
             unavailableReason = "no Metal device"
             return
         }
         guard let library = dev.makeDefaultLibrary() else {
             pipeline = nil
+            swirlPipeline = nil
             unavailableReason = "default.metallib missing"
             return
         }
         guard let vertex = library.makeFunction(name: "lumaLUTVertex"),
-              let fragment = library.makeFunction(name: "lumaLensFragment") else {
+              let optics = library.makeFunction(name: "lumaLensFragment"),
+              let swirl = library.makeFunction(name: "lumaSwirlFragment") else {
             pipeline = nil
+            swirlPipeline = nil
             unavailableReason = "lens shader functions missing"
             return
         }
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = vertex
-        descriptor.fragmentFunction = fragment
-        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        do {
-            pipeline = try dev.makeRenderPipelineState(descriptor: descriptor)
+        func makePipeline(_ fragment: MTLFunction) -> MTLRenderPipelineState? {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = vertex
+            descriptor.fragmentFunction = fragment
+            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            return try? dev.makeRenderPipelineState(descriptor: descriptor)
+        }
+        let opticsState = makePipeline(optics)
+        let swirlState = makePipeline(swirl)
+        if opticsState != nil, swirlState != nil {
+            pipeline = opticsState
+            swirlPipeline = swirlState
             isAvailable = true
-        } catch {
+        } else {
             pipeline = nil
-            unavailableReason = "pipeline: \(error.localizedDescription)"
+            swirlPipeline = nil
+            unavailableReason = "pipeline creation failed"
         }
     }
 
@@ -197,9 +209,10 @@ final class LensRenderer {
         return mean <= 6.0 && peak <= 48
     }
 
-    /// Private-buffer render of the lens pass. Callers hold `lock`.
+    /// Private-buffer render of the two-pass lens chain. Callers hold `lock`.
     private func applyLocked(_ image: CIImage, profile: LensProfile) -> CIImage? {
-        guard let device = device, let pipeline = pipeline, let queue = queue else { return nil }
+        guard let device = device, let pipeline = pipeline, let swirlPipeline = swirlPipeline,
+              let queue = queue else { return nil }
         let extent = image.extent.integral
         guard extent.width >= 1, extent.height >= 1 else { return nil }
         let width = Int(extent.width)
@@ -221,18 +234,6 @@ final class LensRenderer {
             colorSpace: sRGB
         )
 
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = textures.output
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setViewport(MTLViewport(
-            originX: 0, originY: 0,
-            width: Double(width), height: Double(height),
-            znear: 0, zfar: 1
-        ))
-        encoder.setFragmentTexture(textures.source, index: 0)
         var p0 = SIMD4<Float>(
             Float(profile.distortion),
             Float(profile.chromaticAberration),
@@ -245,14 +246,45 @@ final class LensRenderer {
             1.0 / Float(height),
             Float(width) / Float(height)
         )
-        withUnsafeBytes(of: &p0) { raw in
-            encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 0)
+        var p2 = SIMD4<Float>(Float(profile.swirl), 0, 0, 0)
+
+        func encodePass(
+            _ state: MTLRenderPipelineState,
+            from input: MTLTexture,
+            to output: MTLTexture,
+            params: Int
+        ) {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = output
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+            encoder.setRenderPipelineState(state)
+            encoder.setViewport(MTLViewport(
+                originX: 0, originY: 0,
+                width: Double(width), height: Double(height),
+                znear: 0, zfar: 1
+            ))
+            encoder.setFragmentTexture(input, index: 0)
+            withUnsafeBytes(of: &p0) { raw in
+                encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 0)
+            }
+            withUnsafeBytes(of: &p1) { raw in
+                encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 1)
+            }
+            if params >= 3 {
+                withUnsafeBytes(of: &p2) { raw in
+                    encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 2)
+                }
+            }
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
         }
-        withUnsafeBytes(of: &p1) { raw in
-            encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 1)
-        }
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        encoder.endEncoding()
+
+        // Pass 1: distortion / CA / corner softness → mid.
+        encodePass(pipeline, from: textures.source, to: textures.mid, params: 2)
+        // Pass 2: swirl bokeh + vignetting + veiling glare → output.
+        encodePass(swirlPipeline, from: textures.mid, to: textures.output, params: 3)
 
         buffer.commit()
         buffer.waitUntilCompleted()
@@ -264,7 +296,7 @@ final class LensRenderer {
         for width: Int,
         height: Int,
         device: MTLDevice
-    ) -> (source: MTLTexture, output: MTLTexture)? {
+    ) -> (source: MTLTexture, mid: MTLTexture, output: MTLTexture)? {
         let key = "\(width)x\(height)"
         if let cached = frameTextures[key] { return cached }
         func make() -> MTLTexture? {
@@ -278,9 +310,9 @@ final class LensRenderer {
             descriptor.storageMode = .shared
             return device.makeTexture(descriptor: descriptor)
         }
-        guard let source = make(), let output = make() else { return nil }
+        guard let source = make(), let mid = make(), let output = make() else { return nil }
         if frameTextures.count >= 3 { frameTextures.removeAll() }
-        frameTextures[key] = (source, output)
-        return (source, output)
+        frameTextures[key] = (source, mid, output)
+        return (source, mid, output)
     }
 }

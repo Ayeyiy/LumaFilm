@@ -632,8 +632,8 @@ struct CameraScreen: View {
                     )
                 }
 
-                Text(L("镜头模拟的是光线通过老镜头后的特性；旋焦（旋转散景）需要区分焦内焦外，属后续成片增强。",
-                       "Lenses model how light passes through old glass; swirl bokeh needs focus separation and comes as a finishing pass later."))
+                Text(L("镜头模拟光线穿过老镜头的特性：八羽怪（蔡司 Biotar 58/2 仿制，f/2 全开）的焦外亮点与背景会沿圆周旋转拉伸成漩涡，越靠边越强、中心保持清晰；对着树叶缝隙光、串灯、夜景灯光等杂乱亮点背景时最明显。",
+                       "Lenses model how light passes through old glass: the Helios 44-2 (a wide-open f/2 Biotar copy) smears out-of-focus highlights and background along circles into a rotating vortex, strongest toward the corners with the centre kept sharp — most visible against busy bright backgrounds such as dappled foliage, string lights or night lights."))
                     .font(.system(size: 10.5))
                     .foregroundStyle(Palette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

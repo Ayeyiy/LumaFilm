@@ -18,9 +18,17 @@ vertex LUTVertexOut lumaLUTVertex(uint vid [[vertex_id]]) {
 // Vintage-lens optical pass, evaluated on sRGB-encoded values. Used for stills
 // and exports only (`LensRenderer`, private command buffer); the live
 // viewfinder runs the same optics on the CPU (`CPULens` in CPUColorLUT.swift).
+//
+// Two passes, mirroring CPULens:
+//   pass 1 `lumaLensFragment`  : barrel distortion, lateral CA, field-curvature
+//                                corner softness -> smooth intermediate
+//   pass 2 `lumaSwirlFragment` : rotating swirl bokeh (arc smear growing
+//                                toward the corners, comet-like weights),
+//                                natural vignetting and veiling glare.
 // Parameters:
 //   p0 = (distortion, lateral CA, edge softness, vignette)
 //   p1 = (veiling glare, texelW, texelH, aspect)
+//   p2 = (swirl, 0, 0, 0)
 fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
                                  texture2d<float> source [[texture(0)]],
                                  constant float4 &p0 [[buffer(0)]],
@@ -32,7 +40,6 @@ fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
     // Normalised radius: 0 at the centre, 1 at the corners.
     float2 ca = float2(c.x * aspect, c.y);
     float r2 = clamp(dot(ca, ca) / (0.25 * (aspect * aspect + 1.0)), 0.0, 1.0);
-    float r = sqrt(r2);
 
     // Barrel distortion: sample slightly towards the centre at the edges.
     float k = p0.x;
@@ -64,6 +71,55 @@ fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
         }
         float blend = clamp(soft, 0.0, 1.0);
         rgb = mix(centre, sum / 12.0, blend);
+    }
+    return float4(clamp(rgb, 0.0, 1.0), 1.0);
+}
+
+// Pass 2: swirl bokeh + vignetting + veiling glare.
+// The swirl smears along circles around the optical axis: each pixel averages
+// taps rotated from its own position by s * sweep (s in 0...1, weight decays
+// with s -> bright head, fading tail), where the sweep in pixels is
+// `swirl * r^2 * min(W, H)`. Because the input is the already smoothed pass-1
+// image, 12 taps read as a continuous comet-shaped streak. The centre
+// (r^2 -> 0) is untouched.
+fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
+                                  texture2d<float> source [[texture(0)]],
+                                  constant float4 &p0 [[buffer(0)]],
+                                  constant float4 &p1 [[buffer(1)]],
+                                  constant float4 &p2 [[buffer(2)]]) {
+    constexpr sampler lin(filter::linear, address::clamp_to_edge);
+    float2 uv = vertexIn.uv;
+    float2 c = uv - 0.5;
+    float aspect = p1.w;
+    float2 ca = float2(c.x * aspect, c.y);
+    float r2 = clamp(dot(ca, ca) / (0.25 * (aspect * aspect + 1.0)), 0.0, 1.0);
+
+    float swirl = p2.x;
+    float3 rgb;
+    if (swirl > 0.0) {
+        float w = 1.0 / p1.y;
+        float h = 1.0 / p1.z;
+        float minDim = min(w, h);
+        float2 cp = float2(c.x * w, c.y * h);
+        float rpx = length(cp);
+        float sweep = (swirl * r2 * minDim) / max(rpx, 1.0);
+        const int taps = 12;
+        float3 sum = float3(0.0);
+        float wsum = 0.0;
+        for (int i = 0; i < taps; i++) {
+            float s = float(i) / float(taps - 1);
+            float a = sweep * s;
+            float cs = cos(a);
+            float sn = sin(a);
+            float2 rp = float2(cp.x * cs - cp.y * sn, cp.x * sn + cp.y * cs);
+            float2 ruv = float2(rp.x / w + 0.5, rp.y / h + 0.5);
+            float wt = exp(-1.0 * s);
+            sum += source.sample(lin, ruv).rgb * wt;
+            wsum += wt;
+        }
+        rgb = sum / wsum;
+    } else {
+        rgb = source.sample(lin, uv).rgb;
     }
 
     // Natural optical vignetting (cos^4-like falloff, smoothed at the centre).

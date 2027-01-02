@@ -206,14 +206,24 @@ enum CPUColorLUT {
 
 }
 
-/// CPU implementation of the vintage-lens optical pass (`lumaLensFragment`).
+/// CPU implementation of the vintage-lens optical pass (`lumaLensFragment` +
+/// `lumaSwirlFragment`).
 ///
-/// Mirrors the Metal fragment shader's maths on sRGB-encoded bytes: barrel
-/// distortion, lateral chromatic aberration, field-curvature corner softness
-/// (a small 4-tap bilinear disc — the shader uses a 12-tap disc, visually the
-/// same falloff), natural vignetting and veiling glare. Used by the live
-/// viewfinder (the preview path runs no custom Metal at all) and as the
-/// fallback for stills when the GPU pass fails its self-check.
+/// Two staged passes over the sRGB-encoded bytes, mirroring the two Metal
+/// shaders:
+///
+///   1. optics : barrel distortion, lateral chromatic aberration, field-
+///               curvature corner softness (4-tap bilinear disc; the shader
+///               uses a 12-tap disc) → scratch buffer
+///   2. swirl  : rotating swirl bokeh — each pixel averages 9 taps rotated
+///               around the optical axis along an arc whose sweep grows with
+///               r^2, with comet-like decaying weights, reading the
+///               already-softened scratch buffer so the streak stays
+///               continuous — then natural vignetting and veiling glare →
+///               destination
+///
+/// Used by the live viewfinder (the preview path runs no custom Metal at all)
+/// and as the fallback for stills when the GPU pass fails its self-check.
 enum CPULens {
 
     /// Applies `profile` to the RGBA8 sRGB bytes in `source`, writing RGBA8
@@ -230,7 +240,8 @@ enum CPULens {
         let w = Float(width)
         let h = Float(height)
         let rowBytes = width * 4
-        // Same parameter normalisation as `lumaLensFragment`.
+        let total = rowBytes * height
+        // Same parameter normalisation as the Metal shaders.
         let aspect = w / h
         let radiusNorm = 1.0 / (0.25 * (aspect * aspect + 1.0))
         let distortion = Float(profile.distortion)
@@ -238,9 +249,16 @@ enum CPULens {
         let softRadius = Float(profile.edgeSoftness) * min(w, h)
         let vignette = Float(profile.vignette)
         let glare = Float(profile.veilingGlare)
+        let swirl = Float(profile.swirl)
         let glareGain = 1.0 - 0.22 * glare
         let glareLift = 0.09 * glare
+        let minDim = min(w, h)
         let bandCount = min(height, max(1, ProcessInfo.processInfo.activeProcessorCount * 2))
+
+        // Stage 1 → scratch: lens-warped + softened (pre swirl/vignette/glare).
+        let scratch = UnsafeMutablePointer<UInt8>.allocate(capacity: total)
+        defer { scratch.deallocate() }
+        let scratchInput: UnsafePointer<UInt8> = UnsafePointer(scratch)
 
         DispatchQueue.concurrentPerform(iterations: bandCount) { band in
             let yStart = band * height / bandCount
@@ -341,6 +359,101 @@ enum CPULens {
                         rr += (ar - rr) * blend
                         gg += (ag - gg) * blend
                         bb += (ab - bb) * blend
+                    }
+
+                    let o = row + x * 4
+                    scratch[o] = CPULens.clampByte(rr)
+                    scratch[o + 1] = CPULens.clampByte(gg)
+                    scratch[o + 2] = CPULens.clampByte(bb)
+                    scratch[o + 3] = 255
+                }
+            }
+        }
+
+        // Stage 2: swirl bokeh (reads the softened scratch buffer) → vignette
+        // → veiling glare.
+        DispatchQueue.concurrentPerform(iterations: bandCount) { band in
+            let yStart = band * height / bandCount
+            let yEnd = (band + 1) * height / bandCount
+
+            func bilinearSoft(_ u: Float, _ v: Float) -> (r: Float, g: Float, b: Float) {
+                let cu = u < 0 ? 0 : (u > 1 ? 1 : u)
+                let cv = v < 0 ? 0 : (v > 1 ? 1 : v)
+                let fx = cu * w - 0.5
+                let fy = cv * h - 0.5
+                let x0 = Int(fx.rounded(.down))
+                let y0 = Int(fy.rounded(.down))
+                let tx = fx - Float(x0)
+                let ty = fy - Float(y0)
+                let xa = x0 < 0 ? 0 : (x0 >= width ? width - 1 : x0)
+                let xb = x0 + 1 < 0 ? 0 : (x0 + 1 >= width ? width - 1 : x0 + 1)
+                let ya = y0 < 0 ? 0 : (y0 >= height ? height - 1 : y0)
+                let yb = y0 + 1 < 0 ? 0 : (y0 + 1 >= height ? height - 1 : y0 + 1)
+                let i00 = ya * rowBytes + xa * 4
+                let i10 = ya * rowBytes + xb * 4
+                let i01 = yb * rowBytes + xa * 4
+                let i11 = yb * rowBytes + xb * 4
+                func channel(_ offset: Int) -> Float {
+                    let p00 = Float(scratchInput[i00 + offset])
+                    let p10 = Float(scratchInput[i10 + offset])
+                    let p01 = Float(scratchInput[i01 + offset])
+                    let p11 = Float(scratchInput[i11 + offset])
+                    let top = p00 + (p10 - p00) * tx
+                    let bottom = p01 + (p11 - p01) * tx
+                    return (top + (bottom - top) * ty) * (1.0 / 255.0)
+                }
+                return (channel(0), channel(1), channel(2))
+            }
+
+            for y in yStart..<yEnd {
+                let v = (Float(y) + 0.5) / h - 0.5
+                let row = y * rowBytes
+                let cyp = v * h
+                for x in 0..<width {
+                    let u = (Float(x) + 0.5) / w - 0.5
+                    let cxp = u * w
+                    let cx = u * aspect
+                    var r2 = (cx * cx + v * v) * radiusNorm
+                    if r2 < 0 { r2 = 0 }
+                    if r2 > 1 { r2 = 1 }
+
+                    var rr: Float
+                    var gg: Float
+                    var bb: Float
+                    if swirl > 0 {
+                        // Sweep in pixels grows with r^2 like the cat's-eye
+                        // vignetting; the arc is followed around the centre.
+                        let rpx = (cxp * cxp + cyp * cyp).squareRoot()
+                        let sweep = (swirl * r2 * minDim) / (rpx > 1 ? rpx : 1)
+                        var sr: Float = 0
+                        var sg: Float = 0
+                        var sb: Float = 0
+                        var sw: Float = 0
+                        // 9 taps from the head (weight 1) to the tail
+                        // (weight e^-1): dense enough on the softened stage-1
+                        // buffer to read as one continuous streak.
+                        for k in 0..<9 {
+                            let s = Float(k) / 8.0
+                            let a = sweep * s
+                            let cs = cos(a)
+                            let sn = sin(a)
+                            let rx = cxp * cs - cyp * sn
+                            let ry = cxp * sn + cyp * cs
+                            let sample = bilinearSoft(rx / w + 0.5, ry / h + 0.5)
+                            let wt = exp(-1.0 * s)
+                            sr += sample.r * wt
+                            sg += sample.g * wt
+                            sb += sample.b * wt
+                            sw += wt
+                        }
+                        rr = sr / sw
+                        gg = sg / sw
+                        bb = sb / sw
+                    } else {
+                        let o = row + x * 4
+                        rr = Float(scratchInput[o]) * (1.0 / 255.0)
+                        gg = Float(scratchInput[o + 1]) * (1.0 / 255.0)
+                        bb = Float(scratchInput[o + 2]) * (1.0 / 255.0)
                     }
 
                     // Natural optical vignetting (smoothed at the centre).
