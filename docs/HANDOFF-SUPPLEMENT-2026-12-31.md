@@ -1012,3 +1012,32 @@ v1.0.49 构建后用户未单独回报（直接进入下一批需求），故 GP
 - 拍一张自八羽怪成片：应与取景观感一致（色调/镜头效果都在）；锁屏拍摄同样。
 - 设置 → 色彩空间 状态行：成片镜头通道应显示「GPU（自检通过）」；若显示「CPU 回退」说明 GPU pass 自检未过（成片仍正确，只是出图变慢），把该行截图发我。
 - 风险：取景套八羽怪时 CPU 镜头约 +5~10 ms/帧（1024 长边），可能略降取景流畅度；后续可减 tap、降预览分辨率或把 CPU 镜头向量化。GPU 预览 LUT 提速已撤回（v1.0.48 的 CPU 预览为最终基线）。
+
+---
+
+## 43. v1.0.52（build 63，`820cec1`，run `53297201915` success）：八羽怪旋焦（Helios 44-2 swirl bokeh）
+
+真机反馈（用户，2027-01-02 20:21，v1.0.51 build 62）：「能显示了，但不是八羽怪的旋焦，仔细确认下八羽怪的资料」。v1.0.51 的镜头只是几何光学（桶形/色散/边角柔化/暗角/眩光），V1 里旋焦被明确留到 V2。
+
+**核对资料（Helios 44-2）**：
+- 苏联 KMZ 产，仿 Carl Zeiss Jena Biotar 58/2；双高斯 6 片 4 组，8 片光圈叶片（故称「八羽怪」），单层镀膜（逆光易起雾/泛白）；f/2，最近对焦 0.5 m。
+- 旋焦成因：f/2 全开时像场边缘**口径蚀**（mechanical/optical vignetting）把圆形入瞳裁成柠檬/猫眼形，越靠边压扁越厉害，焦外光斑呈指向中心的椭圆；叠加双高斯/Biotar 的**强场曲** → 边角光斑的长轴绕光轴转动，大量杂乱亮点时看起来像绕中心旋转的漩涡（彗星/猫眼散景）。中心清晰，f/2 最强、收到 f/4 基本消失；需要背景有大量点状/缝隙亮点（树叶逆光、串灯、夜景）。
+
+**实现（CPU 预览与 GPU 成片同构的两段式镜头链）**：
+- `LensProfile` 新增 `swirl: Double`（画面角落处最大切向扫掠量 = 短边占比）；`helios44`: swirl 0.22、edgeSoftness 0.016→0.022（全开边角本就发软、同时让旋焦采样更连续）；`classic50`: swirl 0.05。`isActive` 纳入 swirl。
+- 镜头链拆两段（`CPULens` 与 Metal 一致）：
+  1. **光学段**：桶形畸变 → 横向色散 → 边角柔化（CPU 4-tap 十字 / GPU 12-tap disc）→ 写入平滑中间缓冲（scratch）；
+  2. **旋焦段**：每像素以画面中心为圆心，在自身所在圆周上按弧长 `sweep = swirl·r²·min(W,H)`（像素）从自身位置向一侧旋转 `s·sweep` 取 N 个采样（CPU 9 / GPU 12，`s∈[0,1]`），权重 `exp(-s)`（头亮尾淡 → 彗星/拖尾），采样对象是已柔化的①缓冲（9 个采样在 17px 柔化半径上连成一条连续弧，不出现分节鬼影）；然后乘暗角、叠 veiling glare。中心 r²→0 不动（保持清晰）。旋转在像素坐标做（uv 各向异性时保持同心圆）。
+- Metal：`lumaLensFragment` 改为 pass 1（不再含暗角/眩光），新增 `lumaSwirlFragment`（pass 2，`p2.x = swirl`，含暗角/眩光）；`LensRenderer` 两管线、三张纹理（source/mid/output），同一私有命令缓冲内两段编码后 commit+wait；自检仍 48×48 测试图对比 `CPULens`（阈值 mean≤6 / peak≤48 不变）。
+- `CPULens` 重写：分两段 `concurrentPerform`，内部 allocate scratch（RGBA8），alpha 透传；`CPUColorLUT.apply` 调用面不变。
+- 离线 Python 模拟调参：对比 swirl 0.09/0.18/0.26/0.34、decay 2.0→0.6、taps 4/5/9；4-tap 间距过大会在亮点上出现分节，9-tap + decay 1.0 + swirl 0.22 + edgeSoftness 0.022 在合成「亮点 + 锐利格子」场景下连续、无重影、边角漩涡明显、中心不变（`build/swirl_variants2.png`、`build/swirl_full_22.png`，不入包）。
+- 文案：镜头选择卡片说明、`helios44`/`classic50` tagline、README 功能与已知限制同步（无深度图：旋焦按到中心距离近似焦外，对焦主体偏边缘时也会被旋化）。
+
+产物：v1.0.52 IPA 18,447,680 B，SHA-256 `d986957bf4186544f43b68cdb7677af60dc8d10e562910769ab2322ce9b37004`，版本 1.0.52 (63)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.52 (63)，两 bundle `default.metallib` 含 `lumaLensFragment` + `lumaSwirlFragment` + `lumaLUTVertex`，二进制含 `swirl`，13 LUT 与 CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.52（关于应为 `1.0.52 (63)`）。
+- 选八羽怪：取景周边（尤其四角）应出现**沿圆周旋转的拖尾/漩涡**——对着树叶缝隙光、串灯、夜景灯光或格子窗等杂乱亮点背景最明显；画面中心保持清晰；原片/胶片下都应有旋焦；成片与取景一致。
+- 切「标准镜头」应完全恢复锐利；「老镜 50」只有很轻的旋焦。
+- 设置 → 色彩空间 状态行：成片镜头通道为「GPU（自检通过）」则成片走 GPU 两段；若「CPU 回退」成片仍带旋焦只是慢。
+- 可调项：旋焦强弱 = `LensCatalog.helios44.swirl`（0.22 为离线初值）；嫌取景不够顺可反馈，再优化 CPU 段（降 taps / 分辨率）。
