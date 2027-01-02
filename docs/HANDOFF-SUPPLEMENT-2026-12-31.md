@@ -1069,3 +1069,32 @@ v1.0.49 构建后用户未单独回报（直接进入下一批需求），故 GP
 - 拍一张带人成片：人物 clear、背景旋转（成片走 GPU 着色器 guardMask / 回退 CPU 同一公式）。
 - 设置 → 色彩空间 镜头通道状态照旧。
 - 已知限制：只做人像分割（宠物/物体/多人物遮挡边界仍会被旋到）；近处前景物体也会旋；预览后台约 8 Hz 跑 Vision（真机确认帧率无明显下降）。
+
+---
+
+## 45. v1.0.54（build 65，`37c2f9b`，run `53301879907` success）：修 48MP 打不开 + 旋焦改「仅高光」（不再整片涂抹）
+
+真机反馈（用户，2027-01-02 21:06，v1.0.53 build 64）：「我发现普通模式下48MP打不开，还有旋焦做的太假了」。
+
+**① 48MP 打不开的根因（真实 bug，与镜头无关）**：
+- `CaptureFormatPanel.effectiveMegapixels` 在 `choice == 0` 时回退到 `activeOptions.last`；而 `CameraModel.offeredRawOptions` 会为 48MP 主机**追加** 48MP 桶（`mainHighResOption`）→ `activeOptions.last == 48` → 48 MP 芯片显示为已选中（`selected = effectiveMegapixels == 48`），`resolutionChip` 的 `guard let option, !selected else { return }` 把点击吞掉 → `rawMegapixelsChoice` 永远是 0 → `wants48MPMode`（要求 `rawMegapixelsChoice == 48`）永远 false → 无法进 48MP 模式（ProRAW 48 同样中招）。
+- 修复：面板默认改取设备自身桶（`camera.rawResolutionOptions` / `camera.standardResolutionOptions` 的末位 = 24MP）；`effectiveStandardMegapixels` 回退同改 `standardResolutionOptions.last`。
+- 同时**标准（HEIC/JPEG）也开放 48MP**：`CameraModel.offeredStandardOptions`（`standardResolutionOptions` + 48MP 主机桶 + 24MP）；`bucket(for:raw:false)` 候选加入 `spec.raw`；`prioritization`：>30MP 时 RAW `.balanced`、非 RAW `.quality`；`wants48MPMode` 改为「ProRAW/标准任一选 48 且主机有 48MP 桶」；`CaptureFormatPanel.activeOptions` 用 `offeredStandardOptions`；标准 48 文案与 `unavailableCaption`（24 仅标准、48 不支持）更新。
+
+**② 旋焦「太假」重做（仅高光旋焦 + 平滑柔化）**：
+- 问题：v1.0.52 对整个周边所有像素做弧线涂抹（墙/家具/结构被拖成波纹，像扭动滤镜）；且 CPU 第一段的 4-tap 十字柔化把点光源劈成 4 个菱形鬼影。
+- 改法（CPU `CPULens` 与 GPU `lumaSwirlFragment` 同公式）：
+  1. 旋焦只作用于**高光**：`hl = smoothstep(0.52, 0.86, luma)`（对 stage-1 输出求亮度）；中间调/暗部不旋、保持结构，仅保留原有边角柔化/暗角/眩光。主体保护权重 `×(1-protect)` 仍乘在混入权重上。
+  2. 弧带采样：`sweepPx = swirl·r²·minDim`，9(CPU)/12(GPU) taps 沿圆周头部权重 1 → 尾部 `exp(-0.6·s)`，结果 `×1.9` 保亮、`clamp`，再按 `hl` 与原像素混合 `base + (arc-base)·weight`。
+  3. CPU stage-1 边角柔化改 **12-tap 黄金角圆盘**（与 shader 一致）：`ang = k·2.39996323, r = sqrt((k+0.5)/12)·soft`，消除点光源菱形鬼影。
+  4. `helios44.swirl`: 0.22 → 0.24；`classic50` 0.05 不变。
+- 离线 Python 对比（`build/swirl_v2_compare.png`、`build/swirl_v2_hl_full.png`、`build/swirl_v2_crops.png`，不入包）：旧版整片涂抹明显；高光版墙面/窗格保持结构，亮点成旋转弧带；全分辨率 crop 确认无 4 点鬼影。
+- 性能：CPU 第一段 12 taps（仅柔化区），第二段仅高光像素（`weight>0.002`）才算 9 tap 弧，暗场接近原速；取景八羽怪成本略升。
+
+产物：v1.0.54 IPA 18,461,827 B，SHA-256 `7ef9e5877a88fa4c8c62a67035d1460773bf5183a88acda5c2cddd0865f5eb40`，版本 1.0.54 (65)，`dist/LumaFilm.ipa` 已替换；解包核对 App / appex 1.0.54 (65)，两 bundle `default.metallib` 含 `lumaLensFragment` + `lumaSwirlFragment`，13 LUT 与 CameraCapture 元数据完整。
+
+真机验证：
+- iloader 覆盖安装 v1.0.54（关于应为 `1.0.54 (65)`）。
+- 格式面板：ProRAW 与标准下 48 MP 芯片都应可点（默认 24 MP 高亮）；点 48 MP → 切物理主摄、徽标显示 ProRAW 48 / 标准 48；标准 48 出 48MP HEIC（`.quality` 单帧，略慢）；拍出文件核对应为 8064×6048；选回 12/24 恢复虚拟三摄无缝变焦。
+- 八羽怪：只有亮点/光斑旋成弧带（串灯、树叶缝隙光、夜景最明显），墙面/家具不再被涂抹；人物仍被主体保护；成片同样。嫌旋焦太强/太弱可调 `LensCatalog.helios44.swirl`。
+- 若标准 48MP HEIC 报错或文件不是 48MP，或取景帧率明显下降，告知。
