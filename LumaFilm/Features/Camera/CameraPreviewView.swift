@@ -62,6 +62,10 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
     /// readback + CPU LUT cost ~35% vs 1280, which keeps the preview at a
     /// steadier frame cadence while the lens moves (focus / OIS settle).
     private let previewMaxDimension: CGFloat = 1024
+    /// Runs Vision person segmentation on downscaled preview frames (a few
+    /// times per second, off the main thread) so detected people stay out of
+    /// the swirl bokeh.
+    private let maskTracker = SubjectMaskTracker()
     /// Generation of the last frame rendered; redrawing the same buffer with
     /// the same look only burns GPU time the film strip and zoom need.
     private var lastGeneration: UInt64 = 0
@@ -111,12 +115,21 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         let spaces = previewSpaces
         let source = CIImage(cvPixelBuffer: snapshot.buffer, options: [.colorSpace: inputColorSpace])
             .oriented(snapshot.orientation)
+        // Subject protection runs ONLY while an optical lens with swirl is
+        // selected; LUT-only / standard-lens shooting keeps the old path
+        // (no Vision work, no mask).
+        if (snapshot.lens?.swirl ?? 0) > 0.001 {
+            maskTracker.submit(source: source, settings: snapshot.settings, store: store)
+        } else {
+            maskTracker.reset()
+        }
         let output = RenderPipeline.processPreview(
             source,
             settings: snapshot.settings,
             cubes: snapshot.cubes,
             maxDimension: previewMaxDimension,
-            lens: snapshot.lens
+            lens: snapshot.lens,
+            subjectMask: snapshot.subjectMask
         )
         let extent = output.extent
         guard extent.width > 1, extent.height > 1 else { return }

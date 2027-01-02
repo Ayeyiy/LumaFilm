@@ -38,6 +38,8 @@ final class LensRenderer {
     /// Cached self-check verdict: nil = not checked yet.
     private var verified: Bool?
     private var failureReason = ""
+    /// 1×1 zero mask bound whenever a frame has no subject protection map.
+    private var zeroMask: MTLTexture?
 
     private(set) var isAvailable: Bool = false
     private(set) var unavailableReason: String = ""
@@ -104,12 +106,12 @@ final class LensRenderer {
     /// Returns the optically-modified image, or `nil` when the GPU pass cannot
     /// run or did not pass its self-check (the caller then runs the CPU lens
     /// pass in `CPUColorLUT` — never a broken frame).
-    func apply(_ image: CIImage, profile: LensProfile) -> CIImage? {
+    func apply(_ image: CIImage, profile: LensProfile, subjectMask: SubjectMask? = nil) -> CIImage? {
         guard profile.isActive else { return image }
         lock.lock()
         defer { lock.unlock() }
         guard isUsableLocked(profile: profile) else { return nil }
-        return applyLocked(image, profile: profile)
+        return applyLocked(image, profile: profile, subjectMask: subjectMask)
     }
 
     /// Runs the self-check once, on the first still that needs a lens pass.
@@ -189,7 +191,7 @@ final class LensRenderer {
 
         // GPU pass on its own command buffer, committed and waited on, then
         // read back through Core Image like a real still.
-        guard let gpuImage = applyLocked(input, profile: profile) else { return false }
+        guard let gpuImage = applyLocked(input, profile: profile, subjectMask: nil) else { return false }
         var gpuOut = [UInt8](repeating: 0, count: dim * dim * 4)
         gpuOut.withUnsafeMutableBytes { raw in
             guard let base = raw.baseAddress else { return }
@@ -210,7 +212,7 @@ final class LensRenderer {
     }
 
     /// Private-buffer render of the two-pass lens chain. Callers hold `lock`.
-    private func applyLocked(_ image: CIImage, profile: LensProfile) -> CIImage? {
+    private func applyLocked(_ image: CIImage, profile: LensProfile, subjectMask: SubjectMask?) -> CIImage? {
         guard let device = device, let pipeline = pipeline, let swirlPipeline = swirlPipeline,
               let queue = queue else { return nil }
         let extent = image.extent.integral
@@ -246,13 +248,21 @@ final class LensRenderer {
             1.0 / Float(height),
             Float(width) / Float(height)
         )
-        var p2 = SIMD4<Float>(Float(profile.swirl), 0, 0, 0)
+        // Subject protection: the mask is an r8Unorm grid sampled with the
+        // pass-2 uv; 1 = keep sharp (no swirl), 0 = background.
+        var maskTexture: MTLTexture?
+        if let subjectMask {
+            maskTexture = makeMaskTexture(for: subjectMask, device: device)
+        }
+        let boundMask = maskTexture ?? zeroMaskTexture(device: device)
+        var p2 = SIMD4<Float>(Float(profile.swirl), maskTexture != nil ? 1 : 0, 0, 0)
 
         func encodePass(
             _ state: MTLRenderPipelineState,
             from input: MTLTexture,
             to output: MTLTexture,
-            params: Int
+            params: Int,
+            mask: MTLTexture?
         ) {
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = output
@@ -266,6 +276,9 @@ final class LensRenderer {
                 znear: 0, zfar: 1
             ))
             encoder.setFragmentTexture(input, index: 0)
+            if let mask {
+                encoder.setFragmentTexture(mask, index: 1)
+            }
             withUnsafeBytes(of: &p0) { raw in
                 encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 0)
             }
@@ -282,14 +295,66 @@ final class LensRenderer {
         }
 
         // Pass 1: distortion / CA / corner softness → mid.
-        encodePass(pipeline, from: textures.source, to: textures.mid, params: 2)
+        encodePass(pipeline, from: textures.source, to: textures.mid, params: 2, mask: nil)
         // Pass 2: swirl bokeh + vignetting + veiling glare → output.
-        encodePass(swirlPipeline, from: textures.mid, to: textures.output, params: 3)
+        encodePass(swirlPipeline, from: textures.mid, to: textures.output, params: 3, mask: boundMask)
 
         buffer.commit()
         buffer.waitUntilCompleted()
         guard buffer.status == .completed else { return nil }
         return CIImage(mtlTexture: textures.output, options: [.colorSpace: sRGB])
+    }
+
+    /// Builds an r8Unorm texture from a subject mask grid (tiny: ~48×48).
+    private func makeMaskTexture(for mask: SubjectMask, device: MTLDevice) -> MTLTexture? {
+        let gw = mask.width
+        let gh = mask.height
+        guard gw > 0, gh > 0, mask.values.count == gw * gh else { return nil }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r8Unorm,
+            width: gw,
+            height: gh,
+            mipmapped: false
+        )
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: gw * gh)
+        for i in 0..<bytes.count {
+            let v = mask.values[i]
+            bytes[i] = UInt8(min(max(v, 0), 1) * 255 + 0.5)
+        }
+        bytes.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            texture.replace(
+                region: MTLRegionMake2D(0, 0, gw, gh),
+                mipmapLevel: 0,
+                withBytes: base,
+                bytesPerRow: gw
+            )
+        }
+        return texture
+    }
+
+    /// 1×1 zero mask used when no subject protection map is active.
+    private func zeroMaskTexture(device: MTLDevice) -> MTLTexture? {
+        if let cached = zeroMask { return cached }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r8Unorm,
+            width: 1,
+            height: 1,
+            mipmapped: false
+        )
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        var zero: UInt8 = 0
+        withUnsafeBytes(of: &zero) { raw in
+            guard let base = raw.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: base, bytesPerRow: 1)
+        }
+        zeroMask = texture
+        return texture
     }
 
     private func frameTextures(

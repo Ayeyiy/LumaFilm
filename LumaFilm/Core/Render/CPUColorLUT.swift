@@ -40,6 +40,8 @@ enum CPUColorLUT {
     ///   - intensity: 0…1 blend between the ungraded and the LUT image.
     ///   - lens: vintage-lens profile applied on the same sRGB bytes before the
     ///     lookup; `nil` / inactive = untouched.
+    ///   - lensMask: optional subject protection map for the swirl (1 = keep
+    ///     sharp, 0 = background); only used when `lens` has swirl.
     /// - Returns: `image` untouched when neither stage is active, `nil` only
     ///   when the image cannot be materialised or the table is malformed.
     static func apply(
@@ -47,7 +49,8 @@ enum CPUColorLUT {
         cube: CubeLUT?,
         intensity: Double,
         context: CIContext,
-        lens: LensProfile? = nil
+        lens: LensProfile? = nil,
+        lensMask: SubjectMask? = nil
     ) -> CIImage? {
         let level = Float(min(max(intensity, 0), 1))
         let lensActive = lens?.isActive == true
@@ -94,7 +97,8 @@ enum CPUColorLUT {
                 destination: buffer,
                 width: width,
                 height: height,
-                profile: lens
+                profile: lens,
+                swirlGuard: lensMask
             )
         }
         defer { lensPointer?.deallocate() }
@@ -229,12 +233,17 @@ enum CPULens {
     /// Applies `profile` to the RGBA8 sRGB bytes in `source`, writing RGBA8
     /// sRGB bytes to `destination` (alpha is passed through). The two buffers
     /// must not overlap and must hold `width * height * 4` bytes.
+    ///
+    /// `swirlGuard` (optional) is the subject protection map: where it reads
+    /// 1 (detected person) the swirl sweep is shrunk to zero, so the subject
+    /// stays sharp while the background around it still swirls.
     static func apply(
         source: UnsafePointer<UInt8>,
         destination: UnsafeMutablePointer<UInt8>,
         width: Int,
         height: Int,
-        profile: LensProfile
+        profile: LensProfile,
+        swirlGuard: SubjectMask? = nil
     ) {
         guard width > 0, height > 0 else { return }
         let w = Float(width)
@@ -417,14 +426,24 @@ enum CPULens {
                     if r2 < 0 { r2 = 0 }
                     if r2 > 1 { r2 = 1 }
 
+                    // Subject protection: shrink / disable the swirl where
+                    // the person mask reads 1 (only costs anything when the
+                    // lens actually swirls).
+                    var localSwirl = swirl
+                    if localSwirl > 0, let swirlGuard {
+                        let g = SubjectMaskEstimator.sample(swirlGuard, u: u + 0.5, v: v + 0.5)
+                        let protect = g < 0 ? 0 : (g > 1 ? 1 : g)
+                        localSwirl *= 1.0 - protect
+                    }
+
                     var rr: Float
                     var gg: Float
                     var bb: Float
-                    if swirl > 0 {
+                    if localSwirl > 0.002 {
                         // Sweep in pixels grows with r^2 like the cat's-eye
                         // vignetting; the arc is followed around the centre.
                         let rpx = (cxp * cxp + cyp * cyp).squareRoot()
-                        let sweep = (swirl * r2 * minDim) / (rpx > 1 ? rpx : 1)
+                        let sweep = (localSwirl * r2 * minDim) / (rpx > 1 ? rpx : 1)
                         var sr: Float = 0
                         var sg: Float = 0
                         var sb: Float = 0

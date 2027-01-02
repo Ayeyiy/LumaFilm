@@ -44,9 +44,10 @@ enum RenderPipeline {
         _ input: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        lens: LensProfile? = nil
+        lens: LensProfile? = nil,
+        subjectMask: SubjectMask? = nil
     ) -> CIImage {
-        render(input, settings: settings, cubes: cubes, lens: lens, allowGPULens: true)
+        render(input, settings: settings, cubes: cubes, lens: lens, subjectMask: subjectMask, allowGPULens: true)
     }
 
     /// Preview path: downscale first, then run the same pipeline with the
@@ -57,7 +58,8 @@ enum RenderPipeline {
         settings: LookSettings,
         cubes: ResolvedCubes,
         maxDimension: CGFloat = 1440,
-        lens: LensProfile? = nil
+        lens: LensProfile? = nil,
+        subjectMask: SubjectMask? = nil
     ) -> CIImage {
         var image = normalize(source)
         let longest = max(image.extent.width, image.extent.height)
@@ -70,7 +72,7 @@ enum RenderPipeline {
             let scale = maxDimension / longest
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
-        return normalize(render(image, settings: settings, cubes: cubes, lens: lens, allowGPULens: false))
+        return normalize(render(image, settings: settings, cubes: cubes, lens: lens, subjectMask: subjectMask, allowGPULens: false))
     }
 
     private static func render(
@@ -78,24 +80,32 @@ enum RenderPipeline {
         settings: LookSettings,
         cubes: ResolvedCubes,
         lens: LensProfile?,
+        subjectMask: SubjectMask?,
         allowGPULens: Bool
     ) -> CIImage {
         var image = normalize(input)
         image = applyGeometry(image, settings: settings)
         // Vintage-lens optical pass (distortion / CA / edge softness /
-        // vignetting / veiling glare) sits between the lens and the film:
-        // before exposure and the film LUT, independent of the look. Stills
-        // run it on the GPU when that pass verified itself; the preview and
-        // the fallback run the same optics on the CPU inside `CPUColorLUT`.
+        // vignetting / veiling glare / swirl) sits between the lens and the
+        // film: before exposure and the film LUT, independent of the look.
+        // Stills run it on the GPU when that pass verified itself; the preview
+        // and the fallback run the same optics on the CPU inside `CPUColorLUT`.
         var cpuLens: LensProfile? = lens?.isActive == true ? lens : nil
+        // Subject protection: the live viewfinder supplies an async mask from
+        // `PreviewFrameStore`; stills estimate it once on this frame (already
+        // geometry-applied) so detected people stay out of the swirl.
+        var mask = subjectMask
+        if mask == nil, allowGPULens, let lens, lens.swirl > 0.001 {
+            mask = SubjectMaskEstimator.estimate(from: image, context: RenderService.shared.srgbContext)
+        }
         if allowGPULens, let lens, cpuLens != nil,
-           let lensed = LensRenderer.shared.apply(image, profile: lens) {
+           let lensed = LensRenderer.shared.apply(image, profile: lens, subjectMask: mask) {
             image = lensed
             cpuLens = nil
         }
         let extent = image.extent
         let referenceScale = max(extent.width, extent.height) / referenceExtent
-        image = applyColor(image, settings: settings, cubes: cubes, cpuLens: cpuLens)
+        image = applyColor(image, settings: settings, cubes: cubes, cpuLens: cpuLens, cpuLensMask: mask)
         image = applyEffects(image, settings: settings, referenceScale: referenceScale, extent: extent)
         return image
     }
@@ -151,7 +161,8 @@ enum RenderPipeline {
         _ input: CIImage,
         settings: LookSettings,
         cubes: ResolvedCubes,
-        cpuLens: LensProfile? = nil
+        cpuLens: LensProfile? = nil,
+        cpuLensMask: SubjectMask? = nil
     ) -> CIImage {
         var image = input
 
@@ -193,7 +204,8 @@ enum RenderPipeline {
                 cube: cube,
                 intensity: cube != nil ? primaryLevel : 0,
                 context: RenderService.shared.srgbContext,
-                lens: lensActive ? cpuLens : nil
+                lens: lensActive ? cpuLens : nil,
+                lensMask: lensActive ? cpuLensMask : nil
             ) {
                 image = rendered
             }

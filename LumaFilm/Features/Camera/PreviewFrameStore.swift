@@ -24,6 +24,9 @@ final class PreviewFrameStore: @unchecked Sendable {
         let cubes: ResolvedCubes
         let orientation: CGImagePropertyOrientation
         let lens: LensProfile?
+        /// Optional subject protection map (1 = person/subject kept sharp,
+        /// 0 = background allowed to swirl), estimated off the main thread.
+        let subjectMask: SubjectMask?
         let generation: UInt64
     }
 
@@ -48,6 +51,7 @@ final class PreviewFrameStore: @unchecked Sendable {
     private var settings: LookSettings = .cameraDefault
     private var cubes = ResolvedCubes()
     private var lens: LensProfile?
+    private var subjectMask: SubjectMask?
     /// Bumped whenever the displayed frame or its look can have changed, so
     /// the viewfinder and the film strip only redraw on genuinely new input.
     private var generation: UInt64 = 0
@@ -130,10 +134,28 @@ final class PreviewFrameStore: @unchecked Sendable {
     }
 
     /// Pushes the selected lens profile into the preview feed (nil = standard).
+    ///
+    /// The subject protection mask only belongs to an optical lens with swirl;
+    /// without one (LUT-only / standard lens) the viewfinder runs in the plain
+    /// film mode and any mask must be dropped.
     func updateLens(_ lens: LensProfile?) {
         lock.lock()
         if lens?.id != self.lens?.id {
             self.lens = lens
+            if lens?.swirl ?? 0 <= 0.001 {
+                subjectMask = nil
+            }
+            generation &+= 1
+        }
+        lock.unlock()
+    }
+
+    /// Publishes the latest subject protection mask (nil = no subject), so the
+    /// viewfinder keeps detected people out of the swirl bokeh.
+    func updateSubjectMask(_ mask: SubjectMask?) {
+        lock.lock()
+        if subjectMask != mask {
+            subjectMask = mask
             generation &+= 1
         }
         lock.unlock()
@@ -151,6 +173,7 @@ final class PreviewFrameStore: @unchecked Sendable {
             isFrontCamera = front
             hasSensorFrame = false
             latestBuffer = nil
+            subjectMask = nil
             orientation = Self.displayOrientation(front: front, rawPortrait: false, mirrorFront: mirrorFrontCamera)
             generation &+= 1
         }
@@ -214,12 +237,14 @@ final class PreviewFrameStore: @unchecked Sendable {
         defer { lock.unlock() }
         guard let buffer = latestBuffer else { return nil }
         return Snapshot(buffer: buffer, settings: settings, cubes: cubes,
-                        orientation: orientation, lens: lens, generation: generation)
+                        orientation: orientation, lens: lens, subjectMask: subjectMask,
+                        generation: generation)
     }
 
     func clear() {
         lock.lock()
         latestBuffer = nil
+        subjectMask = nil
         lock.unlock()
     }
 }

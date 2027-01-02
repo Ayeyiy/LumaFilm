@@ -28,7 +28,7 @@ vertex LUTVertexOut lumaLUTVertex(uint vid [[vertex_id]]) {
 // Parameters:
 //   p0 = (distortion, lateral CA, edge softness, vignette)
 //   p1 = (veiling glare, texelW, texelH, aspect)
-//   p2 = (swirl, 0, 0, 0)
+//   p2 = (swirl, hasSubjectMask, 0, 0)
 fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
                                  texture2d<float> source [[texture(0)]],
                                  constant float4 &p0 [[buffer(0)]],
@@ -84,6 +84,7 @@ fragment float4 lumaLensFragment(LUTVertexOut vertexIn [[stage_in]],
 // (r^2 -> 0) is untouched.
 fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
                                   texture2d<float> source [[texture(0)]],
+                                  texture2d<float> guardMask [[texture(1)]],
                                   constant float4 &p0 [[buffer(0)]],
                                   constant float4 &p1 [[buffer(1)]],
                                   constant float4 &p2 [[buffer(2)]]) {
@@ -94,9 +95,14 @@ fragment float4 lumaSwirlFragment(LUTVertexOut vertexIn [[stage_in]],
     float2 ca = float2(c.x * aspect, c.y);
     float r2 = clamp(dot(ca, ca) / (0.25 * (aspect * aspect + 1.0)), 0.0, 1.0);
 
-    float swirl = p2.x;
+    // Subject protection: 1 where a person/subject must stay sharp.
+    float protect = 0.0;
+    if (p2.y > 0.5) {
+        protect = clamp(guardMask.sample(lin, uv).r, 0.0, 1.0);
+    }
+    float swirl = p2.x * (1.0 - protect);
     float3 rgb;
-    if (swirl > 0.0) {
+    if (swirl > 0.002) {
         float w = 1.0 / p1.y;
         float h = 1.0 / p1.z;
         float minDim = min(w, h);
